@@ -60,36 +60,41 @@
     ]
   },
   "tasks": {
-    "module-demo": {
-      "source": {
-        "url": "https://example.invalid/team/module-demo.git",
-        "path": "source/module-demo",
-        "branch": "main",
-        "groups": [
-          "modules-demo"
+    "modules-demo": {
+      "module-demo": {
+        "source": {
+          "url": "https://example.invalid/team/module-demo.git",
+          "path": "source/module-demo",
+          "branch": "main"
+        },
+        "default": true,
+        "build_commands": [
+          [
+            "make",
+            "-C",
+            "source/module-demo",
+            "-j8"
+          ]
+        ],
+        "clean_commands": [
+          [
+            "make",
+            "-C",
+            "source/module-demo",
+            "clean"
+          ]
+        ],
+        "deploy_commands": [
+          [
+            "docker",
+            "compose",
+            "--project-directory",
+            "source/module-demo",
+            "up",
+            "-d"
+          ]
         ]
-      },
-      "default": true,
-      "build_commands": [
-        [
-          "make",
-          "-j8"
-        ]
-      ],
-      "clean_commands": [
-        [
-          "make",
-          "clean"
-        ]
-      ],
-      "deploy_commands": [
-        [
-          "docker",
-          "compose",
-          "up",
-          "-d"
-        ]
-      ]
+      }
     },
     "builder-demo": {
       "source": {
@@ -236,17 +241,16 @@
         "build.all"
       ]
     },
-    "component": {
-      "source": {
-        "type": "git",
-        "url": "https://example.invalid/team/component.git",
-        "path": "source/component",
-        "branch": "",
-        "groups": [
-          "dependencies"
-        ],
-        "default": true,
-        "submodules": false
+    "dependencies": {
+      "component": {
+        "source": {
+          "type": "git",
+          "url": "https://example.invalid/team/component.git",
+          "path": "source/component",
+          "branch": "",
+          "default": true,
+          "submodules": false
+        }
       }
     },
     "disabled-component": {

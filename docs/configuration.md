@@ -35,36 +35,50 @@ Use one object per module inside `tasks` when it has independent source, build, 
 ```json
 {
   "tasks": {
-    "gnb": {
-      "source": {
-        "url": "https://example.invalid/gnb.git",
-        "path": "source/radio/gnb",
-        "branch": "main",
-        "groups": ["radio"]
-      },
-      "build_commands": [
-        ["cmake", "-S", ".", "-B", "build"],
-        ["cmake", "--build", "build", "-j8"]
-      ],
-      "clean_commands": [
-        ["cmake", "--build", "build", "--target", "clean"]
-      ],
-      "deploy_commands": [
-        ["docker", "compose", "up", "-d"]
-      ]
+    "radio": {
+      "gnb": {
+        "source": {
+          "url": "https://example.invalid/gnb.git",
+          "branch": "main"
+        },
+        "build_commands": [
+          [
+            "make",
+            "-C",
+            "source/gnb"
+          ]
+        ],
+        "clean_commands": [
+          [
+            "make",
+            "-C",
+            "source/gnb",
+            "clean"
+          ]
+        ],
+        "deploy_commands": [
+          [
+            "bash",
+            "scripts/deploy-gnb.sh"
+          ]
+        ]
+      }
     },
     "core": {
-      "source": {
-        "url": "https://example.invalid/core.git",
-        "path": "source/core",
-        "branch": "main"
-      },
-      "build_commands": [
-        ["make", "-j8"]
-      ],
-      "deploy_commands": [
-        ["docker", "compose", "up", "-d"]
-      ]
+      "service": {
+        "source": {
+          "url": "https://example.invalid/core.git",
+          "branch": "main",
+          "path": "vendor/core"
+        },
+        "build_commands": [
+          [
+            "make",
+            "-C",
+            "vendor/core"
+          ]
+        ]
+      }
     }
   }
 }
@@ -72,20 +86,20 @@ Use one object per module inside `tasks` when it has independent source, build, 
 
 These are illustrative project commands, not a universal radio or core network build recipe. Replace URLs and commands with reviewed project-specific inputs. Devtool expands these declarations into ordinary task names such as `build.gnb` and native source tasks; it does not require a new backend.
 
-Prefer a short command list for straightforward operations: `"build_commands": [["make"]], "clean_commands": [["make", "clean"]]`. For complex operations, point to an ordinary task-specific script such as `"deploy_commands": [["bash", "scripts/deploy.sh"]]` (relative to the configured working directory). Scripts may use any language, and can own their business validation, branching and transactions; the engine owns module selection, task ordering, execution and accounting. You do not need to expand an entire script into configuration parameters and conditional steps, nor implement a second project-wide scheduler. A read-only engine plan shows the configured script invocation, not its internal commands; use a script's own preview if it provides one.
+Commands run from the project root regardless of the download location. Prefer a short command list for straightforward operations: `"build_commands": [["make"]], "clean_commands": [["make", "clean"]]`. For complex operations, point to an ordinary task-specific script such as `"deploy_commands": [["bash", "scripts/deploy.sh"]]` (relative to the configured working directory). Scripts may use any language, and can own their business validation, branching and transactions; the engine owns module selection, task ordering, execution and accounting. You do not need to expand an entire script into configuration parameters and conditional steps, nor implement a second project-wide scheduler. A read-only engine plan shows the configured script invocation, not its internal commands; use a script's own preview if it provides one.
 
 | Field | Meaning |
 | --- | --- |
-| `source` | Optional Git/Docker/local source object. Every source belongs to a named task; no top-level source catalog. Default `"type": "git"`: `url`, `path`, `branch`, `revision`, `submodules`, `groups`, `default`. Git checkout paths are fixed and project-relative; `source/<name>` is the default. Explicit `"type": "docker"`: `url` (tagged image or SHA-256 digest), optional `platform`, `groups`, `default`. Omit `url` for an existing local component, e.g. `"source": {"path": "frontend"}`. Docker/local commands without a source path default to the project root. |
+| `source` | Optional Git/Docker/local source object. Every source belongs to a named task; no top-level source catalog. Default `"type": "git"`: `url`, `path`, `branch`, `revision`, `submodules`, `default`. Git checkout paths are fixed and project-relative; `source/<name>` is the default. Explicit `"type": "docker"`: `url` (tagged image or SHA-256 digest), optional `platform`, `default`. Omit `url` for an existing local component, e.g. `"source": {"path": "frontend"}`. Source paths do not set command working directories. |
 | `build_commands`, `clean_commands`, `deploy_commands` | Optional command lists. Use nested argv arrays or a command string/list of command strings, as in ordinary task `commands`. |
 | `test_commands`, `start_commands`, `stop_commands`, `status_commands`, `logs_commands` | Optional additional independent operations. |
-| `cwd` | Common working directory for local operations, defaulting to `source.path`. Set to `"."` to run project-root commands. |
 | `env` | Common non-secret environment for module operations; inherits `defaults.env`. |
-| `groups` | Optional group names for all module operations, combined with `source.groups`. Use a group name different from another module's name; `all` is reserved. |
 | `default` | Whether the module participates in default `all` operations (default true). An inline `source.default` can also specify the selection. |
 | `source_dependencies` | Optional list of other downloadable task names in `tasks`. Download/update includes their transitive source dependencies once; references to disabled, unknown or cyclic source tasks are rejected. It does not imply build/deploy dependencies. |
 | `status` | `"enabled"` (default) or `"disabled"`. A disabled task is excluded from all native execution and group selection, including explicit selection. Its state/name are checked but its inactive recipe and source layout are not resolved until enabled. `list` and `validate` report disabled names. Use `status_commands` for the service status operation. The aggregate `tasks.all` object is not a disableable module. |
 | `forward_args` | Optional boolean (default false). For a single-command operation, pass additional business arguments without requiring `--` or duplicate option declarations. Put the module name before business flags. Engine controls remain reserved; after `--` all arguments are literal. A group with a single such member aliases that member; multi-member groups require an explicit single-command recipe to forward arguments. |
+
+A task group is a nested object containing tasks or further groups. Each leaf is identified by a globally unique name and belongs to every enclosing group; group names are also unique so CLI selection is unambiguous. The explicit `groups` and module-level `cwd` properties are not accepted. Module commands run at the project root. For advanced full-task and per-operation step definitions, an explicit working directory remains available when genuinely needed.
 
 Run `devtool download gnb`, `devtool update gnb`, `devtool build gnb`, `devtool clean gnb`, or `devtool deploy gnb`. Local-only modules without a downloadable source or source references have no download/update operation. `devtool build radio` selects modules in group `radio`; `devtool build all` or simply `devtool build` selects default modules containing a build recipe. Similarly, download/update groups are generated by the existing native source engine. All operations run in configuration declaration order unless explicit task dependencies specify another order; shared source tasks are executed once. An independently non-default source referenced by a default module is included in the default source download. A module with `"default": false` is still available by explicit name or group. Unlike this opt-in selection, `"status": "disabled"` removes all native operations; requiring a disabled source is an error. Disable individual task objects, not a dedicated group. A nested `"all": {"build_commands": [...], "deploy_commands": [...]}` object inside `tasks` can override the generated default operations, without dotted task keys. It declares aggregate recipes only, not a source. An explicit full group task such as `build.radio` can override a generated group. Download and update use their own native task groups.
 

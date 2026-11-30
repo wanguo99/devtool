@@ -51,21 +51,21 @@ class ModuleTasks(unittest.TestCase):
 
     def test_module_commands_groups_and_explicit_clean(self):
         config = {'defaults': {'env': {'COMMON': 'global'}},
-             'tasks': {'frontend': {'source': {'path': 'web', 'groups': ['apps']},
+             'tasks': {'apps': {'frontend': {'source': {'path': 'web'},
                                     'env': {'MODE': 'release'},
                                     'build_commands': [['echo', 'build-web']],
                                     'clean_commands': [['echo', 'clean-web']],
                                     'deploy_commands': [['echo', 'deploy-web']],
                                     'deploy': {'cwd': '.', 'env': {'MODE': 'deploy'}}},
-                       'backend': {'source': {'path': 'server', 'groups': ['apps']},
+                       'backend': {'source': {'path': 'server'},
                                    'build_commands': [['echo', 'build-server']],
                                    'deploy_commands': [['echo', 'deploy-server']]},
                        'tools': {'default': False,
-                                 'source': {'path': 'tools', 'groups': ['apps']},
-                                 'build_commands': [['echo', 'build-tools']]}},
+                                 'source': {'path': 'tools'},
+                                 'build_commands': [['echo', 'build-tools']]}}},
              'commands': {'doctor': 'echo ready'}}
         project = self.load(config)
-        self.assertEqual(project.tasks["build.frontend"].cwd, "web")
+        self.assertEqual(project.tasks["build.frontend"].cwd, ".")
         self.assertEqual(project.tasks["deploy.frontend"].cwd, ".")
         self.assertEqual(project.tasks["deploy.frontend"].env, {"COMMON": "global", "MODE": "deploy"})
         self.assertEqual([s["task"] for s in self.cli_plan("build")["steps"]],
@@ -73,7 +73,7 @@ class ModuleTasks(unittest.TestCase):
         self.assertEqual([s["task"] for s in self.cli_plan("build", "apps")["steps"]],
                          ["build.frontend", "build.backend", "build.tools"])
         single = self.cli_plan("build", "tools")
-        self.assertEqual(single["steps"][0]["cwd"], str(self.root / "tools"))
+        self.assertEqual(single["steps"][0]["cwd"], str(self.root))
         self.assertEqual(single["steps"][0]["argv"], ["echo", "build-tools"])
         deploy = self.cli_plan("deploy", "all")
         self.assertEqual(deploy["tasks"], ["deploy.frontend", "deploy.backend", "deploy.all"])
@@ -90,13 +90,13 @@ class ModuleTasks(unittest.TestCase):
         component = self.root / "service"
         component.mkdir()
         (component / "Makefile").write_text("all:\n\t@touch built\nclean:\n\t@rm -f built\n")
-        scripts = component / "scripts"
+        scripts = self.root / "scripts"
         scripts.mkdir()
-        (scripts / "deploy.sh").write_text('#!/bin/bash\nprintf "%s" "$1" > deployed\n')
+        (scripts / "deploy.sh").write_text('#!/bin/bash\nprintf "%s" "$1" > service/deployed\n')
         self.load({"tasks": {"service": {
             "source": {"path": "service"},
-            "build_commands": [["make"]],
-            "clean_commands": [["make", "clean"]],
+            "build_commands": [["make", "-C", "service"]],
+            "clean_commands": [["make", "-C", "service", "clean"]],
             "deploy_commands": [["bash", "scripts/deploy.sh"]],
             "forward_args": True,
         }}})
@@ -114,18 +114,17 @@ class ModuleTasks(unittest.TestCase):
         self.assertTrue((component / "deployed").exists())
 
     def test_user_style_task_table_defaults_to_source_name(self):
-        self.load({'tasks': {'open5gs': {'source': {'url': 'ssh://git@example.invalid/team/open5gs.git',
-                                              'branch': 'main',
-                                              'groups': ['core']},
+        self.load({'tasks': {'core': {'open5gs': {'source': {'url': 'ssh://git@example.invalid/team/open5gs.git',
+                                              'branch': 'main'},
                                    'build_commands': [['python3', 'build.py']],
                                    'clean_commands': [['python3', 'clean.py']],
-                                   'deploy_commands': [['python3', 'deploy.py']]}}})
+                                   'deploy_commands': [['python3', 'deploy.py']]}}}})
         self.assertEqual(self.cli_plan("download", "core")["tasks"],
                          ["source.download.open5gs", "download.core"])
         for operation in ("build", "clean", "deploy"):
             plan = self.cli_plan(operation, "core")
             self.assertEqual(plan["steps"][0]["task"], f"{operation}.open5gs")
-            self.assertEqual(plan["steps"][0]["cwd"], str(self.root / "source/open5gs"))
+            self.assertEqual(plan["steps"][0]["cwd"], str(self.root))
             self.assertEqual(plan["steps"][0]["argv"], ["python3", f"{operation}.py"])
 
     def repo(self, name):
@@ -144,19 +143,27 @@ class ModuleTasks(unittest.TestCase):
 
     def test_real_download_update_build_clean_and_deploy(self):
         gnb, core, shared, optional = [self.repo(name) for name in ("gnb", "core", "shared", "optional")]
-        build = [sys.executable, "-c", "from pathlib import Path; Path('build.out').write_text(Path('input').read_text())"]
-        deploy = [sys.executable, "-c", "from pathlib import Path; Path('deployed.out').write_text(Path('build.out').read_text())"]
-        clean = [sys.executable, "-c", "from pathlib import Path; Path('build.out').unlink()"]
+        build = [sys.executable, "-c", "import sys; from pathlib import Path; p=Path(sys.argv[1]); (p/'build.out').write_text((p/'input').read_text())"]
+        deploy = [sys.executable, "-c", "import sys; from pathlib import Path; p=Path(sys.argv[1]); (p/'deployed.out').write_text((p/'build.out').read_text())"]
+        clean = [sys.executable, "-c", "import sys; from pathlib import Path; (Path(sys.argv[1])/'build.out').unlink()"]
         self.load({
             "tasks": {
                 "common": {"source": {"url": shared.as_uri(), "path": "source/common"}, "default": False},
-                "gnb": {"source": {"url": gnb.as_uri(), "path": "source/ran/gnb", "branch": "main", "groups": ["radio"]},
-                        "source_dependencies": ["common"], "build_commands": [build], "clean_commands": [clean],
-                        "deploy_commands": [deploy]},
-                "open5gs": {"source": {"url": core.as_uri(), "path": "source/core/open5gs", "branch": "main", "groups": ["core"]},
-                            "source_dependencies": ["common"], "build_commands": [build], "deploy_commands": [deploy]},
-                "experimental": {"source": {"url": optional.as_uri(), "default": False, "groups": ["radio"]},
-                                 "build_commands": [["echo", "experimental"]]}
+                "radio": {
+                    "gnb": {"source": {"url": gnb.as_uri(), "path": "source/ran/gnb", "branch": "main"},
+                            "source_dependencies": ["common"],
+                            "build_commands": [[*build, "source/ran/gnb"]],
+                            "clean_commands": [[*clean, "source/ran/gnb"]],
+                            "deploy_commands": [[*deploy, "source/ran/gnb"]]},
+                    "experimental": {"source": {"url": optional.as_uri(), "default": False},
+                                     "build_commands": [["echo", "experimental"]]}
+                },
+                "core": {
+                    "open5gs": {"source": {"url": core.as_uri(), "path": "source/core/open5gs", "branch": "main"},
+                                "source_dependencies": ["common"],
+                                "build_commands": [[*build, "source/core/open5gs"]],
+                                "deploy_commands": [[*deploy, "source/core/open5gs"]]}
+                }
             }
         })
         plan = self.cli_plan("download", "all")
@@ -196,14 +203,14 @@ class ModuleTasks(unittest.TestCase):
     def test_advanced_module_operation_reuses_native_targets_and_transfers(self):
         self.load({'transfer_history': {'enabled': True},
              'targets': {'lab': {'kind': 'ssh', 'host': 'dev@example.invalid', 'workdir': '/srv/demo'}},
-             'tasks': {'gnb': {'source': {'path': 'src', 'groups': ['radio']},
+             'tasks': {'radio': {'gnb': {'source': {'path': 'src'},
                                'build_commands': [['make', '-j4']],
                                'deploy': {'target': 'lab',
                                           'commands': [['./activate.sh']],
                                           'transfers': [{'kind': 'rsync',
                                                          'target': 'lab',
                                                          'source': 'dist/gnb',
-                                                         'destination': 'stage/gnb'}]}}}})
+                                                         'destination': 'stage/gnb'}]}}}}})
         plan = self.cli_plan("deploy", "radio")
         self.assertEqual([s["target_kind"] for s in plan["steps"]], ["transfer", "ssh"])
         self.assertEqual(plan["steps"][0]["transfer_info"]["sources"], ["dist/gnb"])
@@ -221,14 +228,13 @@ class ModuleTasks(unittest.TestCase):
         self.assertEqual(self.cli_plan("download", "one")["tasks"], ["source.download.one", "download.one"])
 
     def test_configured_single_command_can_own_business_arguments(self):
-        self.load({'tasks': {'open5gs': {'source': {'path': 'core', 'groups': ['core']},
-                                   'cwd': '.',
+        self.load({'tasks': {'core': {'open5gs': {'source': {'path': 'core'},
                                    'forward_args': True,
                                    'build_commands': [['echo', 'build', 'core']],
-                                   'deploy_commands': [['echo', 'deploy', 'core']]},
-                       'gnb': {'source': {'path': 'ran', 'groups': ['radio']},
+                                   'deploy_commands': [['echo', 'deploy', 'core']]}},
+                       'radio': {'gnb': {'source': {'path': 'ran'},
                                'forward_args': True,
-                               'build_commands': [['echo', 'build', 'ran']]},
+                               'build_commands': [['echo', 'build', 'ran']]}},
                        'all': {'build_commands': [['echo', 'build', 'all']], 'forward_args': True}}})
         for invocation, expected in (
             (("build", "core", "--platform", "phytium", "--jobs", "8"),
@@ -243,15 +249,39 @@ class ModuleTasks(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.call("plan", "build", "misspelled", "--platform", "phytium")
 
+    def test_nested_groups_select_descendants_without_changing_checkout_paths(self):
+        self.load({"tasks": {"radio": {
+            "gnb": {
+                "oai": {"source": {"url": "https://example.invalid/oai.git"},
+                        "build_commands": [["make", "-C", "source/oai"]]},
+            },
+            "library": {"source": {"url": "https://example.invalid/library.git",
+                                   "path": "vendor/special-library"}},
+            "retired": {"status": "disabled", "source": {"url": "https://example.invalid/old.git"}},
+        }}})
+        for selection in ("radio", "gnb", "oai"):
+            plan = self.cli_plan("build", selection)
+            self.assertEqual(plan["steps"][0]["argv"], ["make", "-C", "source/oai"])
+            self.assertEqual(plan["steps"][0]["cwd"], str(self.root))
+        def checkout_paths(selection):
+            return [step["argv"][step["argv"].index("--path") + 1]
+                    for step in self.cli_plan("download", selection)["steps"]]
+        self.assertEqual(checkout_paths("radio"), ["source/oai", "vendor/special-library"])
+        self.assertEqual(checkout_paths("gnb"), ["source/oai"])
+        self.assertEqual(checkout_paths("library"), ["vendor/special-library"])
+        self.assertFalse((self.root / "source").exists())
+
     def test_docker_source_uses_explicit_pull_recipe(self):
         digest = "sha256:" + "a" * 64
         self.load({"tasks": {
-            "builder": {"source": {"type": "docker", "url": f"registry.example.invalid/tool/builder@{digest}",
-                                   "platform": "linux/amd64", "groups": ["deps"], "default": False},
-                        "build_commands": [["echo", "builder ready"]]},
-            "runtime": {"source": {"type": "docker", "url": "registry.example.invalid/app/runtime:1",
-                                   "platform": "linux/arm64", "groups": ["deps"]}},
-            "library": {"source": {"type": "git", "url": "https://example.invalid/library.git", "groups": ["deps"]}}
+            "deps": {
+                "builder": {"source": {"type": "docker", "url": f"registry.example.invalid/tool/builder@{digest}",
+                                       "platform": "linux/amd64", "default": False},
+                            "build_commands": [["echo", "builder ready"]]},
+                "runtime": {"source": {"type": "docker", "url": "registry.example.invalid/app/runtime:1",
+                                       "platform": "linux/arm64"}},
+                "library": {"source": {"type": "git", "url": "https://example.invalid/library.git"}}
+            }
         }})
         plan = self.cli_plan("download", "builder")
         self.assertEqual(plan["steps"][0]["argv"],
@@ -282,6 +312,10 @@ class ModuleTasks(unittest.TestCase):
             {'tasks': {'x': {'source': {'path': 'x'}}}},
             {'tasks': {'x': {'build_commands': [['true']], 'default': 1}}},
             {'tasks': {'x': {'build_commands': [['true']], 'groups': ['all']}}},
+            {'tasks': {'x': {'source': {'url': 'https://example.invalid/x', 'groups': ['all']}}}},
+            {'tasks': {'x': {'build_commands': [['true']], 'cwd': '.'}}},
+            {'tasks': {'a': {'x': {'build_commands': [['true']]}}, 'b': {'x': {'build_commands': [['true']]}}}},
+            {'tasks': {'all': {'x': {'build_commands': [['true']]}}}},
             {'tasks': {'x': {'build_commands': [['true']], 'commands': [['true']]}}},
             {'tasks': {'x': {'build_commands': [['true']], 'build': {'commands': [['true']]}}}},
             {'tasks': {'x': {'build_commands': [['true']]}}, 'commands': {'build.x': 'true'}},
@@ -312,12 +346,12 @@ class ModuleTasks(unittest.TestCase):
 
     def test_disabled_tasks_are_not_executable_or_selected(self):
         self.load({"tasks": {
-            "active": {"source": {"url": "https://example.invalid/active", "path": "src", "groups": ["core"]},
+            "core": {"active": {"source": {"url": "https://example.invalid/active", "path": "src"},
                        "status": "enabled", "build_commands": [["echo", "active"]],
                        "status_commands": [["echo", "healthy"]]},
-            "old": {"source": {"url": "https://example.invalid/old", "path": "src", "groups": ["core"]},
+            "old": {"source": {"url": "https://example.invalid/old", "path": "src"},
                     "status": "disabled", "build_commands": [["echo", "old"]],
-                    "deploy_commands": [["echo", "old-deploy"]]},
+                    "deploy_commands": [["echo", "old-deploy"]]}},
             "optional": {"source": {"type": "docker", "url": "example.invalid/builder:1"},
                          "default": False},
             "retired-command": {"status": "disabled", "commands": [["echo", "retired"]]}

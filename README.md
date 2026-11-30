@@ -71,56 +71,81 @@ For a project with several independently downloadable, buildable and deployable 
 ```json
 {
   "tasks": {
-    "frontend": {
-      "source": {
-        "url": "https://example.invalid/frontend.git",
-        "path": "source/frontend",
-        "branch": "main",
-        "groups": ["apps"]
+    "apps": {
+      "frontend": {
+        "source": {
+          "url": "https://example.invalid/frontend.git",
+          "branch": "main"
+        },
+        "build_commands": [
+          [
+            "pnpm",
+            "--dir",
+            "source/frontend",
+            "build"
+          ]
+        ],
+        "clean_commands": [
+          [
+            "pnpm",
+            "--dir",
+            "source/frontend",
+            "clean"
+          ]
+        ],
+        "deploy_commands": [
+          [
+            "rsync",
+            "-az",
+            "source/frontend/dist/",
+            "dev@example.invalid:/srv/web/"
+          ]
+        ]
       },
-      "build_commands": [
-        ["pnpm", "install", "--frozen-lockfile"],
-        ["pnpm", "build"]
-      ],
-      "clean_commands": [
-        ["pnpm", "clean"]
-      ],
-      "deploy_commands": [
-        ["rsync", "-az", "dist/", "dev@example.invalid:/srv/web/"]
-      ]
-    },
-    "backend": {
-      "source": {
-        "url": "https://example.invalid/backend.git",
-        "path": "source/backend",
-        "branch": "main",
-        "groups": ["apps"]
-      },
-      "build_commands": [
-        ["make", "-j8"]
-      ],
-      "clean_commands": [
-        ["make", "clean"]
-      ],
-      "deploy_commands": [
-        ["docker", "compose", "up", "-d"]
-      ]
+      "backend": {
+        "source": {
+          "url": "https://example.invalid/backend.git",
+          "branch": "main",
+          "path": "vendor/backend"
+        },
+        "build_commands": [
+          [
+            "make",
+            "-C",
+            "vendor/backend"
+          ]
+        ],
+        "clean_commands": [
+          [
+            "make",
+            "-C",
+            "vendor/backend",
+            "clean"
+          ]
+        ],
+        "deploy_commands": [
+          [
+            "bash",
+            "scripts/deploy-backend.sh"
+          ]
+        ]
+      }
     }
   }
 }
 ```
 
-The commands above are illustrative recipes; substitute the project's actual Git URLs and build/deploy tools. Each command runs in its module's source directory by default. For a module already in the project, omit the URL and use `"source": {"path": "frontend"}`.
+The commands above are illustrative recipes; substitute the project's actual Git URLs and build/deploy tools. The nesting under `tasks.apps` defines group membership; no `groups` field is needed. Git downloads go to `source/<task-name>` by default, or exactly to the project-relative directory specified by `source.path`. Group nesting never changes that path. All module recipes run in the project root; pass an explicit directory argument to the command when needed.
 
-**Keep recipes as simple as the operation allows.** A plain `make` or `make clean` belongs directly in JSON. If deployment needs substantial platform-specific logic, use an ordinary project script (shell, Python, compiled executable, or another language) for that operation, rather than recreating its logic as JSON parameters or conditional steps:
+**Keep recipes as simple as the operation allows.** A plain `make` or `make clean` belongs directly in JSON; for a component in another directory use `make -C path/to/component`. If deployment needs substantial platform-specific logic, use an ordinary project script (shell, Python, compiled executable, or another language) for that operation, rather than recreating its logic as JSON parameters or conditional steps:
 
 ```json
 {
   "tasks": {
     "service": {
       "source": {"path": "service"},
-      "build_commands": [["make"]],
-      "clean_commands": [["make", "clean"]],
+      "build_commands": [["make", "-C", "service"]],
+      "clean_commands": [["make", "-C", "service", "clean"]],
       "deploy_commands": [["bash", "scripts/deploy.sh"]],
       "forward_args": true
     }
@@ -128,7 +153,7 @@ The commands above are illustrative recipes; substitute the project's actual Git
 }
 ```
 
-Here `scripts/deploy.sh` is relative to the service directory. Devtool selects the module and action, runs the configured command and records its outcome. The script implements only that deployment, including any project-specific arguments, validation and rollback. It does not need to implement a second task dispatcher. Use `cwd` to change the command's working directory when appropriate. `devtool plan deploy service` shows the script invocation; it does not inspect or run the script.
+Here `scripts/deploy.sh` is relative to the project root. Devtool selects the module and action, runs the configured command and records its outcome. The script implements only that deployment, including any project-specific arguments, validation and rollback. It does not need to implement a second task dispatcher. No module-level `cwd` is needed. `devtool plan deploy service` shows the script invocation; it does not inspect or run the script.
 
 Source downloaders are selected by `source.type`: omitted or `"git"` uses Git; `"docker"` pulls an explicitly tagged or digest-pinned image into the local Docker engine. Docker sources do not create a checkout directory, and their commands default to the project root.
 
@@ -166,7 +191,7 @@ Download-only dependencies are also ordinary task objects. Reference their task 
     "app": {
       "source": {"url": "https://example.invalid/app.git"},
       "source_dependencies": ["library"],
-      "build_commands": [["make"]]
+      "build_commands": [["make", "-C", "source/app"]]
     },
     "library": {
       "source": {"url": "https://example.invalid/library.git"}

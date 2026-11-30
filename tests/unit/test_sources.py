@@ -31,9 +31,9 @@ class SourceTests(unittest.TestCase):
     def test_declarative_source_group_default_exclusion(self):
         cfg = self.root / 'devtool.json'
         cfg.write_text(json.dumps({"tasks": {
-            "radio": {"source": {"url": "https://example.invalid/radio.git", "groups": ["ran"], "branch": "main"}},
-            "optional": {"source": {"url": "https://example.invalid/optional.git", "groups": ["extra"]}, "default": False},
-            "old": {"source": {"url": "https://example.invalid/old.git", "groups": ["ran"]}, "status": "disabled"}
+            "ran": {"radio": {"source": {"url": "https://example.invalid/radio.git", "branch": "main"}},
+                    "old": {"source": {"url": "https://example.invalid/old.git"}, "status": "disabled"}},
+            "extra": {"optional": {"source": {"url": "https://example.invalid/optional.git"}, "default": False}}
         }}))
         project=read_project(cfg)
         self.assertEqual(make_plan(project,action_task(project,'download')).tasks,('source.download.radio','download.all'))

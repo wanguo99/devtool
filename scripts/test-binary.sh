@@ -108,34 +108,33 @@ SH
 cat > "$scratch/modules.json" <<'JSON'
 {
   "tasks": {
-    "local": {
-      "source": {
-        "path": "data",
-        "groups": [
-          "apps"
+    "apps": {
+      "local": {
+        "source": {
+          "path": "data"
+        },
+        "build_commands": [
+          [
+            "sh",
+            "-c",
+            "printf module-build > data/build.out"
+          ]
+        ],
+        "clean_commands": [
+          [
+            "rm",
+            "--",
+            "data/build.out"
+          ]
+        ],
+        "deploy_commands": [
+          [
+            "sh",
+            "-c",
+            "cp data/build.out data/deployed.out"
+          ]
         ]
-      },
-      "build_commands": [
-        [
-          "sh",
-          "-c",
-          "printf module-build > build.out"
-        ]
-      ],
-      "clean_commands": [
-        [
-          "rm",
-          "--",
-          "build.out"
-        ]
-      ],
-      "deploy_commands": [
-        [
-          "sh",
-          "-c",
-          "cp build.out deployed.out"
-        ]
-      ]
+      }
     },
     "optional": {
       "source": {
@@ -159,8 +158,14 @@ cat > "$scratch/modules.json" <<'JSON'
     },
     "retired": {
       "status": "disabled",
-      "source": {"url": "https://example.invalid/retired.git"},
-      "build_commands": [["false"]]
+      "source": {
+        "url": "https://example.invalid/retired.git"
+      },
+      "build_commands": [
+        [
+          "false"
+        ]
+      ]
     },
     "recipe": {
       "default": false,

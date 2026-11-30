@@ -5,23 +5,56 @@ from pathlib import Path
 
 from ..model import DevtoolError, identifier, strings, text
 from .schema import fields, mapping
-from .tasks import environment
+from .tasks import environment, TASK_FIELDS
 
 
 OPERATIONS = ("build", "clean", "deploy", "test", "start", "stop", "status", "logs")
-SOURCE_FIELDS = {"type", "url", "path", "branch", "revision", "submodules", "groups", "default", "platform"}
+SOURCE_FIELDS = {"type", "url", "path", "branch", "revision", "submodules", "default", "platform"}
 OPERATION_FIELDS = {*OPERATIONS, *(operation + "_commands" for operation in OPERATIONS)}
-MODULE_FIELDS = {"source", "source_dependencies", "groups", "default", *OPERATION_FIELDS}
+MODULE_FIELDS = {"source", "source_dependencies", "default", *OPERATION_FIELDS}
+
+
+def task_leaves(tree):
+    """Return leaf objects with their enclosing group names and JSON locations.
+
+    Leaf and group names are globally unique: source checkouts and direct CLI
+    selections use the leaf name, never a filesystem path derived from groups.
+    """
+    leaves = {}
+    seen = set()
+    markers = MODULE_FIELDS | TASK_FIELDS | {"groups"}
+    object_fields = {"source", "env", "secret_env", "when", "manifest", *OPERATIONS}
+
+    def walk(nodes, parents=()):
+        label = ".".join(("tasks", *parents))
+        for name, value in mapping(nodes, label).items():
+            identifier(name, "task or group name")
+            location = label + "." + name
+            if name in seen:
+                raise DevtoolError(f"duplicate task or group name {name!r} at {location}")
+            seen.add(name)
+            spec = dict(mapping(value, location))
+            if any(key in markers and (key in object_fields or not isinstance(value, dict))
+                   for key, value in spec.items()):
+                if name == "all" and parents:
+                    raise DevtoolError("tasks.all is reserved for root aggregate recipes")
+                if "groups" in spec or (isinstance(spec.get("source"), dict) and "groups" in spec["source"]):
+                    raise DevtoolError(f"{location}: use nested task groups instead of groups fields")
+                leaves[name] = (spec, parents, location)
+            else:
+                if name == "all" or not spec:
+                    raise DevtoolError(f"{location}: empty or reserved task group")
+                walk(spec, (*parents, name))
+    walk(tree)
+    return leaves
 
 
 def expand_module_tasks(data: dict) -> tuple[dict, dict, tuple[str, ...]]:
     """Compile enabled task objects into ordinary operations and source recipes."""
-    declared = mapping(data.get("tasks", {}), "tasks")
+    declared = task_leaves(data.get("tasks", {}))
     raw_tasks = {}
     disabled = []
-    for name, value in declared.items():
-        identifier(name, "task name")
-        spec = dict(mapping(value, f"tasks.{name}"))
+    for name, (spec, groups, label) in declared.items():
         # A nested status operation is still a task recipe. A string at
         # module level is the availability switch, not a service command.
         status = spec.get("status", "enabled")
@@ -54,12 +87,12 @@ def expand_module_tasks(data: dict) -> tuple[dict, dict, tuple[str, ...]]:
 
     for name, raw in modules.items():
         identifier(name, "module task name")
-        if name == "all" and set(raw) & {"source", "source_dependencies", "groups", "default"}:
+        if name == "all" and set(raw) & {"source", "source_dependencies", "default"}:
             raise DevtoolError("tasks.all defines aggregate recipes, not another source or module")
         if name in commands:
             raise DevtoolError(f"module task {name!r} conflicts with an explicit command")
-        label = f"tasks.{name}"
-        spec = fields(raw, {"cwd", "env", "forward_args", *MODULE_FIELDS}, label)
+        _, groups, label = declared[name]
+        spec = fields(raw, {"env", "forward_args", *MODULE_FIELDS}, label)
         source = fields(spec.get("source", {}), SOURCE_FIELDS, f"{label}.source")
         kind = source.get("type", "git")
         path = text(source.get("path", "source/" + name if "url" in source and kind == "git" else "."),
@@ -71,17 +104,10 @@ def expand_module_tasks(data: dict) -> tuple[dict, dict, tuple[str, ...]]:
         if type(included) is not bool or ("default" in source and
                 (type(source["default"]) is not bool or source["default"] != included)):
             raise DevtoolError(f"{label}.default must be a consistent boolean")
-        groups = tuple(dict.fromkeys((*strings(spec.get("groups", []), f"{label}.groups"),
-                                      *strings(source.get("groups", []), f"{label}.source.groups"))))
-        for group in groups:
-            identifier(group, "module group")
-            if group == "all" or (group in declared and group != name):
-                raise DevtoolError(f"module group {group!r} conflicts with a module or reserved name")
         env = environment(spec.get("env", {}), f"{label}.env")
         forward_args = spec.get("forward_args", False)
         if type(forward_args) is not bool:
             raise DevtoolError(f"{label}.forward_args must be boolean")
-        cwd = text(spec.get("cwd", path), f"{label}.cwd")
         refs = strings(spec.get("source_dependencies", []), f"{label}.source_dependencies")
         if len(set(refs)) != len(refs) or name in refs:
             raise DevtoolError(f"duplicate source references in {label}")
@@ -107,13 +133,12 @@ def expand_module_tasks(data: dict) -> tuple[dict, dict, tuple[str, ...]]:
                 raise DevtoolError(f"module operation {key!r} conflicts with an explicit task")
             # Per-operation tables can set the existing full task fields, for
             # example a remote target or transfers. The simple form merely
-            # provides the command list and inherits the module's directory.
+            # provides the command list and runs in the project root.
             task = dict(mapping(spec.get(operation, {}), f"{label}.{operation}"))
             if command_key in spec:
                 if "commands" in task or "steps" in task:
                     raise DevtoolError(f"{label}.{command_key} conflicts with {operation} commands")
                 task["commands"] = spec[command_key]
-            task.setdefault("cwd", cwd if task.get("target", "local") == "local" else ".")
             task.setdefault("forward_args", forward_args)
             task["env"] = {**env, **environment(task.get("env", {}), f"{label}.{operation}.env")}
             task.setdefault("description", f"{operation} module {name}")

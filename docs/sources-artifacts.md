@@ -7,50 +7,60 @@ These built-in operations are available in the same executable. They are optiona
 ```json
 {
   "tasks": {
-    "frontend": {
-      "source": {
-        "url": "https://example.invalid/frontend.git",
-        "path": "source/frontend",
-        "branch": "main",
-        "groups": ["web"]
+    "web": {
+      "frontend": {
+        "source": {
+          "url": "https://example.invalid/frontend.git",
+          "branch": "main"
+        },
+        "source_dependencies": [
+          "library"
+        ]
+      },
+      "library": {
+        "source": {
+          "url": "https://example.invalid/library.git",
+          "path": "vendor/library",
+          "revision": "0123456789012345678901234567890123456789",
+          "submodules": true
+        }
       }
     },
-    "library": {
+    "backend": {
       "source": {
-        "url": "https://example.invalid/library.git",
-        "path": "source/library",
-        "revision": "0123456789012345678901234567890123456789",
-        "groups": ["web", "backend"],
-        "submodules": true
-      }
+        "url": "https://example.invalid/backend.git"
+      },
+      "source_dependencies": [
+        "library"
+      ]
     },
     "legacy": {
       "source": {
         "url": "https://example.invalid/legacy.git",
-        "default": false,
-        "groups": ["legacy"]
+        "default": false
       }
     }
   }
 }
 ```
 
-`devtool download` clones missing default sources. `devtool download web` selects a group, and `devtool download legacy` explicitly selects the omitted component. Each source name is also a selection group. Existing repos must match their configured origin; clone skips them, update fetches origin without changing HEAD or merging. A new clone is prepared in a temporary sibling directory and published only after successful preparation. An explicitly pinned commit uses a detached checkout on the **new clone**; an existing checkout is never automatically moved to that revision. Submodule initialization is opt-in and fills only missing submodules; initialized submodule checkouts and edits are preserved. No implicit upstream remote, push, reset, or cleanup is performed. Paths must be fixed, non-overlapping project-relative locations; URLs may not embed HTTP credentials. Supply access through normal Git credential helpers or SSH configuration. Use project-specific scripts for unusual repository layouts or strict mirror remapping policies.
+`devtool download` clones missing default sources. `devtool download web` selects a group, and `devtool download legacy` explicitly selects the omitted component. Each source name can be selected directly. Enclosing task objects define its groups; nested groups include all descendants. Existing repos must match their configured origin; clone skips them, update fetches origin without changing HEAD or merging. A new clone is prepared in a temporary sibling directory and published only after successful preparation. An explicitly pinned commit uses a detached checkout on the **new clone**; an existing checkout is never automatically moved to that revision. Submodule initialization is opt-in and fills only missing submodules; initialized submodule checkouts and edits are preserved. No implicit upstream remote, push, reset, or cleanup is performed. Paths must be fixed, non-overlapping project-relative locations; URLs may not embed HTTP credentials. Supply access through normal Git credential helpers or SSH configuration. Use project-specific scripts for unusual repository layouts or strict mirror remapping policies.
 
-The default downloader type is `git`, which can also be specified explicitly. Each source has exactly one checkout path. Symlinks and overlapping source paths are rejected; plans do not create directories or links.
+The default downloader type is `git`, which can also be specified explicitly. Each Git source has exactly one checkout path. Omit `path` to download into `source/<task-name>`, or set it explicitly to a project-relative directory such as `vendor/library`. Task group nesting never changes checkout paths. Symlinks and overlapping source paths are rejected; plans do not create directories or links.
 
 For container image dependencies use the Docker downloader:
 
 ```json
 {
   "tasks": {
-    "builder": {
-      "source": {
-        "type": "docker",
-        "url": "registry.example.invalid/team/builder:1",
-        "platform": "linux/arm64",
-        "groups": ["images"],
-        "default": false
+    "images": {
+      "builder": {
+        "source": {
+          "type": "docker",
+          "url": "registry.example.invalid/team/builder:1",
+          "platform": "linux/arm64",
+          "default": false
+        }
       }
     }
   }

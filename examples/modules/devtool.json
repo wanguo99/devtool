@@ -1,43 +1,88 @@
 {
   "tasks": {
-    "frontend": {
-      "source": {
-        "url": "https://example.invalid/frontend.git",
-        "path": "source/frontend",
-        "branch": "main",
-        "groups": ["apps"]
+    "apps": {
+      "frontend": {
+        "source": {
+          "url": "https://example.invalid/frontend.git",
+          "path": "source/frontend",
+          "branch": "main"
+        },
+        "build_commands": [
+          [
+            "pnpm",
+            "--dir",
+            "source/frontend",
+            "install",
+            "--frozen-lockfile"
+          ],
+          [
+            "pnpm",
+            "--dir",
+            "source/frontend",
+            "build"
+          ]
+        ],
+        "clean_commands": [
+          [
+            "pnpm",
+            "--dir",
+            "source/frontend",
+            "clean"
+          ]
+        ],
+        "deploy_commands": [
+          [
+            "rsync",
+            "-az",
+            "source/frontend/dist/",
+            "dev@example.invalid:/srv/web/"
+          ]
+        ],
+        "source_dependencies": [
+          "builder"
+        ]
       },
-      "build_commands": [
-        ["pnpm", "install", "--frozen-lockfile"],
-        ["pnpm", "build"]
-      ],
-      "clean_commands": [
-        ["pnpm", "clean"]
-      ],
-      "deploy_commands": [
-        ["rsync", "-az", "dist/", "dev@example.invalid:/srv/web/"]
-      ],
-      "source_dependencies": ["builder"]
-    },
-    "backend": {
-      "source": {
-        "url": "https://example.invalid/backend.git",
-        "path": "source/backend",
-        "branch": "main",
-        "groups": ["apps"]
-      },
-      "build_commands": [
-        ["make", "-j8"]
-      ],
-      "clean_commands": [
-        ["make", "clean"]
-      ],
-      "test_commands": [
-        ["make", "test"]
-      ],
-      "deploy_commands": [
-        ["docker", "compose", "up", "-d"]
-      ]
+      "backend": {
+        "source": {
+          "url": "https://example.invalid/backend.git",
+          "path": "source/backend",
+          "branch": "main"
+        },
+        "build_commands": [
+          [
+            "make",
+            "-C",
+            "source/backend",
+            "-j8"
+          ]
+        ],
+        "clean_commands": [
+          [
+            "make",
+            "-C",
+            "source/backend",
+            "clean"
+          ]
+        ],
+        "test_commands": [
+          [
+            "make",
+            "-C",
+            "source/backend",
+            "test"
+          ]
+        ],
+        "deploy_commands": [
+          [
+            "docker",
+            "compose",
+            "--project-directory",
+            "source/backend",
+            "up",
+            "-d"
+          ]
+        ]
+      }
     },
     "builder": {
       "source": {

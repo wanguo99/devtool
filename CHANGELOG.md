@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Derive groups from nested task objects, e.g. tasks.core.service; reject redundant groups and module-level cwd fields. Module commands execute from the project root; source.path remains optional and defaults to source/NAME independent of grouping.
+
 - Remove alternate source checkout aliases, legacy backend delegation, and the generated clone compatibility entry. Native source tasks are download/update only, with exactly one canonical checkout path per Git source. Ordinary scripted recipes and explicitly defined task shortcuts remain available.
 
 - Clarify the minimal integration boundary: direct commands for simple operations and independent project-owned scripts for complex operations; no project-wide dispatcher or exhaustive declarative workflow required. Cover mixed direct make/clean and scripted deployment in the native module regression tests.

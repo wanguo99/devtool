@@ -59,6 +59,9 @@ def parse_transfers(value, key, targets):
     return transfers
 
 
+TASK_FIELDS = {"description", "dependencies", "commands", "cwd", "env", "secret_env", "resources", "timeout", "artifacts", "target", "transfers", "requires", "verify_manifests", "manifest", "images", "tools", "steps", "when", "on_failure", "cleanup", "forward_args"}
+
+
 def parse_tasks(data, defaults, parameters, targets):
     global_env=environment(defaults.get("env",{}),"defaults.env")
     tasks: dict[str, Task] = {}
@@ -69,7 +72,7 @@ def parse_tasks(data, defaults, parameters, targets):
         if key in tasks:
             raise DevtoolError(f"duplicate task {key!r} in commands and tasks")
         identifier(key, "task name")
-        spec = fields(value, {"description", "dependencies", "commands", "cwd", "env", "secret_env", "resources", "timeout", "artifacts", "target", "transfers", "requires", "verify_manifests", "manifest", "images", "tools", "steps", "when", "on_failure", "cleanup", "forward_args"}, f"task {key}")
+        spec = fields(value, TASK_FIELDS, f"task {key}")
         description = spec.get("description", "")
         if not isinstance(description, str):
             raise DevtoolError(f"description for {key} must be a string")
