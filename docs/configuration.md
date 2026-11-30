@@ -2,6 +2,8 @@
 
 Devtool discovers the project root using `devtool.json` in the current directory or an ancestor, or an explicit `--project DIR`. The default file can be a symlink. Use `-c FILE` / `--config FILE` to select a different JSON file; a relative filename is interpreted relative to the project root. If there is no default file and no explicit project root, the current directory is the root for an explicit config. A missing explicit configuration is an error. Relative task paths, source paths, artifacts, providers and transfer history use the project root, independent of the selected file location. Local commands receive engine-owned `DEVTOOL_CONFIG` and `DEVTOOL_PROJECT_ROOT` environment variables. Use the selected file to declare literal business arguments, not a special engine platform mode.
 
+Use `devtool config` to print the current selection. `devtool config configs/variant.json` validates the selected JSON and atomically updates the default `devtool.json` symlink. Existing regular configuration files are not overwritten; move them to a named file before switching. An invalid or missing selection leaves the current default unchanged. `-c FILE` is a temporary override and cannot be combined with `config FILE`.
+
 Copy [the reusable configuration template](../templates/devtool.json) into a new project as `devtool.json`. The template contains a minimal `commands` object with a harmless doctor command. Add optional JSON objects and fields only as needed; see the [complete example](../examples/complete/devtool.json). At least one task is required; an empty object does not implicitly select any project action. JSON is the only accepted configuration format; duplicate object keys, non-finite constants and a non-object root are rejected. Run `devtool validate` and `devtool plan` for the intended action before executing it.
 
 ## Minimal commands
@@ -92,18 +94,18 @@ Commands run from the project root regardless of the download location. Prefer a
 | --- | --- |
 | `source` | Optional Git/Docker/local source object. Every source belongs to a named task; no top-level source catalog. Default `"type": "git"`: `url`, `path`, `branch`, `revision`, `submodules`, `default`. Git checkout paths are fixed and project-relative; `source/<name>` is the default. Explicit `"type": "docker"`: `url` (tagged image or SHA-256 digest), optional `platform`, `default`. Omit `url` for an existing local component, e.g. `"source": {"path": "frontend"}`. Source paths do not set command working directories. |
 | `build_commands`, `clean_commands`, `deploy_commands` | Optional command lists. Use nested argv arrays or a command string/list of command strings, as in ordinary task `commands`. |
-| `test_commands`, `start_commands`, `stop_commands`, `status_commands`, `logs_commands` | Optional additional independent operations. |
+| `start_commands`, `stop_commands`, `update_commands`, `test_commands`, `status_commands`, `logs_commands` | Optional additional independent operations. |
 | `env` | Common non-secret environment for module operations; inherits `defaults.env`. |
 | `default` | Whether the module participates in default `all` operations (default true). An inline `source.default` can also specify the selection. |
-| `source_dependencies` | Optional list of other downloadable task names in `tasks`. Download/update includes their transitive source dependencies once; references to disabled, unknown or cyclic source tasks are rejected. It does not imply build/deploy dependencies. |
+| `source_dependencies` | Optional list of other downloadable task names in `tasks`. Download and refresh include their transitive source dependencies once; references to disabled, unknown or cyclic source tasks are rejected. It does not imply build/deploy dependencies. |
 | `status` | `"enabled"` (default) or `"disabled"`. A disabled task is excluded from all native execution and group selection, including explicit selection. Its state/name are checked but its inactive recipe and source layout are not resolved until enabled. `list` and `validate` report disabled names. Use `status_commands` for the service status operation. The aggregate `tasks.all` object is not a disableable module. |
 | `forward_args` | Optional boolean (default false). For a single-command operation, pass additional business arguments without requiring `--` or duplicate option declarations. Put the module name before business flags. Engine controls remain reserved; after `--` all arguments are literal. A group with a single such member aliases that member; multi-member groups require an explicit single-command recipe to forward arguments. |
 
 A task group is a nested object containing tasks or further groups. Each leaf is identified by a globally unique name and belongs to every enclosing group; group names are also unique so CLI selection is unambiguous. The explicit `groups` and module-level `cwd` properties are not accepted. Module commands run at the project root. For advanced full-task and per-operation step definitions, an explicit working directory remains available when genuinely needed.
 
-Run `devtool download gnb`, `devtool update gnb`, `devtool build gnb`, `devtool clean gnb`, or `devtool deploy gnb`. Local-only modules without a downloadable source or source references have no download/update operation. `devtool build radio` selects modules in group `radio`; `devtool build all` or simply `devtool build` selects default modules containing a build recipe. Similarly, download/update groups are generated by the existing native source engine. All operations run in configuration declaration order unless explicit task dependencies specify another order; shared source tasks are executed once. An independently non-default source referenced by a default module is included in the default source download. A module with `"default": false` is still available by explicit name or group. Unlike this opt-in selection, `"status": "disabled"` removes all native operations; requiring a disabled source is an error. Disable individual task objects, not a dedicated group. A nested `"all": {"build_commands": [...], "deploy_commands": [...]}` object inside `tasks` can override the generated default operations, without dotted task keys. It declares aggregate recipes only, not a source. An explicit full group task such as `build.radio` can override a generated group. Download and update use their own native task groups.
+Run `devtool download gnb`, `devtool download gnb --refresh`, `devtool build gnb`, `devtool clean gnb`, or `devtool deploy gnb`. Local-only modules without a downloadable source or source references have no download/refresh operation. `devtool build radio` selects modules in group `radio`; `devtool build all` or simply `devtool build` selects default modules containing a build recipe. Similarly, download/refresh groups are generated by the existing native source engine. All operations run in configuration declaration order unless explicit task dependencies specify another order; shared source tasks are executed once. An independently non-default source referenced by a default module is included in the default source download. A module with `"default": false` is still available by explicit name or group. Unlike this opt-in selection, `"status": "disabled"` removes all native operations; requiring a disabled source is an error. Disable individual task objects, not a dedicated group. A nested `"all": {"build_commands": [...], "deploy_commands": [...]}` object inside `tasks` can override the generated default operations, without dotted task keys. It declares aggregate recipes only, not a source. An explicit full group task such as `build.radio` can override a generated group. Download and source refresh use their own native task groups. `update MODULE` instead executes only the configured `update_commands` service recipe, with no implied fetch, build, deployment, or lifecycle steps.
 
-Keep stages independent: no implicit download, clean, build, test or service activation is added to another operation. `clean` executes exactly the configured commands, never inferred file deletion. `validate`, `plan` and `--check` remain read-only. Native Git clone preserves existing checkouts and update fetches without changing HEAD. Docker sources execute `docker pull` for both download and update, without implicit building, exporting or running containers. See [source preparation](sources-artifacts.md#source-preparation) for type-specific fields and policies.
+Keep stages independent: no implicit download, clean, build, test or service activation is added to another operation. `clean` executes exactly the configured commands, never inferred file deletion. `validate`, `plan` and `--check` remain read-only. Native Git clone preserves existing checkouts and download --refresh fetches without changing HEAD. Docker sources execute `docker pull` for both download and download --refresh, without implicit building, exporting or running containers. See [source preparation](sources-artifacts.md#source-preparation) for type-specific fields and policies.
 
 For more advanced operations, use an optional nested operation table with the ordinary [task fields](#full-task-settings):
 
@@ -296,19 +298,19 @@ Write `{{{{` and `}}}}` to produce literal double braces in configured strings. 
 ```json
 {
   "commands": {
-    "source.fetch": "git fetch origin"
+    "service.inspect": ["docker", "ps"]
   },
   "aliases": {
-    "update": "source.fetch"
+    "inspect": "service.inspect"
   }
 }
 ```
 
-Aliases map to existing task names. `update` is not assigned a built-in behavior: each project defines the meaning it intends. Use `devtool validate` to validate the schema and dependency graph, `devtool list` to discover tasks, and `devtool plan COMMAND` before operations whose effects should be reviewed. `--check` reports local preflight status without execution, and `--json` emits a structured operation result for automation. All commands return a nonzero exit status on failure.
+Aliases map to existing task names. In this example, `inspect` is an optional configured command. Use `devtool validate` to validate the schema and dependency graph, `devtool list` to discover tasks, and `devtool plan COMMAND` before operations whose effects should be reviewed. `--check` reports local preflight status without execution, and `--json` emits a structured operation result for automation. All commands return a nonzero exit status on failure.
 
 ## Optional source and artifact declarations
 
-Each downloadable task object generates grouped download/update operations. Full tasks may declare `tools`, `requires`, `images`, `manifest` and `verify_manifests` for local input and immutable build-output checks. See [source groups and artifact contracts](sources-artifacts.md).
+Each downloadable task object generates grouped download/refresh operations. Full tasks may declare `tools`, `requires`, `images`, `manifest` and `verify_manifests` for local input and immutable build-output checks. See [source groups and artifact contracts](sources-artifacts.md).
 
 ## Advanced workflows
 

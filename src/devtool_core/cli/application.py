@@ -8,6 +8,7 @@ from pathlib import Path
 import sys
 
 from ..config import CONFIG, ConfigNotFound, find_config, read_project, read_identity, project_name, project_root, config_path
+from ..config.selection import select_default
 from ..model import DevtoolError, Project, Plan, Step, identifier, ID
 from ..planning.planner import action_task, make_plan
 from ..execution.runner import execute
@@ -123,7 +124,8 @@ def main(argv=None):
             prefix=prefix_parser.parse_args(argv[:command_index(argv)])
             if "--help" not in argv and "-h" not in argv:
                 preloaded=project_context(prefix)
-        if preloaded and any(task.forward_args for task in preloaded.tasks.values()) and action not in CORE_COMMANDS:
+        if (preloaded and any(task.forward_args for task in preloaded.tasks.values()) and action not in CORE_COMMANDS
+                and not (action == "download" and "--refresh" in argv)):
             outer_index = command_index(argv)
             planned = argv[outer_index] == "plan"
             controls, business = forwarded_arguments(argv[outer_index + 1 + int(planned):])
@@ -140,8 +142,17 @@ def main(argv=None):
                 return finish_plan(plan, display=planned or controls.dry_run,
                                    check=controls.check, json_output=controls.json)
         args=parser(extra,preloaded.options if preloaded else {}).parse_args(argv)
-        if forwarded and action in {"init", "list", "validate", "history", "show"}:
+        if forwarded and action in {"config", "init", "list", "validate", "history", "show"}:
             raise DevtoolError("arguments after -- are only for project tasks or exec")
+        if args.command == "config":
+            if args.file:
+                if args.config is not None:
+                    raise DevtoolError("choose either -c for a temporary selection or config FILE for the default")
+                selection = select_default(args.project, args.file, allow_providers=args.allow_providers)
+            else:
+                selection = find_config(args.project, config=args.config)
+            print(selection.path)
+            return 0
         if args.command == "init":
             init_project(args.project, args.name, args.config)
             return 0
@@ -171,7 +182,8 @@ def main(argv=None):
         if action == "exec":
             plan = direct_plan(project,args)
         else:
-            requested = args.name if action == "task" else action_task(project, action, args.module)
+            requested = (args.name if action == "task" else
+                         action_task(project, "download-refresh" if action == "download" and args.refresh else action, args.module))
             supplied=list(args.overrides)
             for flag,option in project.options.items():
                 for value in getattr(args,"project_option_"+flag.replace("-","_"),None) or []:

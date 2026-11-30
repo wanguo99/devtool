@@ -8,7 +8,7 @@ from .schema import fields, mapping
 from .tasks import environment, TASK_FIELDS
 
 
-OPERATIONS = ("build", "clean", "deploy", "test", "start", "stop", "status", "logs")
+OPERATIONS = ("build", "clean", "deploy", "test", "start", "stop", "status", "logs", "update")
 SOURCE_FIELDS = {"type", "url", "path", "branch", "revision", "submodules", "default", "platform"}
 OPERATION_FIELDS = {*OPERATIONS, *(operation + "_commands" for operation in OPERATIONS)}
 MODULE_FIELDS = {"source", "source_dependencies", "default", *OPERATION_FIELDS}
@@ -75,8 +75,8 @@ def expand_module_tasks(data: dict) -> tuple[dict, dict, tuple[str, ...]]:
     commands = mapping(data.get("commands", {}), "commands")
     explicit = set(tasks) | set(commands)
     reserved = {key for name in disabled for key in
-                (name, *(f"{operation}.{name}" for operation in (*OPERATIONS, "download", "update")),
-                 *(f"source.{operation}.{name}" for operation in ("download", "update")))}
+                (name, *(f"{operation}.{name}" for operation in (*OPERATIONS, "download", "download-refresh")),
+                 *(f"source.{operation}.{name}" for operation in ("download", "refresh")))}
     if reserved & (explicit | set(mapping(data.get("aliases", {}), "aliases"))):
         raise DevtoolError("explicit task/alias conflicts with a disabled task")
     aggregates = {}

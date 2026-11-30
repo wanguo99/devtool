@@ -61,10 +61,11 @@ project/
 ./devtool build                         # default file or symlink
 ./devtool -c configs/config-b.json download
 ./devtool -c configs/config-b.json build
-ln -sfn configs/config-b.json devtool.json  # optionally switch the default
+./devtool config configs/config-b.json  # validate and switch the default
+./devtool config                         # show the selected file
 ```
 
-Each configuration specifies its own commands, including ordinary script arguments such as a target platform. The engine does not interpret project features. The symlink's location or explicit `--project DIR` determines the project root, not the configuration's physical parent directory. Source paths, default command directories, providers and transfer-history paths remain relative to the project root. Local commands receive `DEVTOOL_CONFIG` (selected absolute JSON path) and `DEVTOOL_PROJECT_ROOT`; plans and operation records identify the selected file. Use the same project name for configurations sharing mutable resources and the same checkout. If different source branches must coexist, configure different source paths rather than automatically switching an existing checkout.
+`config FILE` validates the file without executing its tasks, then atomically switches the default symlink. It does not overwrite a different regular `devtool.json`; move that file to a named configuration first if adopting profiles. `-c FILE` only affects the current invocation and does not change the default. Each configuration specifies its own commands, including ordinary script arguments such as a target platform. The engine does not interpret project features. The symlink's location or explicit `--project DIR` determines the project root, not the configuration's physical parent directory. Source paths, default command directories, providers and transfer-history paths remain relative to the project root. Local commands receive `DEVTOOL_CONFIG` (selected absolute JSON path) and `DEVTOOL_PROJECT_ROOT`; plans and operation records identify the selected file. Use the same project name for configurations sharing mutable resources and the same checkout. If different source branches must coexist, configure different source paths rather than automatically switching an existing checkout.
 
 ## 3. Configure the project's existing commands
 
@@ -76,6 +77,7 @@ If writing **`devtool.json`** from scratch, a typical web or service project cou
     "build": "pnpm build",
     "test": "pnpm test",
     "deploy": "./scripts/deploy.sh",
+    "update": "./scripts/update-service.sh",
     "start": "docker compose up -d",
     "stop": "docker compose stop",
     "status": "docker compose ps",
@@ -199,7 +201,7 @@ Source downloaders are selected by `source.type`: omitted or `"git"` uses Git; `
 
 ```sh
 ./devtool download frontend     # native source download (Git by default)
-./devtool update frontend       # fetch, without merging or resetting
+./devtool download frontend --refresh  # fetch without merging or resetting
 ./devtool build frontend        # only the configured frontend build commands
 ./devtool clean frontend        # run only the explicit clean commands
 ./devtool plan deploy apps      # read-only plan for the group
@@ -228,6 +230,8 @@ Download-only dependencies are also ordinary task objects. Reference their task 
 ```
 
 Disabled tasks do not generate executable operations or source downloads; they appear in `list` and `validate`. Declaring an enabled task's source dependency as disabled is an error.
+
+The dedicated engineering commands are config, download, build, deploy, start, stop and update. `update` executes a configured service-update recipe (`update_commands`); it never implicitly fetches sources or restarts anything. Use `download --refresh` for source refresh. Additional operations (clean, status, tests, logs, maintenance) are configured tasks, available by name or through `task NAME`. Planning, validation and history remain generic inspection utilities.
 
 Download, build, clean and deployment are separate phases, not implicit dependencies. Tasks can share source entries and use the existing dependency, target, artifact and transfer controls. See [module-oriented tasks](docs/configuration.md#module-oriented-tasks) for the complete fields and [example](examples/modules/devtool.json).
 

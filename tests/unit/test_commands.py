@@ -98,6 +98,43 @@ class Commands(unittest.TestCase):
             self.assertEqual(main(["-c", "profiles/alternate.json", "plan", "test"]), 0)
             self.assertEqual(json.loads(out.getvalue())["root"], str(self.root))
 
+    def test_config_command_selects_default_and_preserves_temporary_override(self):
+        profiles = self.root / "configs"
+        profiles.mkdir()
+        first, second = profiles / "a.json", profiles / "b.json"
+        for path, name in ((first, "a"), (second, "b")):
+            path.write_text(json.dumps({"commands": {"test": ["echo", name]}}))
+        self.assertEqual(self.call("config", "configs/a.json")[0], 0)
+        self.assertTrue(self.config.is_symlink())
+        self.assertEqual(self.config.readlink(), Path("configs/a.json"))
+        self.assertEqual(self.call("config")[1].strip(), str(first))
+        self.assertEqual(self.call("-c", "configs/b.json", "config")[1].strip(), str(second))
+        self.assertEqual(self.config.resolve(), first)
+        self.assertEqual(self.call("config", "configs/b.json")[0], 0)
+        self.assertEqual(self.config.readlink(), Path("configs/b.json"))
+        code, out, err = self.call("plan", "test")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(out)["steps"][0]["argv"], ["echo", "b"])
+        invalid = profiles / "invalid.json"
+        invalid.write_text('{"commands":{"test":[]}}')
+        self.assertNotEqual(self.call("config", "configs/invalid.json")[0], 0)
+        self.assertNotEqual(self.call("config", "configs/missing.json")[0], 0)
+        self.assertNotEqual(self.call("-c", "configs/a.json", "config", "configs/b.json")[0], 0)
+        self.assertEqual(self.config.resolve(), second)
+        self.assertFalse((self.base / "state").exists())
+
+    def test_config_never_overwrites_regular_configuration(self):
+        self.load({"commands": {"test": ["true"]}})
+        original = self.config.read_bytes()
+        alternate = self.root / "alternate.json"
+        alternate.write_text(json.dumps({"commands": {"test": ["false"]}}))
+        code, _, error = self.call("config", "alternate.json")
+        self.assertNotEqual(code, 0)
+        self.assertIn("regular file", error)
+        self.assertEqual(self.config.read_bytes(), original)
+        self.assertFalse(self.config.is_symlink())
+        self.assertEqual(self.call("config", "devtool.json")[0], 0)
+
     def test_removed_backend_is_rejected(self):
         with self.assertRaisesRegex(DevtoolError, "backend"):
             self.load({"backend": {"command": ["echo"], "actions": ["build"]},

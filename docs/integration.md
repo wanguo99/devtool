@@ -30,7 +30,7 @@ Run the common tool, not the legacy repository-local launcher:
 /path/to/common/devtool --project . check-build
 ```
 
-For a platform-dependent old CLI, simply pass through options, for example `/path/to/common/devtool --project . build -- --platform arm64`. If the project needs defaults and validation for common flags, it can declare parameters instead. Keep each project's actual semantics: fetching source (`update` in some projects) and updating running services (`update` in others) are not interchangeable.
+For a platform-dependent old CLI, simply pass through options, for example `/path/to/common/devtool --project . build -- --platform arm64`. If the project needs defaults and validation for common flags, it can declare parameters instead. Source refresh uses download --refresh; configure update as a separate service-update action. Keep build, deployment and service operations independent unless the project explicitly joins them.
 
 ## 2. Choose task/transport boundaries
 

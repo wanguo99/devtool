@@ -11,7 +11,7 @@ from .paths import SHA, source_path
 
 def source_tasks(raw, root: Path):
     """Translate source declarations into ordinary engine tasks, not a second runner."""
-    actions = ("download", "update")
+    actions = ("download", "refresh")
     if not isinstance(raw, dict):
         raise DevtoolError("sources must be a table")
     generated = {}
@@ -72,7 +72,7 @@ def source_tasks(raw, root: Path):
             groups["all"].append(name)
         for action in actions:
             if kind == "git":
-                command = [*helper_command("sources"), "clone" if action == "download" else action,
+                command = [*helper_command("sources"), "clone" if action == "download" else "update",
                            "--root", str(root), "--path", path, "--url", url]
                 if branch:
                     command += ["--branch", branch]
@@ -91,6 +91,6 @@ def source_tasks(raw, root: Path):
         if not names:
             continue
         for action in actions:
-            key = f"{action}.{group}"
+            key = f"{'download-refresh' if action == 'refresh' else action}.{group}"
             generated[key] = Task(key, f"{action} source group {group}", dependencies=tuple(f"source.{action}.{name}" for name in names))
     return generated

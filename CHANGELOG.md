@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Promote config, download, build, deploy, start, stop and update as dedicated engineering commands. Update executes explicit service update_commands; download --refresh fetches existing Git sources or pulls configured images. Optional engineering actions remain configured tasks, not hard-coded primary commands.
+
+- Add config [FILE] to show or validate and change the default configuration symlink. Explicit -c remains a per-invocation override; existing regular JSON files are never overwritten.
+
 - Select independent JSON configurations with -c/--config, or a default devtool.json symlink. Keep the project root separate from the config location, expose selected file/root to local commands, and record the chosen config in plans/history. --project selects a directory only.
 
 - Derive groups from nested task objects, e.g. tasks.core.service; reject redundant groups and module-level cwd fields. Module commands execute from the project root; source.path remains optional and defaults to source/NAME independent of grouping.

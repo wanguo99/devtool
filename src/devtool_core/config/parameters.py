@@ -75,7 +75,7 @@ def parse_parameters(data):
 
 def parse_options(data, parameters):
     options = {}
-    reserved = {"help","project","allow-providers","version","set","dry-run","check","json","timeout"}
+    reserved = {"help","project","allow-providers","version","set","dry-run","check","json","timeout","config","refresh"}
     for flag,value in mapping(data.get("options",{}),"options").items():
         if not re.fullmatch(r"[A-Za-z][A-Za-z0-9-]*",flag) or flag in reserved:
             raise DevtoolError(f"invalid or reserved project option {flag}")

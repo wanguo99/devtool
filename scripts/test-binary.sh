@@ -196,6 +196,7 @@ docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp -e DEVTOO
     ./devtool status
     ./devtool inspect --debug
     ./devtool plan download >/tmp/source-plan.json
+    ./devtool plan download --refresh >/tmp/source-refresh-plan.json
     ./devtool _internal sources --help >/tmp/source-help.txt
     ./devtool _internal transport --help >/tmp/transport-help.txt
     ./devtool _internal manifest --help >/tmp/artifact-help.txt
@@ -253,6 +254,13 @@ docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp -e DEVTOO
     ./devtool --project profile-demo test
     test "$(cat profile-demo/selected)" = a
     ./devtool --project profile-demo -c configs/b.json test
+    test "$(cat profile-demo/selected)" = b
+    ./devtool --project profile-demo config configs/b.json
+    test "$(readlink profile-demo/devtool.json)" = configs/b.json
+    ./devtool --project profile-demo -c configs/a.json test
+    test "$(cat profile-demo/selected)" = a
+    test "$(readlink profile-demo/devtool.json)" = configs/b.json
+    ./devtool --project profile-demo test
     test "$(cat profile-demo/selected)" = b
     test ! -e profile-demo/configs/selected
     echo "No-Python executable, module tasks, script argument forwarding, transfer history and internal archive helper: PASS"

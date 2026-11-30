@@ -193,7 +193,7 @@ class ModuleTasks(unittest.TestCase):
         subprocess.run(["git", "-C", str(core), "-c", "user.name=Fixture",
                         "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false",
                         "commit", "-qam", "new"], check=True)
-        self.run_task("update", "core")
+        self.run_task("download", "core", "--refresh")
         self.assertEqual(self.git(checkout, "rev-parse", "HEAD"), old)
         self.assertNotEqual(self.git(checkout, "rev-parse", "origin/main"), old)
         self.assertEqual((checkout / "input").read_text(), "local dirty")
@@ -271,6 +271,25 @@ class ModuleTasks(unittest.TestCase):
         self.assertEqual(checkout_paths("library"), ["vendor/special-library"])
         self.assertFalse((self.root / "source").exists())
 
+    def test_update_is_service_recipe_and_refresh_is_source_only(self):
+        origin = self.repo("service")
+        self.load({"tasks": {"services": {"api": {
+            "source": {"url": origin.as_uri()},
+            "build_commands": [["echo", "build"]],
+            "deploy_commands": [["echo", "deploy"]],
+            "start_commands": [["echo", "start"]],
+            "stop_commands": [["echo", "stop"]],
+            "update_commands": [["echo", "upgrade"]],
+        }}}})
+        for action, verb in (("build", "build"), ("deploy", "deploy"), ("start", "start"),
+                             ("stop", "stop"), ("update", "upgrade")):
+            self.assertEqual(self.cli_plan(action, "services")["steps"][0]["argv"], ["echo", verb])
+        plan = self.cli_plan("download", "services", "--refresh")
+        self.assertEqual(plan["requested"], "download-refresh.services")
+        self.assertEqual(plan["steps"][0]["task"], "source.refresh.api")
+        self.assertIn("update", plan["steps"][0]["argv"])
+        self.assertFalse((self.root / "source").exists())
+
     def test_docker_source_uses_explicit_pull_recipe(self):
         digest = "sha256:" + "a" * 64
         self.load({"tasks": {
@@ -289,7 +308,7 @@ class ModuleTasks(unittest.TestCase):
         self.assertEqual(self.cli_plan("build", "builder")["steps"][0]["cwd"], str(self.root))
         self.assertEqual(self.cli_plan("download", "all")["tasks"],
                          ["source.download.runtime", "source.download.library", "download.all"])
-        self.assertEqual(self.cli_plan("update", "runtime")["steps"][0]["argv"],
+        self.assertEqual(self.cli_plan("download", "runtime", "--refresh")["steps"][0]["argv"],
                          ["docker", "pull", "--platform", "linux/arm64", "registry.example.invalid/app/runtime:1"])
         fake = self.base / "bin"
         fake.mkdir()

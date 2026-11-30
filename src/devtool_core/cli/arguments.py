@@ -7,8 +7,7 @@ from .. import __version__
 from ..model import DevtoolError
 
 
-ACTIONS = ("download", "update", "doctor", "build", "clean", "test", "deploy", "start", "run", "stop",
-           "status", "logs", "rollback", "export", "import")
+ACTIONS = ("download", "build", "deploy", "start", "stop", "update")
 
 
 def task_arguments(parser, options=()):
@@ -30,6 +29,8 @@ def action_parsers(subparsers, extra_actions=(), options=()):
     for action in (*ACTIONS, *extra_actions):
         item = subparsers.add_parser(action, help=f"run the project's {action} task")
         item.add_argument("module", nargs="?", help="project module (default from configuration)")
+        if action == "download":
+            item.add_argument("--refresh", action="store_true", help="fetch existing Git origins or pull configured images")
         task_arguments(item,options)
     task = subparsers.add_parser("task", help="execute a named project task")
     task.add_argument("name")
@@ -42,7 +43,7 @@ def action_parsers(subparsers, extra_actions=(), options=()):
     direct.add_argument("argv", nargs=argparse.REMAINDER, help="-- COMMAND [ARG ...]")
 
 
-CORE_COMMANDS = {"init", "list", "validate", "plan", "history", "show", "task", "exec", "artifact"}
+CORE_COMMANDS = {"config", "init", "list", "validate", "plan", "history", "show", "task", "exec", "artifact"}
 
 
 def command_index(argv):
@@ -79,6 +80,8 @@ def parser(extra_actions=(), options=()):
     root.add_argument("--version", action="version", version=__version__)
     project_arguments(root)
     sub = root.add_subparsers(dest="command", required=True)
+    selection = sub.add_parser("config", help="show or select the default project configuration")
+    selection.add_argument("file", nargs="?", help="JSON file to use as the default (omit to show selection)")
     action_parsers(sub, extra_actions,options)
     plan = sub.add_parser("plan", help="print a read-only execution plan")
     action_parsers(plan.add_subparsers(dest="planned", required=True), extra_actions,options)

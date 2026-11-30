@@ -36,7 +36,7 @@ def make_plan(project: Project, requested: str, overrides: dict[str,str] | None=
     ordered=graph.order((requested,),enabled=lambda task: condition(task.when))
     steps=[];resources=set();artifacts={};required_paths={};verify_manifests={};manifest_outputs={};images={};required_tools={};recovery_steps={};cleanup_steps={}
     deploy_aliases = {target for alias, target in project.aliases.items()
-                      if alias.split(".", 1)[0] == "deploy"} if project.transfer_history.enabled else set()
+                      if alias.split(".", 1)[0] in ("deploy", "update")} if project.transfer_history.enabled else set()
 
     def local_output(text):
         relative=Path(render(text));dest=(project.root/relative).resolve()
@@ -62,7 +62,7 @@ def make_plan(project: Project, requested: str, overrides: dict[str,str] | None=
                 env["LC_ALL"] = "C"
                 if spec.transfer_module:
                     transfer_info["module"] = spec.transfer_module
-            elif target_name == "local" and (task.name.split(".", 1)[0] == "deploy"
+            elif target_name == "local" and (task.name.split(".", 1)[0] in ("deploy", "update")
                                            or task.name in deploy_aliases):
                 transfer_info = {"kind": "deployment"}
         if target_name!="local":
