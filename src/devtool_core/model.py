@@ -148,6 +148,7 @@ class Project:
     options: dict[str, Option] = field(default_factory=dict)
     transfer_history: TransferHistory = field(default_factory=TransferHistory)
     disabled_tasks: tuple[str, ...] = ()
+    config: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -191,6 +192,7 @@ class Plan:
     recovery_steps: dict[str, tuple[Step, ...]] = field(default_factory=dict)
     cleanup_steps: dict[str, tuple[Step, ...]] = field(default_factory=dict)
     transfer_history: TransferHistory = field(default_factory=TransferHistory)
+    config: Path | None = None
 
     def all_steps(self):
         return (*self.steps, *(step for steps in self.recovery_steps.values() for step in steps),
@@ -211,5 +213,7 @@ class Plan:
                 "cleanup": {task: [step.public() for step in steps] for task,steps in self.cleanup_steps.items()}}
         if self.transfer_history.enabled:
             value["transfer_history"] = self.transfer_history.public()
+        if self.config is not None:
+            value["config"] = str(self.config)
         value["digest"] = hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
         return value

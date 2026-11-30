@@ -88,8 +88,8 @@ class TempProject(unittest.TestCase):
         self.load({'tasks': {'x': {'commands': [['echo', 'x']]}}})
         child = self.root / 'a' / 'b'
         child.mkdir(parents=True)
-        self.assertEqual(find_config(cwd=child), self.config)
-        self.assertEqual(find_config(self.root), self.config)
+        self.assertEqual(find_config(cwd=child).path, self.config)
+        self.assertEqual(find_config(self.root).path, self.config)
         with self.assertRaises(DevtoolError):
             self.load({'tasks': {'x': {'commands': [['echo', 'x']], 'unknown': True}}})
 

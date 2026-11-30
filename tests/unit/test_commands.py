@@ -55,6 +55,49 @@ class Commands(unittest.TestCase):
         code,out,_=self.call('plan','inspect','db','--','--check')
         self.assertEqual(code,0);self.assertEqual(json.loads(out)['steps'][0]['argv'],['echo','DB','--check'])
 
+    def test_multiple_configs_and_default_symlink_share_project_root(self):
+        profiles = self.root / "configs"
+        profiles.mkdir()
+        for name, platform in (("alpha", "target-a"), ("beta", "target-b")):
+            (profiles / (name + ".json")).write_text(json.dumps({
+                "transfer_history": {"enabled": True, "path": ".cache/transfer.jsonl"},
+                "tasks": {"component": {"source": {"url": "https://example.invalid/component.git"},
+                    "build_commands": [["echo", "--platform", platform]]}}}))
+        self.config.symlink_to("configs/alpha.json")
+        for selected, platform, options in (("alpha", "target-a", ()), ("beta", "target-b", ("-c", "configs/beta.json"))):
+            path = profiles / (selected + ".json")
+            code, out, err = self.call(*options, "plan", "build", "component")
+            self.assertEqual(code, 0, err)
+            plan = json.loads(out)
+            self.assertEqual(plan["root"], str(self.root))
+            self.assertEqual(plan["config"], str(path))
+            self.assertEqual(plan["steps"][0]["cwd"], str(self.root))
+            self.assertEqual(plan["steps"][0]["argv"], ["echo", "--platform", platform])
+            self.assertEqual(plan["steps"][0]["env"]["DEVTOOL_CONFIG"], str(path))
+            self.assertEqual(plan["steps"][0]["env"]["DEVTOOL_PROJECT_ROOT"], str(self.root))
+            self.assertEqual(plan["transfer_history"]["path"], str(self.root / ".cache/transfer.jsonl"))
+            code, out, err = self.call(*options, "plan", "download", "component")
+            self.assertEqual(code, 0, err)
+            argv = json.loads(out)["steps"][0]["argv"]
+            self.assertEqual(argv[argv.index("--root") + 1], str(self.root))
+            self.assertEqual(argv[argv.index("--path") + 1], "source/component")
+        self.assertFalse((self.root / "source").exists())
+        self.assertFalse((profiles / "source").exists())
+        self.assertNotEqual(self.call("-c", "missing.json", "exec", "--", "true")[0], 0)
+
+    def test_config_selection_from_subdirectory_and_init(self):
+        self.load({"commands": {"test": ["echo", "default"]}})
+        child = self.root / "nested"
+        child.mkdir()
+        alternate = self.root / "profiles/alternate.json"
+        code, _, err = self.call("-c", "profiles/alternate.json", "init")
+        self.assertEqual(code, 0, err)
+        self.assertTrue(alternate.is_file())
+        self.assertNotEqual(self.call("-c", "profiles/alternate.json", "init")[0], 0)
+        with patch("pathlib.Path.cwd", return_value=child), contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(main(["-c", "profiles/alternate.json", "plan", "test"]), 0)
+            self.assertEqual(json.loads(out.getvalue())["root"], str(self.root))
+
     def test_removed_backend_is_rejected(self):
         with self.assertRaisesRegex(DevtoolError, "backend"):
             self.load({"backend": {"command": ["echo"], "actions": ["build"]},
@@ -109,8 +152,8 @@ class Commands(unittest.TestCase):
         project=self.load({'defaults': {'env': {'COMMON': 'base', 'MODE': 'default'}},
              'commands': {'first': 'echo first'},
              'tasks': {'second': {'commands': 'echo second', 'env': {'MODE': 'override'}}}})
-        self.assertEqual(make_plan(project,'first').steps[0].env,{'COMMON':'base','MODE':'default'})
-        self.assertEqual(make_plan(project,'second').steps[0].env,{'COMMON':'base','MODE':'override'})
+        self.assertEqual(make_plan(project,'first').steps[0].env,{'COMMON':'base','MODE':'default','DEVTOOL_CONFIG':str(self.config),'DEVTOOL_PROJECT_ROOT':str(self.root)})
+        self.assertEqual(make_plan(project,'second').steps[0].env,{'COMMON':'base','MODE':'override','DEVTOOL_CONFIG':str(self.config),'DEVTOOL_PROJECT_ROOT':str(self.root)})
 
     def test_generic_example_configurations(self):
         base = Path(__file__).resolve().parents[2] / 'examples'

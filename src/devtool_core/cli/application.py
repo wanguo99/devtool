@@ -7,22 +7,23 @@ import shutil
 from pathlib import Path
 import sys
 
-from ..config import CONFIG, ConfigNotFound, find_config, read_project, read_identity, project_name
+from ..config import CONFIG, ConfigNotFound, find_config, read_project, read_identity, project_name, project_root, config_path
 from ..model import DevtoolError, Project, Plan, Step, identifier, ID
 from ..planning.planner import action_task, make_plan
 from ..execution.runner import execute
 from ..execution.preflight import inspect_plan
 from ..execution.state import StateStore, state_directory
 from ..execution.secrets import secret_values
-from .arguments import ACTIONS, CORE_COMMANDS, command_index, selected_action, parser, overrides, forwarded_arguments
+from .arguments import ACTIONS, CORE_COMMANDS, command_index, selected_action, parser, overrides, forwarded_arguments, project_arguments
 
 
-def init_project(path: str | None, name: str | None):
+def init_project(path: str | None, name: str | None, config: str | None = None):
     directory = Path(path or Path.cwd()).expanduser().resolve()
     if not directory.is_dir():
         raise DevtoolError("init requires an existing directory")
     name = identifier(name or project_name(directory), "project name (use --name to override)")
-    destination = directory / CONFIG
+    destination = config_path(directory, config)
+    destination.parent.mkdir(parents=True, exist_ok=True)
     content = json.dumps({"schema": 1, "project": {"name": name},
                           "commands": {"test": ["python3", "-c", "print('devtool ready')"]}},
                          indent=2, ensure_ascii=False) + "\n"
@@ -33,14 +34,13 @@ def init_project(path: str | None, name: str | None):
 
 def project_context(args, allow_adhoc=False, direct=False):
     try:
-        config = find_config(args.project)
-        return read_identity(config, include_transfer_history=direct) if allow_adhoc else read_project(config, allow_providers=args.allow_providers)
+        selection = find_config(args.project, config=args.config)
+        return (read_identity(selection.path, root=selection.root, include_transfer_history=direct) if allow_adhoc
+                else read_project(selection.path, root=selection.root, allow_providers=args.allow_providers))
     except ConfigNotFound:
         if not allow_adhoc:
             raise
-        directory = Path(args.project or Path.cwd()).expanduser().resolve()
-        if not directory.is_dir():
-            raise
+        directory = project_root(args.project)
         return Project("adhoc", directory, {}, {}, {})
 
 
@@ -56,10 +56,14 @@ def direct_plan(project, args):
     if project.transfer_history.enabled:
         from ..runtime.rsync import prepare_rsync
         argv, info = prepare_rsync(tuple(argv))
-    step = Step("exec", 1, tuple(argv), project.root, env={"LC_ALL": "C"} if info else {},
+    env = {"LC_ALL": "C"} if info else {}
+    if project.config is not None:
+        env["DEVTOOL_CONFIG"] = str(project.config)
+        env["DEVTOOL_PROJECT_ROOT"] = str(project.root)
+    step = Step("exec", 1, tuple(argv), project.root, env=env,
                 timeout=args.timeout, transfer_info=info)
     return Plan(project.name, project.root, "exec", ("exec",), (step,), {}, ("project",),
-                transfer_history=project.transfer_history)
+                transfer_history=project.transfer_history, config=project.config)
 
 
 def finish_plan(plan, *, display=False, check=False, json_output=False):
@@ -84,15 +88,21 @@ def main(argv=None):
     index=command_index(argv)
     if index<len(argv) and argv[index]=="artifact":
         from .artifact import main as artifact_main
-        global_parser=argparse.ArgumentParser(add_help=False)
-        global_parser.add_argument("--project")
-        global_parser.add_argument("--allow-providers",action="store_true")
-        prefix=global_parser.parse_args(argv[:index])
-        arguments=argv[index+1:]
-        if prefix.project and not any(a=="--root" or a.startswith("--root=") for a in arguments):
-            project=Path(prefix.project).expanduser().resolve()
-            arguments += ["--root",str(project if project.is_dir() else project.parent)]
-        return artifact_main(arguments)
+        global_parser = argparse.ArgumentParser(add_help=False)
+        project_arguments(global_parser)
+        prefix = global_parser.parse_args(argv[:index])
+        arguments = argv[index+1:]
+        try:
+            if prefix.config is not None:
+                root = find_config(prefix.project, config=prefix.config).root
+            else:
+                root = project_root(prefix.project)
+            if (prefix.project or prefix.config) and not any(a == "--root" or a.startswith("--root=") for a in arguments):
+                arguments += ["--root", str(root)]
+            return artifact_main(arguments)
+        except (DevtoolError, OSError) as exc:
+            print(f"devtool: {exc}", file=sys.stderr)
+            return 2
     if argv and argv[0] == "_internal":
         from .internal import internal_main
         return internal_main(argv[1:])
@@ -109,8 +119,7 @@ def main(argv=None):
         # the project once before parsing them; never load providers for help.
         if ID.fullmatch(action) and (action not in CORE_COMMANDS or action == "task"):
             prefix_parser=argparse.ArgumentParser(add_help=False)
-            prefix_parser.add_argument("--project")
-            prefix_parser.add_argument("--allow-providers",action="store_true")
+            project_arguments(prefix_parser)
             prefix=prefix_parser.parse_args(argv[:command_index(argv)])
             if "--help" not in argv and "-h" not in argv:
                 preloaded=project_context(prefix)
@@ -134,7 +143,7 @@ def main(argv=None):
         if forwarded and action in {"init", "list", "validate", "history", "show"}:
             raise DevtoolError("arguments after -- are only for project tasks or exec")
         if args.command == "init":
-            init_project(args.project, args.name)
+            init_project(args.project, args.name, args.config)
             return 0
         action = args.planned if args.command == "plan" else args.command
         project = preloaded or project_context(args, allow_adhoc=action in ("exec","history","show"), direct=action=="exec")
@@ -148,6 +157,7 @@ def main(argv=None):
                 print(json.dumps({"schema":1,"project":project.name,"root":str(project.root),
                                   "tasks":[{"name":name,"description":task.description,"dependencies":list(task.dependencies)} for name,task in sorted(project.tasks.items())],
                                   "aliases":project.aliases,
+                                  **({"config":str(project.config)} if project.config else {}),
                                   **({"disabled_tasks": list(project.disabled_tasks)} if project.disabled_tasks else {}),
                                   "options":{name:{"parameter":option.parameter,"value":option.value} for name,option in project.options.items()}},ensure_ascii=False,indent=2))
                 return 0

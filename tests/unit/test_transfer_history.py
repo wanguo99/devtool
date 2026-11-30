@@ -72,7 +72,7 @@ class TransferHistoryTests(unittest.TestCase):
         enabled = self.plan(body)
         self.assertEqual(enabled.public()["transfer_history"]["path"], str(self.journal))
         self.assertEqual(enabled.steps[0].transfer_info["direction"], "send")
-        self.assertEqual(enabled.steps[0].env, {"LC_ALL": "C"})
+        self.assertEqual(enabled.steps[0].env, {"LC_ALL": "C", "DEVTOOL_CONFIG": str(self.config), "DEVTOOL_PROJECT_ROOT": str(self.root)})
         self.assertEqual(enabled.steps[0].argv[-2:], ("--stats", "--no-human-readable"))
         self.assertEqual(self.cli("validate")[0], 0)
         self.assertEqual(self.cli("plan", "sync")[0], 0)

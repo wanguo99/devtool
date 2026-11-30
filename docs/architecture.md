@@ -36,7 +36,7 @@ dist/                           Generated wheel/executables (not source-controll
 | Area | Owns | Does not own |
 | --- | --- | --- |
 | `model.py` | Configuration/plan data contracts, shared validation primitives | IO, CLI, external processes |
-| `config/` | Find JSON; validate identity, parameters, targets, commands, tasks; enable reviewed providers; assemble the task graph | Running commands or preparing releases |
+| `config/` | Select JSON and independently resolve the project root; validate identity, parameters, targets, commands, tasks; enable reviewed providers; assemble the task graph | Running commands or preparing releases |
 | `planning/` | Topological ordering, per-plan parameter resolution and template rendering, argument vectors, artifact paths, conditional steps | Command execution; SSH connections |
 | `execution/` | Preflight, task sequence, process groups, bounded redacted logs, resource locks, recovery, persisted outcomes and optional transfer-history journal | Project deployment policy and transfer protocol implementations |
 | `runtime/` | Source/frozen helper commands, subprocess environment, SSH and Docker command adapters | Task graph, record lifecycle, archive formats |
@@ -86,7 +86,7 @@ Module leaves under the `tasks` hierarchy (the only source catalog; ancestor obj
 - New transport: keep argument planning in `delivery/planning.py`, protocol implementation in `delivery/`, and helper dispatch in `cli/transport.py`. Shared OS/SSH/Docker operations belong in `runtime/`; reuse artifact validation rather than importing a different transport for utility functions.
 - Source or artifact preparation: use `sources/` or `artifacts/` respectively. Keep these usable without importing application operations.
 
-The project configuration is now exclusively JSON; the task field schema, public operation CLI, serialized plans/history and helper command names retain their existing meanings. `python -m devtool_core.transport`, `python -m devtool_core.manifest`, `python -m devtool_core.sources` and the packaged executable's `_internal` helper names remain valid for old source-mode and remote plans. The internal Python implementation modules are not a supported application API; their import paths were reorganized in 0.11.0. Project providers should use the documented configuration-fragment contract rather than importing implementation modules.
+The configuration selection has separate root and file paths. Default symlinks and explicit -c never change project-relative paths; local recipes receive the selected config path and root, and the serialized plan records the config. The project configuration is now exclusively JSON; the task field schema, public operation CLI, serialized plans/history and helper command names retain their existing meanings. `python -m devtool_core.transport`, `python -m devtool_core.manifest`, `python -m devtool_core.sources` and the packaged executable's `_internal` helper names remain valid for old source-mode and remote plans. The internal Python implementation modules are not a supported application API; their import paths were reorganized in 0.11.0. Project providers should use the documented configuration-fragment contract rather than importing implementation modules.
 
 ## Regression checks
 

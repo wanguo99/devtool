@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Select independent JSON configurations with -c/--config, or a default devtool.json symlink. Keep the project root separate from the config location, expose selected file/root to local commands, and record the chosen config in plans/history. --project selects a directory only.
+
 - Derive groups from nested task objects, e.g. tasks.core.service; reject redundant groups and module-level cwd fields. Module commands execute from the project root; source.path remains optional and defaults to source/NAME independent of grouping.
 
 - Remove alternate source checkout aliases, legacy backend delegation, and the generated clone compatibility entry. Native source tasks are download/update only, with exactly one canonical checkout path per Git source. Ordinary scripted recipes and explicitly defined task shortcuts remain available.

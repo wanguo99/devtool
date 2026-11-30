@@ -50,9 +50,9 @@ def command_index(argv):
     index = 0
     while index < len(argv):
         value = argv[index]
-        if value == "--project":
+        if value in ("--project", "-c", "--config"):
             index += 2
-        elif value.startswith("--project=") or value == "--allow-providers":
+        elif value.startswith(("--project=", "--config=", "-c")) or value == "--allow-providers":
             index += 1
         else:
             break
@@ -66,13 +66,18 @@ def selected_action(argv):
     return argv[index] if index < len(argv) else ""
 
 
+def project_arguments(parser):
+    parser.add_argument("--project", metavar="DIR", help="project root directory (default: search upward)")
+    parser.add_argument("-c", "--config", metavar="FILE", help="JSON configuration file, relative to project root")
+    parser.add_argument("--allow-providers", action="store_true", help="enable reviewed project-local Python providers")
+
+
 def parser(extra_actions=(), options=()):
     root = argparse.ArgumentParser(prog="devtool", description="Project-defined engineering command runner",
                                    epilog="Any configured command can be invoked by name; use devtool list. Arguments after -- are passed to a single-command task.",
                                    allow_abbrev=False)
     root.add_argument("--version", action="version", version=__version__)
-    root.add_argument("--project", metavar="PATH", help="project directory or JSON file (default: search upward)")
-    root.add_argument("--allow-providers", action="store_true", help="enable reviewed project-local Python providers")
+    project_arguments(root)
     sub = root.add_subparsers(dest="command", required=True)
     action_parsers(sub, extra_actions,options)
     plan = sub.add_parser("plan", help="print a read-only execution plan")

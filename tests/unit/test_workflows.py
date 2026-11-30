@@ -66,7 +66,7 @@ class WorkflowTests(unittest.TestCase):
                                             'env': {'MODE': '{{mode}}'}},
                                            {'command': 'echo release', 'when': {'mode': 'release'}}]}}})
         plan=make_plan(project,'build');self.assertEqual(len(plan.steps),2)
-        self.assertEqual(plan.steps[1].cwd,self.root/'backend');self.assertEqual(plan.steps[1].env,{'COMMON':'yes','MODE':'test'})
+        self.assertEqual(plan.steps[1].cwd,self.root/'backend');self.assertEqual(plan.steps[1].env,{'COMMON':'yes','MODE':'test','DEVTOOL_CONFIG':str(self.config),'DEVTOOL_PROJECT_ROOT':str(self.root)})
         self.assertEqual(len(make_plan(project,'build',{'mode':'release'}).steps),3)
 
     def test_recovery_and_cleanup_preserve_original_failure(self):

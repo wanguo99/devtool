@@ -70,6 +70,9 @@ def make_plan(project: Project, requested: str, overrides: dict[str,str] | None=
             from ..runtime.targets import resolve_target,target_command
             target=resolve_target(project.targets[target_name],render,project.root)
             return Step(task.name,index,target_command(target,argv,folder,env),project.root,{}, {},timeout,target.name,target.kind,task.tools,transfer_info)
+        if project.config is not None:
+            env["DEVTOOL_CONFIG"] = str(project.config)
+            env["DEVTOOL_PROJECT_ROOT"] = str(project.root)
         relative=Path(folder);cwd=(project.root/relative).resolve()
         if relative.is_absolute() or not cwd.is_relative_to(project.root):
             raise DevtoolError(f"task {task.name} cwd escapes the project")
@@ -116,4 +119,4 @@ def make_plan(project: Project, requested: str, overrides: dict[str,str] | None=
     return Plan(project.name,project.root,requested,tuple(task.name for task in ordered),tuple(steps),parameters.used,
                 tuple(sorted(resources)),artifacts,required_paths=required_paths,verify_manifests=verify_manifests,
                 manifest_outputs=manifest_outputs,images=images,required_tools=required_tools,
-                recovery_steps=recovery_steps,cleanup_steps=cleanup_steps,transfer_history=project.transfer_history)
+                recovery_steps=recovery_steps,cleanup_steps=cleanup_steps,transfer_history=project.transfer_history,config=project.config)

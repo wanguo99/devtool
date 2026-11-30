@@ -24,7 +24,7 @@ def conditions(value, label, parameters):
 def environment(value,label,secret=False):
     result=mapping(value,label)
     for key,item in result.items():
-        if not NAME.fullmatch(key) or not isinstance(item,str) or "\0" in item or (not secret and SENSITIVE.search(key)) or (secret and not NAME.fullmatch(item)):
+        if key in {"DEVTOOL_CONFIG", "DEVTOOL_PROJECT_ROOT"} or not NAME.fullmatch(key) or not isinstance(item,str) or "\0" in item or (not secret and SENSITIVE.search(key)) or (secret and not NAME.fullmatch(item)):
             raise DevtoolError(f"invalid environment entry in {label}")
     return dict(result)
 

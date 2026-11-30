@@ -17,15 +17,16 @@ from .modules import expand_module_tasks
 from .document import read_document
 
 
-def read_project(config: Path, *, allow_providers=False) -> Project:
+def read_project(config: Path, *, root: Path | None = None, allow_providers=False) -> Project:
+    root = (root or config.parent).resolve()
     config = config.resolve()
     data = read_document(config)
     fields(data, {"schema", "project", "defaults", "parameters", "aliases", "tasks", "targets", "providers", "commands", "options", "transfer_history"}, "configuration")
-    name = configuration_name(data, config)
-    transfer_history = parse_transfer_history(data, config.parent)
+    name = configuration_name(data, root)
+    transfer_history = parse_transfer_history(data, root)
     defaults = fields(data.get("defaults", {}), {"module", "env"}, "defaults")
     module = identifier(defaults.get("module", "all"), "default module")
-    data = extend_config(data, config, allow_providers, name)
+    data = extend_config(data, config, root, allow_providers, name)
     data, sources, disabled = expand_module_tasks(data)
     parameters = parse_parameters(data)
     options = parse_options(data, parameters)
@@ -33,7 +34,7 @@ def read_project(config: Path, *, allow_providers=False) -> Project:
     tasks, global_env = parse_tasks(data, defaults, parameters, targets)
     if sources:
         from ..sources.groups import source_tasks
-        generated = source_tasks(sources, config.parent)
+        generated = source_tasks(sources, root)
         duplicates = set(tasks) & set(generated)
         if duplicates:
             raise DevtoolError("source-generated tasks conflict with explicit tasks: " + ", ".join(sorted(duplicates)))
@@ -46,4 +47,4 @@ def read_project(config: Path, *, allow_providers=False) -> Project:
         identifier(key, "alias")
         if key in tasks or not isinstance(target, str) or target not in tasks:
             raise DevtoolError(f"alias {key!r} conflicts with a task or points to an unknown task")
-    return Project(name, config.parent, tasks, parameters, dict(aliases), module, targets, options, transfer_history, disabled)
+    return Project(name, root, tasks, parameters, dict(aliases), module, targets, options, transfer_history, disabled, config)

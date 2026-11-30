@@ -1,6 +1,6 @@
 # Devtool
 
-**One command execution engine, one configuration file per project.**
+**One command execution engine, explicitly selected project configurations.**
 
 Devtool simplifies development and operations by running project-defined commands. It does not prescribe a programming language, build system, deployment strategy, container runtime, or directory layout. Use your existing scripts and tools; let Devtool handle task ordering, execution, exit codes, plans and operation records.
 
@@ -8,7 +8,7 @@ Devtool simplifies development and operations by running project-defined command
 
 Use the architecture-appropriate Linux executable. Build it with `./scripts/build-binary.sh` (Docker), or `./devtool build binary` in this source checkout. The output is `dist/linux-$(uname -m)/devtool`; see [binary distribution](docs/binary.md). Copy this single file into any project. The executable contains its Python runtime; configured external commands still require their project tools.
 
-For source development the repository launcher requires Python 3.11+; no runtime third-party Python dependencies are needed. The executable discovers `devtool.json` in the current directory or an ancestor; `--project PATH` selects another project directory or JSON file explicitly. JSON is the only project configuration format; there is no TOML fallback. Python packaging metadata is unrelated.
+For source development the repository launcher requires Python 3.11+; no runtime third-party Python dependencies are needed. The executable discovers `devtool.json` in the current directory or an ancestor. `--project DIR` selects the project root, and `-c FILE` / `--config FILE` selects a JSON file relative to that root (or an absolute file). JSON is the only project configuration format; there is no TOML fallback. Python packaging metadata is unrelated.
 
 ## 2. Integrate Devtool into a project
 
@@ -42,6 +42,29 @@ Then check the result without running a build or deployment:
 ```
 
 `validate` checks the configuration and dependency graph; for configured build or deploy tasks, `--check` also checks local prerequisites. The minimal template validates immediately. An empty object has no configured tasks and does not validate. The sample script commands require the corresponding project scripts to exist. Alternatively, run `./devtool init` in a project without an existing config to generate a small active starter configuration.
+
+### Multiple configurations in one source project
+
+One source checkout can support several product features or target variants. Keep each configuration in its own JSON file; the project directory and command working directories stay the same. For example:
+
+```text
+project/
+  devtool
+  devtool.json -> configs/config-a.json
+  configs/config-a.json
+  configs/config-b.json
+  scripts/
+  source/
+```
+
+```sh
+./devtool build                         # default file or symlink
+./devtool -c configs/config-b.json download
+./devtool -c configs/config-b.json build
+ln -sfn configs/config-b.json devtool.json  # optionally switch the default
+```
+
+Each configuration specifies its own commands, including ordinary script arguments such as a target platform. The engine does not interpret project features. The symlink's location or explicit `--project DIR` determines the project root, not the configuration's physical parent directory. Source paths, default command directories, providers and transfer-history paths remain relative to the project root. Local commands receive `DEVTOOL_CONFIG` (selected absolute JSON path) and `DEVTOOL_PROJECT_ROOT`; plans and operation records identify the selected file. Use the same project name for configurations sharing mutable resources and the same checkout. If different source branches must coexist, configure different source paths rather than automatically switching an existing checkout.
 
 ## 3. Configure the project's existing commands
 
