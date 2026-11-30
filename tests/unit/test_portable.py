@@ -89,20 +89,19 @@ class PortableTests(unittest.TestCase):
         self.assertFalse(bundle.exists())
 
     def test_archive_and_oci_plans(self):
-        config=self.root/'devtool.toml'; config.write_text('''schema=1
-[project]
-name="demo"
-[targets.lab]
-kind="ssh"
-host="dev@example.invalid"
-workdir="/srv/app"
-[tasks."export.all"]
-transfers=[{kind="archive-pack",source="dist",destination="bundle.tar.gz"}]
-[tasks."import.all"]
-transfers=[{kind="archive-unpack",source="bundle.tar.gz",destination="restored"}]
-[tasks."stage.image"]
-transfers=[{kind="oci-delta",target="lab",image="example.invalid/app:one",destination="cache/oci"}]
-''')
+        config=self.root/'devtool.json'; config.write_text(json.dumps({'schema': 1,
+             'project': {'name': 'demo'},
+             'targets': {'lab': {'kind': 'ssh', 'host': 'dev@example.invalid', 'workdir': '/srv/app'}},
+             'tasks': {'export.all': {'transfers': [{'kind': 'archive-pack',
+                                                     'source': 'dist',
+                                                     'destination': 'bundle.tar.gz'}]},
+                       'import.all': {'transfers': [{'kind': 'archive-unpack',
+                                                     'source': 'bundle.tar.gz',
+                                                     'destination': 'restored'}]},
+                       'stage.image': {'transfers': [{'kind': 'oci-delta',
+                                                      'target': 'lab',
+                                                      'image': 'example.invalid/app:one',
+                                                      'destination': 'cache/oci'}]}}}))
         project=read_project(config)
         self.assertEqual(make_plan(project,'export.all').steps[0].argv[3],'archive-pack')
         self.assertEqual(make_plan(project,'import.all').steps[0].argv[3],'archive-unpack')

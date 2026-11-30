@@ -1,12 +1,12 @@
 # Existing-project compatibility configurations
 
-Each subdirectory contains one configuration file for an existing project. Copy the matching `devtool.toml` and the common executable into that project's root. The new binary does **not** need the previous root launcher; these compatibility files explicitly call existing project backend modules or scripts, not `./devtool` (which would recurse after replacement).
+Each subdirectory contains one configuration file for an existing project. Copy the matching `devtool.json` and the common executable into that project's root. The new binary does **not** need the previous root launcher; these compatibility files explicitly call existing project backend modules or scripts, not `./devtool` (which would recurse after replacement).
 
 | Configuration | Public operation surface |
 | --- | --- |
-| `smart-alarm/devtool.toml` | Product modules, environment start/update/stop/status/logs, offline images, doctor, verification and OTA |
-| `zippos/devtool.toml` | Build/test, deploy/update/rollback, remote preparation, diagnostics, validation, payment, notifications and independent beta instance operations |
-| `ntn-workspace/devtool.toml` | Clone/update, RAN/Core/UE build, platform-dependent deployment, validation and container lifecycle |
+| `smart-alarm/devtool.json` | Product modules, environment start/update/stop/status/logs, offline images, doctor, verification and OTA |
+| `zippos/devtool.json` | Build/test, deploy/update/rollback, remote preparation, diagnostics, validation, payment, notifications and independent beta instance operations |
+| `ntn-workspace/devtool.json` | Clone/update, RAN/Core/UE build, platform-dependent deployment, validation and container lifecycle |
 
 Use `./devtool list`, `./devtool plan build web` or `./devtool plan deploy` to see the common engine plan. Legacy options are passed after `--`, for example `./devtool build all -- --platform phytium`, `./devtool deploy -- --host user@example.invalid --manifest candidate.json` (use the options expected by that project). `legacy-plan` on the two tools that expose a detailed legacy plan delegates the read-only legacy plan, for example `./devtool legacy-plan -- build all --platform phytium`. `legacy-help` lists the old interface. The new engine records operations independently.
 

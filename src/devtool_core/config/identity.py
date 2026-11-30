@@ -1,15 +1,15 @@
 """Find a configuration and read project identity without loading providers."""
 from __future__ import annotations
 
-import tomllib
 import re
 from pathlib import Path
 
 from ..model import DevtoolError, Project, identifier
 from .schema import fields
 from .transfer_history import parse_transfer_history
+from .document import read_document
 
-CONFIG = "devtool.toml"
+CONFIG = "devtool.json"
 
 
 class ConfigNotFound(DevtoolError):
@@ -50,8 +50,7 @@ def configuration_name(data: dict, config: Path) -> str:
 def read_identity(config: Path, *, include_transfer_history=False) -> Project:
     """Read only the project identity; history and direct commands need no providers."""
     config = config.resolve()
-    with config.open("rb") as stream:
-        data = tomllib.load(stream)
+    data = read_document(config)
     project = Project(configuration_name(data, config), config.parent, {}, {}, {})
     if include_transfer_history:
         from dataclasses import replace

@@ -1,17 +1,23 @@
 # Configuration reference
 
-Devtool reads `devtool.toml` from the current directory or an ancestor, or from the path supplied to `--project`. Relative task paths use the configuration directory as the project root.
+Devtool reads `devtool.json` from the current directory or an ancestor, or from the path supplied to `--project`. Relative task paths use the configuration directory as the project root.
 
-Copy [the reusable configuration template](../templates/devtool.toml) into a new project as `devtool.toml`. All declarations are commented, with actual optional settings' defaults or clearly labelled project-specific examples. Uncomment a table header and the desired entries; for instance, enable `[commands]` and `doctor = ["uname", "-m"]`. At least one task is required for an operational configuration; omitting every declaration does not implicitly select any project action. Enable optional capability blocks only when needed. Run `devtool validate` and `devtool plan` for the intended action before executing it.
+Copy [the reusable configuration template](../templates/devtool.json) into a new project as `devtool.json`. The template contains a minimal `commands` object with a harmless doctor command. Add optional JSON objects and fields only as needed; see the [complete example](../examples/complete/devtool.json). At least one task is required; an empty object does not implicitly select any project action. JSON is the only accepted configuration format; duplicate object keys, non-finite constants and a non-object root are rejected. Run `devtool validate` and `devtool plan` for the intended action before executing it.
 
 ## Minimal commands
 
-```toml
-[commands]
-build = "make -j8"
-deploy = ["./scripts/deploy.sh"]
-status = "docker compose ps"
-check = [["make", "check"], ["make", "test"]]
+```json
+{
+  "commands": {
+    "build": "make -j8",
+    "deploy": ["./scripts/deploy.sh"],
+    "status": "docker compose ps",
+    "check": [
+      ["make", "check"],
+      ["make", "test"]
+    ]
+  }
+}
 ```
 
 Every key is a task name. Quoted keys with dots support modules (`"build.web"`). Values may be:
@@ -24,26 +30,51 @@ There is no implicit shell, glob expansion, variable expansion, pipeline or redi
 
 ## Module-oriented tasks
 
-Use one `[tasks.NAME]` table per module when it has independent source, build, clean and deploy operations. For example:
+Use one object per module inside `tasks` when it has independent source, build, clean and deploy operations. For example:
 
-```toml
-[tasks.gnb]
-source = { url = "https://example.invalid/gnb.git", path = "source/radio/gnb", branch = "main", groups = ["radio"] }
-build_commands = [["cmake", "-S", ".", "-B", "build"], ["cmake", "--build", "build", "-j8"]]
-clean_commands = [["cmake", "--build", "build", "--target", "clean"]]
-deploy_commands = [["docker", "compose", "up", "-d"]]
-
-[tasks.core]
-source = { url = "https://example.invalid/core.git", path = "source/core", branch = "main" }
-build_commands = [["make", "-j8"]]
-deploy_commands = [["docker", "compose", "up", "-d"]]
+```json
+{
+  "tasks": {
+    "gnb": {
+      "source": {
+        "url": "https://example.invalid/gnb.git",
+        "path": "source/radio/gnb",
+        "branch": "main",
+        "groups": ["radio"]
+      },
+      "build_commands": [
+        ["cmake", "-S", ".", "-B", "build"],
+        ["cmake", "--build", "build", "-j8"]
+      ],
+      "clean_commands": [
+        ["cmake", "--build", "build", "--target", "clean"]
+      ],
+      "deploy_commands": [
+        ["docker", "compose", "up", "-d"]
+      ]
+    },
+    "core": {
+      "source": {
+        "url": "https://example.invalid/core.git",
+        "path": "source/core",
+        "branch": "main"
+      },
+      "build_commands": [
+        ["make", "-j8"]
+      ],
+      "deploy_commands": [
+        ["docker", "compose", "up", "-d"]
+      ]
+    }
+  }
+}
 ```
 
 These are illustrative project commands, not a universal radio or core network build recipe. Replace URLs and commands with reviewed project-specific inputs. Devtool expands these declarations into ordinary task names such as `build.gnb` and native source tasks; it does not require a new backend.
 
 | Field | Meaning |
 | --- | --- |
-| `source` | Optional inline source table with the same fields as `[sources.NAME]`. Default `type = "git"`: `url`, `path`, `aliases`, `branch`, `revision`, `submodules`, `groups`, `default`. Git checkout paths are fixed and project-relative; `source/<name>` is the default. Explicit `type = "docker"`: `url` (tagged image or SHA-256 digest), optional `platform`, `groups`, `default`. Omit `url` for an existing local component, e.g. `source = { path = "frontend" }`. Docker/local commands without a source path default to the project root. |
+| `source` | Optional source object with the same fields as each entry inside `sources`. Default `"type": "git"`: `url`, `path`, `aliases`, `branch`, `revision`, `submodules`, `groups`, `default`. Git checkout paths are fixed and project-relative; `source/<name>` is the default. Explicit `"type": "docker"`: `url` (tagged image or SHA-256 digest), optional `platform`, `groups`, `default`. Omit `url` for an existing local component, e.g. `"source": {"path": "frontend"}`. Docker/local commands without a source path default to the project root. |
 | `build_commands`, `clean_commands`, `deploy_commands` | Optional command lists. Use nested argv arrays or a command string/list of command strings, as in ordinary task `commands`. |
 | `test_commands`, `start_commands`, `stop_commands`, `status_commands`, `logs_commands` | Optional additional independent operations. |
 | `cwd` | Common working directory for local operations, defaulting to `source.path`. Set to `"."` to run project-root commands. |
@@ -53,33 +84,55 @@ These are illustrative project commands, not a universal radio or core network b
 | `sources` | Optional list of names of additional Git or Docker sources declared in the same file, including inline sources of other modules. |
 | `forward_args` | Optional boolean (default false). For a single-command operation, pass additional business arguments without requiring `--` or duplicate option declarations. Put the module name before business flags. Engine controls remain reserved; after `--` all arguments are literal. A group with a single such member aliases that member; multi-member groups require an explicit single-command recipe to forward arguments. |
 
-Run `devtool download gnb` (an alias of `clone gnb`), `devtool update gnb`, `devtool build gnb`, `devtool clean gnb`, or `devtool deploy gnb`. Local-only modules without a downloadable source or source references have no download/update operation. `devtool build radio` selects modules in group `radio`; `devtool build all` or simply `devtool build` selects default modules containing a build recipe. Similarly, download/update groups are generated by the existing native source engine. All operations run in configuration declaration order unless explicit task dependencies specify another order; shared source tasks are executed once. An independently non-default source referenced by a default module is included in the default source download. A module with `default = false` is still available by explicit name or group. An explicitly defined `build.all` or `build.radio` (and corresponding other operation group tasks) can override the automatically generated operation group. When clone is native, `download` aliases its groups; if clone is delegated, module configurations retain their own native download tasks unless download itself is delegated.
+Run `devtool download gnb` (an alias of `clone gnb`), `devtool update gnb`, `devtool build gnb`, `devtool clean gnb`, or `devtool deploy gnb`. Local-only modules without a downloadable source or source references have no download/update operation. `devtool build radio` selects modules in group `radio`; `devtool build all` or simply `devtool build` selects default modules containing a build recipe. Similarly, download/update groups are generated by the existing native source engine. All operations run in configuration declaration order unless explicit task dependencies specify another order; shared source tasks are executed once. An independently non-default source referenced by a default module is included in the default source download. A module with `default = false` is still available by explicit name or group. A nested `"all": {"build_commands": [...], "deploy_commands": [...]}` object inside `tasks` can override the generated default operations, without dotted task keys. It declares aggregate recipes only, not a source. An explicit full group task such as `build.radio` can override a generated group. When clone is native, `download` aliases its groups; if clone is delegated, module configurations retain their own native download tasks unless download itself is delegated.
 
 Keep stages independent: no implicit download, clean, build, test or service activation is added to another operation. `clean` executes exactly the configured commands, never inferred file deletion. `validate`, `plan` and `--check` remain read-only. Native Git clone preserves existing checkouts and update fetches without changing HEAD. Docker sources execute `docker pull` for both download and update, without implicit building, exporting or running containers. See [source preparation](sources-artifacts.md#source-preparation) for type-specific fields and policies.
 
 For more advanced operations, use an optional nested operation table with the ordinary [task fields](#full-task-settings):
 
-```toml
-[tasks.gnb.deploy]
-dependencies = ["build.gnb"]
-target = "lab"
-commands = [["docker", "compose", "up", "-d"]]
-transfers = [{kind="rsync", target="lab", source="dist/gnb", destination="stage/gnb"}]
+```json
+{
+  "tasks": {
+    "gnb": {
+      "deploy": {
+        "dependencies": ["build.gnb"],
+        "target": "lab",
+        "commands": [
+          ["docker", "compose", "up", "-d"]
+        ],
+        "transfers": [
+          {
+            "kind": "rsync",
+            "target": "lab",
+            "source": "dist/gnb",
+            "destination": "stage/gnb"
+          }
+        ]
+      }
+    }
+  }
+}
 ```
 
-This replaces a simple deployment recipe; alternatively retain `deploy_commands` in the module table and use the nested table for its other settings. Do not supply both command lists or both commands and step tables. Remote actions default to the named target's workdir, with optional `cwd` override. Artifact/transfer paths remain project-relative per the existing task contract. Ordinary `[tasks.NAME]` with `commands`, `[commands]` and `[sources]` still work and can coexist with module-oriented task tables. Do not define the same module action twice or delegate that action to `[backend]`.
+This replaces a simple deployment recipe; alternatively retain `deploy_commands` in the module table and use the nested table for its other settings. Do not supply both command lists or both commands and step tables. Remote actions default to the named target's workdir, with optional `cwd` override. Artifact/transfer paths remain project-relative per the existing task contract. Ordinary named task objects with `commands`, the `commands` and `sources` objects still work and can coexist with module-oriented task tables. Do not define the same module action twice or delegate that action to `[backend]`.
 
 ## Delegate an existing project backend
 
 Projects that already expose their own CLI can avoid duplicate argument schemas:
 
-```toml
-[backend]
-command = ["python3", "-m", "my_project"]
-actions = ["clone", "update", "build", "deploy"]
-
-[sources]
-component = { url = "https://example.invalid/component.git", branch = "main" }
+```json
+{
+  "backend": {
+    "command": ["python3", "-m", "my_project"],
+    "actions": ["clone", "update", "build", "deploy"]
+  },
+  "sources": {
+    "component": {
+      "url": "https://example.invalid/component.git",
+      "branch": "main"
+    }
+  }
+}
 ```
 
 `command` is one command string or argv array, and `actions` is a nonempty list of unique action names. Each creates a single recorded task. `devtool build api --jobs 8` passes `build api --jobs 8` to the backend; modules, values, unknown options and `--help` belong to the backend, not a duplicate Devtool mapping. The engine reserves `--dry-run`, `--check`, `--json` and `--set NAME=VALUE`; any argument after an explicit `--` is passed literally to the backend, including otherwise reserved flags. `devtool plan build api --jobs 8` is read-only and shows the exact outer invocation. `--check` checks that invocation's local prerequisites, not arbitrary backend internals. Use a backend-specific plan when one is needed. The command still receives the ordinary default environment and is executed in the project root, under the normal project lock, with the same logs and exit status handling.
@@ -88,30 +141,42 @@ Do not define an explicit task or alias under a delegated action's name (includi
 
 ## Project metadata and modules
 
-```toml
-schema = 1                    # optional; schema 1 is the default
-[project]
-name = "my-project"           # optional; otherwise derived from directory name
-[defaults]
-module = "all"                # optional
-env = { BUILD_ENV = "release" } # optional defaults for ordinary tasks
-
-[commands]
-"build.web" = "pnpm build"
-"build.server" = "./mvnw package"
-[tasks."build.all"]
-dependencies = ["build.web", "build.server"]
+```json
+{
+  "schema": 1,
+  "project": {
+    "name": "my-project"
+  },
+  "defaults": {
+    "module": "all",
+    "env": {
+      "BUILD_ENV": "release"
+    }
+  },
+  "commands": {
+    "build.web": "pnpm build",
+    "build.server": "./mvnw package"
+  },
+  "tasks": {
+    "build.all": {
+      "dependencies": ["build.web", "build.server"]
+    }
+  }
+}
 ```
 
 `devtool build web` resolves `build.web`. If no module is supplied, `devtool build` looks for `build.all` (or the configured default module) and then `build`. `devtool task NAME` selects the exact task or alias; `devtool NAME` is the usual shorthand for arbitrary custom operations. Tool-owned commands `init`, `list`, `validate`, `plan`, `task`, `exec`, `history`, `show` and `artifact` take precedence; use `devtool task NAME` if a configured name overlaps one of them.
 
 ## Transfer history
 
-```toml
-[transfer_history]
-enabled = true
-path = ".devtool/transfer-history.jsonl"
-max_records = 1000
+```json
+{
+  "transfer_history": {
+    "enabled": true,
+    "path": ".devtool/transfer-history.jsonl",
+    "max_records": 1000
+  }
+}
 ```
 
 | Field | Type | Default | Meaning |
@@ -158,32 +223,45 @@ The retention window limits this analysis to records still present.
 
 ## Full task settings
 
-Use `[tasks.NAME]` only when a shorthand command is insufficient. Do not define the same name in both `[tasks]` and `[commands]`.
+Use a named object in `tasks` only when a shorthand command is insufficient. Do not define the same name in both `[tasks]` and `[commands]`.
 
-```toml
-[commands]
-prepare = "./scripts/prepare.sh"
-
-[tasks.build]
-description = "Build the service"
-dependencies = ["prepare"]
-cwd = "backend"
-commands = ["./mvnw verify", ["./mvnw", "package"]]
-env = { BUILD_MODE = "release" }
-timeout = 1800
-resources = ["project", "builder"]
-artifacts = ["backend/target/app.jar"]
+```json
+{
+  "commands": {
+    "prepare": "./scripts/prepare.sh"
+  },
+  "tasks": {
+    "build": {
+      "description": "Build the service",
+      "dependencies": ["prepare"],
+      "cwd": "backend",
+      "commands": [
+        "./mvnw verify",
+        ["./mvnw", "package"]
+      ],
+      "env": {
+        "BUILD_MODE": "release"
+      },
+      "timeout": 1800,
+      "resources": ["project", "builder"],
+      "artifacts": ["backend/target/app.jar"]
+    }
+  }
+}
 ```
 
-`forward_args = true` optionally forwards business arguments to a single-command full task just as for module recipes. `commands` on a full task can be a single string or a sequence of command strings/argv arrays. Dependencies are task names (including shorthand commands), run once in order; cycles and missing names are rejected. `cwd` is project-relative, `artifacts` is always relative to the project root, and `timeout` is per command. `resources` defaults to `["project"]`; use an explicit empty array for independent read-only operations. Use `secret_env = { CHILD_KEY = "HOST_KEY" }` to reference an existing host environment value without storing its value. The runner records verified outputs, not necessarily newly produced files. See [advanced reference](advanced.md) for logging, secret handling and optional target/transfer/provider fields.
+`"forward_args": true` optionally forwards business arguments to a single-command full task just as for module recipes. `commands` on a full task can be a single string or a sequence of command strings/argv arrays. Dependencies are task names (including shorthand commands), run once in order; cycles and missing names are rejected. `cwd` is project-relative, `artifacts` is always relative to the project root, and `timeout` is per command. `resources` defaults to `["project"]`; use an explicit empty array for independent read-only operations. Use `secret_env = { CHILD_KEY = "HOST_KEY" }` to reference an existing host environment value without storing its value. The runner records verified outputs, not necessarily newly produced files. See [advanced reference](advanced.md) for logging, secret handling and optional target/transfer/provider fields.
 
 ## Parameters and argument forwarding
 
 For existing scripts, prefer forwarding options without changing the config:
 
-```toml
-[commands]
-build = "./scripts/build.sh"
+```json
+{
+  "commands": {
+    "build": "./scripts/build.sh"
+  }
+}
 ```
 
 ```sh
@@ -194,16 +272,23 @@ Arguments following `--` are appended verbatim only to the selected task's sole 
 
 For reusable defaults and validated choices, declare non-secret typed parameters:
 
-```toml
-[parameters.mode]
-type = "string"
-default = "release"
-choices = ["release", "debug"]
-[parameters.jobs]
-type = "integer"
-default = 4
-[commands]
-build = ["make", "MODE={{mode}}", "-j{{jobs}}"]
+```json
+{
+  "parameters": {
+    "mode": {
+      "type": "string",
+      "default": "release",
+      "choices": ["release", "debug"]
+    },
+    "jobs": {
+      "type": "integer",
+      "default": 4
+    }
+  },
+  "commands": {
+    "build": ["make", "MODE={{mode}}", "-j{{jobs}}"]
+  }
+}
 ```
 
 Use `devtool build --set mode=debug --set jobs=8`. Supported types are `string`, `integer`, `boolean` (default type is string). A referenced parameter without a default is required. Each placeholder is substituted within an individual argument without a second round of parsing. Unknown and unused overrides fail, so misspelled flags do not silently change behavior. Parameters may also be used in declared task paths, non-secret environment fields and optional target/transfer settings.
@@ -212,11 +297,15 @@ Write `{{{{` and `}}}}` to produce literal double braces in configured strings. 
 
 ## Aliases and checks
 
-```toml
-[commands]
-"source.fetch" = "git fetch origin"
-[aliases]
-update = "source.fetch"
+```json
+{
+  "commands": {
+    "source.fetch": "git fetch origin"
+  },
+  "aliases": {
+    "update": "source.fetch"
+  }
+}
 ```
 
 Aliases map to existing task names. `update` is not assigned a built-in behavior: each project defines the meaning it intends. Use `devtool validate` to validate the schema and dependency graph, `devtool list` to discover tasks, and `devtool plan COMMAND` before operations whose effects should be reviewed. `--check` reports local preflight status without execution, and `--json` emits a structured operation result for automation. All commands return a nonzero exit status on failure.

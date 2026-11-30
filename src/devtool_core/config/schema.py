@@ -1,4 +1,4 @@
-"""Primitive TOML field and command validation."""
+"""Primitive configuration field and command validation."""
 from __future__ import annotations
 
 from typing import Any

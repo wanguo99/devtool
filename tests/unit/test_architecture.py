@@ -49,8 +49,8 @@ class ArchitectureTests(unittest.TestCase):
 
     def test_local_plan_does_not_load_optional_adapters(self):
         with tempfile.TemporaryDirectory() as directory:
-            config = pathlib.Path(directory) / "devtool.toml"
-            config.write_text('[commands]\nstatus=["echo","ready"]\n')
+            config = pathlib.Path(directory) / "devtool.json"
+            config.write_text(json.dumps({'commands': {'status': ['echo', 'ready']}}))
             script = """
 from devtool_core.cli import main
 import json, sys

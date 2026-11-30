@@ -1,0 +1,217 @@
+{
+  "schema": 1,
+  "providers": [],
+  "project": {
+    "name": "my-project"
+  },
+  "defaults": {
+    "module": "all",
+    "env": {}
+  },
+  "transfer_history": {
+    "enabled": false,
+    "path": ".devtool/transfer-history.jsonl",
+    "max_records": 1000
+  },
+  "commands": {
+    "doctor": ["uname", "-m"],
+    "clone": ["./scripts/sources.sh", "clone"],
+    "update": ["./scripts/sources.sh", "update"],
+    "build": ["./scripts/build.sh"],
+    "test": ["./scripts/test.sh"],
+    "deploy": ["./scripts/deploy.sh"],
+    "start": ["./scripts/service.sh", "start"],
+    "stop": ["./scripts/service.sh", "stop"],
+    "status": ["./scripts/service.sh", "status"],
+    "logs": ["./scripts/service.sh", "logs"],
+    "build.web": ["pnpm", "build"],
+    "test.web": ["pnpm", "check"],
+    "backup": ["./scripts/backup.sh"]
+  },
+  "tasks": {
+    "module-demo": {
+      "source": {
+        "url": "https://example.invalid/team/module-demo.git",
+        "path": "source/module-demo",
+        "branch": "main",
+        "groups": ["modules-demo"]
+      },
+      "default": true,
+      "build_commands": [
+        ["make", "-j8"]
+      ],
+      "clean_commands": [
+        ["make", "clean"]
+      ],
+      "deploy_commands": [
+        ["docker", "compose", "up", "-d"]
+      ]
+    },
+    "builder-demo": {
+      "source": {
+        "type": "docker",
+        "url": "registry.example.invalid/team/builder:1",
+        "platform": "linux/amd64",
+        "default": false
+      }
+    },
+    "build.app": {
+      "description": "Build an application candidate",
+      "dependencies": [],
+      "commands": [
+        ["./scripts/build.sh", "--profile", "{{profile}}", "--jobs", "{{jobs}}"]
+      ],
+      "cwd": ".",
+      "target": "local",
+      "env": {},
+      "secret_env": {},
+      "timeout": 3600,
+      "resources": ["project"],
+      "requires": [],
+      "tools": [],
+      "artifacts": ["dist/app"],
+      "images": [],
+      "manifest": "dist/manifests/app.json",
+      "verify_manifests": [],
+      "transfers": [],
+      "when": {},
+      "on_failure": [],
+      "cleanup": []
+    },
+    "build.all": {
+      "dependencies": ["build.app"]
+    },
+    "stage.files": {
+      "transfers": [
+        {
+          "kind": "rsync",
+          "target": "lab",
+          "source": "dist/app",
+          "destination": "staging/app"
+        }
+      ]
+    },
+    "deploy.remote": {
+      "dependencies": ["stage.files"],
+      "target": "lab",
+      "commands": [
+        ["./scripts/deploy.sh", "staging/app"]
+      ]
+    },
+    "status.remote": {
+      "target": "lab",
+      "commands": [
+        ["docker", "compose", "ps"]
+      ],
+      "resources": []
+    },
+    "logs.remote": {
+      "target": "lab",
+      "commands": [
+        ["docker", "compose", "logs", "--tail", "100"]
+      ],
+      "resources": []
+    },
+    "status.container": {
+      "target": "builder",
+      "commands": [
+        ["uname", "-m"]
+      ],
+      "resources": []
+    },
+    "stage.oci": {
+      "transfers": [
+        {
+          "kind": "oci-delta",
+          "target": "lab",
+          "image": "registry.example.invalid/app:1.0",
+          "destination": "staging/oci"
+        }
+      ]
+    },
+    "stage.registry": {
+      "transfers": [
+        {
+          "kind": "registry",
+          "target": "lab",
+          "image": "registry.example.invalid/app:1.0"
+        }
+      ]
+    },
+    "export.bundle": {
+      "transfers": [
+        {
+          "kind": "archive-pack",
+          "source": "dist/app",
+          "destination": "bundles/app.tar.gz"
+        }
+      ]
+    },
+    "import.bundle": {
+      "transfers": [
+        {
+          "kind": "archive-unpack",
+          "source": "bundles/app.tar.gz",
+          "destination": "restored/app"
+        }
+      ]
+    },
+    "candidate": {
+      "dependencies": ["test", "build.all"]
+    }
+  },
+  "backend": {
+    "command": ["./scripts/project.sh"],
+    "actions": ["configure"]
+  },
+  "sources": {
+    "component": {
+      "type": "git",
+      "url": "https://example.invalid/team/component.git",
+      "path": "source/component",
+      "branch": "",
+      "groups": ["dependencies"],
+      "default": true,
+      "submodules": false
+    }
+  },
+  "parameters": {
+    "profile": {
+      "type": "string",
+      "default": "release",
+      "choices": ["release", "debug"]
+    },
+    "jobs": {
+      "type": "integer",
+      "derive": "half_cpus"
+    }
+  },
+  "options": {
+    "jobs": "jobs",
+    "debug": {
+      "parameter": "profile",
+      "value": "debug"
+    },
+    "release": {
+      "parameter": "profile",
+      "value": "release"
+    }
+  },
+  "targets": {
+    "lab": {
+      "kind": "ssh",
+      "host": "dev@example.invalid",
+      "workdir": "/srv/my-project",
+      "port": 22,
+      "engine": "./devtool"
+    },
+    "builder": {
+      "kind": "docker",
+      "container": "my-project-builder",
+      "workdir": "/workspace"
+    }
+  },
+  "aliases": {
+    "run.all": "start"
+  }
+}

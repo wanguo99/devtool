@@ -1,6 +1,6 @@
 # Portable executable distribution
 
-Devtool can be distributed as a single ELF executable containing the Python runtime and Devtool modules. The receiving project needs only the architecture-appropriate executable and its `devtool.toml` (plus the actual project tools described by the configuration, such as Git, Docker, npm or a compiler).
+Devtool can be distributed as a single ELF executable containing the Python runtime and Devtool modules. The receiving project needs only the architecture-appropriate executable and its `devtool.json` (plus the actual project tools described by the configuration, such as Git, Docker, npm or a compiler).
 
 ## Build
 
@@ -20,7 +20,7 @@ GitHub Actions builds native x86_64 and AArch64 executable artifacts with the sa
 
 ## Use in a project
 
-Copy the generated file to the project's root with executable permissions and verify its checksum. Add the project's `devtool.toml`; no Python package installation is required to run the core itself:
+Copy the generated file to the project's root with executable permissions and verify its checksum. Add the project's `devtool.json`; no Python package installation is required to run the core itself:
 
 ```sh
 ./devtool list

@@ -1,0 +1,61 @@
+{
+  "schema": 1,
+  "project": {
+    "name": "devtool"
+  },
+  "defaults": {
+    "module": "all"
+  },
+  "tasks": {
+    "all": {
+      "build_commands": [
+        ["./scripts/build-binary.sh"]
+      ],
+      "test": {
+        "description": "Run the fast unit, architecture and local CLI regression tests",
+        "commands": [
+          ["python3", "-m", "unittest", "discover", "-s", "tests/unit", "-v"]
+        ],
+        "env": {
+          "PYTHONPATH": "src",
+          "PYTHONDONTWRITEBYTECODE": "1"
+        }
+      }
+    },
+    "binary": {
+      "default": false,
+      "build_commands": [
+        ["./scripts/build-binary.sh"]
+      ],
+      "test_commands": [
+        ["./scripts/test-binary.sh"]
+      ]
+    },
+    "wheel": {
+      "default": false,
+      "build_commands": [
+        ["python3", "-m", "pip", "wheel", "--no-deps", ".", "--wheel-dir", "dist"]
+      ]
+    },
+    "docker": {
+      "default": false,
+      "test": {
+        "description": "Opt-in real Docker 29 OCI save/rsync/reload integration (isolated scratch images only)",
+        "commands": [
+          ["python3", "tests/integration/oci_roundtrip.py"]
+        ],
+        "env": {
+          "PYTHONPATH": "src",
+          "PYTHONDONTWRITEBYTECODE": "1"
+        }
+      }
+    },
+    "check": {
+      "description": "Check the repository and run the test suite",
+      "dependencies": ["test.all", "diff-check"]
+    }
+  },
+  "commands": {
+    "diff-check": "git diff --check"
+  }
+}

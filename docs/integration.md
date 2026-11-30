@@ -6,15 +6,20 @@ The shared package is an orchestration layer. Preserve existing build scripts, c
 
 Install Devtool in an isolated environment, or use the absolute path to this checkout's `devtool`. In a project with a pre-existing local `./devtool`, **keep that entry point initially** and invoke the new command by its installed or absolute path. This avoids recursive dispatch.
 
-With a `devtool.toml` in the existing project root:
+With a `devtool.json` in the existing project root:
 
-```toml
-[commands]
-test = ["./devtool", "test", "all"]
-build = ["./devtool", "build", "all"]
-
-[tasks."check-build"]
-dependencies = ["test", "build"]
+```json
+{
+  "commands": {
+    "test": ["./devtool", "test", "all"],
+    "build": ["./devtool", "build", "all"]
+  },
+  "tasks": {
+    "check-build": {
+      "dependencies": ["test", "build"]
+    }
+  }
+}
 ```
 
 Run the common tool, not the legacy repository-local launcher:
@@ -39,7 +44,7 @@ Keep an explicit candidate selection and project-specific validation. Separate u
 
 ## 3. Move only reusable logic
 
-Replace repeated simple command definitions with TOML. Use a reviewed Python provider when task generation depends on project structure. Implement complex build or deployment algorithms as project scripts or libraries called by tasks. The generic orchestration core should not import business code.
+Replace repeated simple command definitions with JSON. Use a reviewed Python provider when task generation depends on project structure. Implement complex build or deployment algorithms as project scripts or libraries called by tasks. The generic orchestration core should not import business code.
 
 After plans, local tests and appropriate target acceptance are equivalent to the legacy path, the project may switch its root launcher to the shared executable. A typical thin launcher is:
 
@@ -54,7 +59,7 @@ Before switching, replace any task that calls `./devtool` with the retained lega
 
 ## Read-only bridge example
 
-This repository contains `examples/bridge/devtool.toml` for checking an existing CLI without changing its source tree:
+This repository contains `examples/bridge/devtool.json` for checking an existing CLI without changing its source tree:
 
 ```sh
 ./devtool --project examples/bridge doctor compat --set project_dir=/absolute/project

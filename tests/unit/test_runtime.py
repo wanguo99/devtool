@@ -1,3 +1,4 @@
+import json
 import os
 import sys
 import tempfile
@@ -26,13 +27,11 @@ class RuntimeTests(unittest.TestCase):
 
     def test_frozen_transfer_plan_uses_binary_on_both_ends(self):
         with tempfile.TemporaryDirectory() as directory:
-            config=Path(directory)/'devtool.toml';config.write_text('''[targets.lab]
-kind="ssh"
-host="dev@example.invalid"
-workdir="/srv/demo"
-[tasks.stage]
-transfers=[{kind="rsync",target="lab",source="dist",destination="stage/app"}]
-''')
+            config=Path(directory)/'devtool.json';config.write_text(json.dumps({'targets': {'lab': {'kind': 'ssh', 'host': 'dev@example.invalid', 'workdir': '/srv/demo'}},
+             'tasks': {'stage': {'transfers': [{'kind': 'rsync',
+                                                'target': 'lab',
+                                                'source': 'dist',
+                                                'destination': 'stage/app'}]}}}))
             with patch.object(sys,'frozen',True,create=True),patch.object(sys,'executable','/opt/devtool'):
                 step=make_plan(read_project(config),'stage').steps[0]
                 self.assertEqual(step.argv[:4],('/opt/devtool','_internal','transport','rsync'))

@@ -4,24 +4,29 @@ These built-in operations are available in the same executable. They are optiona
 
 ## Source preparation
 
-```toml
-[sources.frontend]
-url = "https://example.invalid/frontend.git"
-path = "source/frontend"
-branch = "main"
-groups = ["web"]
-
-[sources.library]
-url = "https://example.invalid/library.git"
-path = "source/library"
-revision = "0123456789012345678901234567890123456789"
-groups = ["web", "backend"]
-submodules = true
-
-[sources.legacy]
-url = "https://example.invalid/legacy.git"
-default = false
-groups = ["legacy"]
+```json
+{
+  "sources": {
+    "frontend": {
+      "url": "https://example.invalid/frontend.git",
+      "path": "source/frontend",
+      "branch": "main",
+      "groups": ["web"]
+    },
+    "library": {
+      "url": "https://example.invalid/library.git",
+      "path": "source/library",
+      "revision": "0123456789012345678901234567890123456789",
+      "groups": ["web", "backend"],
+      "submodules": true
+    },
+    "legacy": {
+      "url": "https://example.invalid/legacy.git",
+      "default": false,
+      "groups": ["legacy"]
+    }
+  }
+}
 ```
 
 `devtool clone` clones missing default sources. `devtool clone web` selects a group, and `devtool clone legacy` explicitly selects the omitted component. Each source name is also a selection group. Existing repos must match their configured origin; clone skips them, update fetches origin without changing HEAD or merging. A new clone is prepared in a temporary sibling directory and published only after successful preparation. An explicitly pinned commit uses a detached checkout on the **new clone**; an existing checkout is never automatically moved to that revision. Submodule initialization is opt-in and fills only missing submodules; initialized submodule checkouts and edits are preserved. No implicit upstream remote, push, reset, or cleanup is performed. Paths must be fixed, non-overlapping project-relative locations; URLs may not embed HTTP credentials. Supply access through normal Git credential helpers or SSH configuration. Use project-specific scripts for unusual repository layouts or strict mirror remapping policies.
@@ -30,13 +35,18 @@ The default downloader type is `git`, which can also be specified explicitly. Op
 
 For container image dependencies use the Docker downloader:
 
-```toml
-[sources.builder]
-type = "docker"
-url = "registry.example.invalid/team/builder:1"
-platform = "linux/arm64" # optional; Docker's normal default when omitted
-groups = ["images"]
-default = false
+```json
+{
+  "sources": {
+    "builder": {
+      "type": "docker",
+      "url": "registry.example.invalid/team/builder:1",
+      "platform": "linux/arm64",
+      "groups": ["images"],
+      "default": false
+    }
+  }
+}
 ```
 
 The Docker type requires an explicit tag or `@sha256:<digest>` and does not accept Git-only fields. Both clone/download and update execute `docker pull [--platform PLATFORM] IMAGE`; Docker manages image caching and authentication. No checkout path, container startup or image build is inferred. Git and Docker can share a group. A module-oriented configuration exposes the same catalog through `download`.
@@ -47,21 +57,33 @@ Alternatively, if `[backend].actions` includes `clone` or `update`, the engine v
 
 ## Input and artifact contracts
 
-```toml
-[parameters.tag]
-default = "candidate-001"
-
-[tasks.build]
-tools = ["make", "docker"]
-requires = ["Makefile"]
-commands = ["make", ["docker", "build", "--tag", "example.invalid/demo:{{tag}}", "."]]
-artifacts = ["dist/app"]
-images = ["example.invalid/demo:{{tag}}"]
-manifest = "releases/{{tag}}.json"
-
-[tasks.deploy]
-verify_manifests = ["releases/{{tag}}.json"]
-commands = [["./scripts/rollout.sh", "releases/{{tag}}.json"]]
+```json
+{
+  "parameters": {
+    "tag": {
+      "default": "candidate-001"
+    }
+  },
+  "tasks": {
+    "build": {
+      "tools": ["make", "docker"],
+      "requires": ["Makefile"],
+      "commands": [
+        "make",
+        ["docker", "build", "--tag", "example.invalid/demo:{{tag}}", "."]
+      ],
+      "artifacts": ["dist/app"],
+      "images": ["example.invalid/demo:{{tag}}"],
+      "manifest": "releases/{{tag}}.json"
+    },
+    "deploy": {
+      "verify_manifests": ["releases/{{tag}}.json"],
+      "commands": [
+        ["./scripts/rollout.sh", "releases/{{tag}}.json"]
+      ]
+    }
+  }
+}
 ```
 
 Use `devtool build --set tag=candidate-002`, then `devtool deploy --set tag=candidate-002`. `tools` and `requires` are checked when a task begins; `--check` also reports missing local prerequisites without executing. `artifacts` are files or directories rooted in the project. `images` are explicit tagged local Docker images; identity includes image ID and OS/architecture. A configured `manifest` is emitted only after successful commands and artifact checks, and never replaces an existing manifest. `verify_manifests` checks each required file/tree and image identity before a task's commands run. The same controls can be used in dependency-only or verification-only tasks.

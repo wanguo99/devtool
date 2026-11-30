@@ -23,7 +23,7 @@ class ModuleTasks(unittest.TestCase):
         self.base = Path(temporary.name)
         self.root = self.base / "project"
         self.root.mkdir()
-        self.config = self.root / "devtool.toml"
+        self.config = self.root / "devtool.json"
         env = patch.dict(os.environ, {"DEVTOOL_STATE_HOME": str(self.base / "state"),
                                      "GIT_ALLOW_PROTOCOL": "file",
                                      "PYTHONPATH": str(Path(__file__).resolve().parents[2] / "src")})
@@ -36,7 +36,7 @@ class ModuleTasks(unittest.TestCase):
         return code, out.getvalue(), err.getvalue()
 
     def load(self, config):
-        self.config.write_text(config)
+        self.config.write_text(json.dumps(config))
         return read_project(self.config)
 
     def cli_plan(self, *args):
@@ -49,29 +49,20 @@ class ModuleTasks(unittest.TestCase):
         self.assertEqual(code, 0, output + error)
 
     def test_module_commands_groups_and_explicit_clean(self):
-        config = '''
-[defaults]
-env = { COMMON = "global" }
-[tasks.frontend]
-source = {path="web", groups=["apps"]}
-env = { MODE = "release" }
-build_commands = [["echo","build-web"]]
-clean_commands = [["echo","clean-web"]]
-deploy_commands = [["echo","deploy-web"]]
-[tasks.backend]
-source = {path="server", groups=["apps"]}
-build_commands = [["echo","build-server"]]
-deploy_commands = [["echo","deploy-server"]]
-[tasks.tools]
-default = false
-source = {path="tools", groups=["apps"]}
-build_commands = [["echo","build-tools"]]
-[tasks.frontend.deploy]
-cwd = "."
-env = { MODE = "deploy" }
-[commands]
-doctor = "echo ready"
-'''
+        config = {'defaults': {'env': {'COMMON': 'global'}},
+             'tasks': {'frontend': {'source': {'path': 'web', 'groups': ['apps']},
+                                    'env': {'MODE': 'release'},
+                                    'build_commands': [['echo', 'build-web']],
+                                    'clean_commands': [['echo', 'clean-web']],
+                                    'deploy_commands': [['echo', 'deploy-web']],
+                                    'deploy': {'cwd': '.', 'env': {'MODE': 'deploy'}}},
+                       'backend': {'source': {'path': 'server', 'groups': ['apps']},
+                                   'build_commands': [['echo', 'build-server']],
+                                   'deploy_commands': [['echo', 'deploy-server']]},
+                       'tools': {'default': False,
+                                 'source': {'path': 'tools', 'groups': ['apps']},
+                                 'build_commands': [['echo', 'build-tools']]}},
+             'commands': {'doctor': 'echo ready'}}
         project = self.load(config)
         self.assertEqual(project.tasks["build.frontend"].cwd, "web")
         self.assertEqual(project.tasks["deploy.frontend"].cwd, ".")
@@ -94,13 +85,12 @@ doctor = "echo ready"
         self.assertEqual(self.call("validate")[0], 0)
 
     def test_user_style_task_table_defaults_to_source_name(self):
-        self.load('''
-[tasks.open5gs]
-source = {url="ssh://git@example.invalid/team/open5gs.git", branch="main", groups=["core"]}
-build_commands = [["python3","build.py"]]
-clean_commands = [["python3","clean.py"]]
-deploy_commands = [["python3","deploy.py"]]
-''')
+        self.load({'tasks': {'open5gs': {'source': {'url': 'ssh://git@example.invalid/team/open5gs.git',
+                                              'branch': 'main',
+                                              'groups': ['core']},
+                                   'build_commands': [['python3', 'build.py']],
+                                   'clean_commands': [['python3', 'clean.py']],
+                                   'deploy_commands': [['python3', 'deploy.py']]}}})
         self.assertEqual(self.cli_plan("download", "core")["tasks"],
                          ["source.clone.open5gs", "clone.core"])
         for operation in ("build", "clean", "deploy"):
@@ -128,26 +118,18 @@ deploy_commands = [["python3","deploy.py"]]
         build = [sys.executable, "-c", "from pathlib import Path; Path('build.out').write_text(Path('input').read_text())"]
         deploy = [sys.executable, "-c", "from pathlib import Path; Path('deployed.out').write_text(Path('build.out').read_text())"]
         clean = [sys.executable, "-c", "from pathlib import Path; Path('build.out').unlink()"]
-        self.load(f'''
-[sources.common]
-url = {json.dumps(shared.as_uri())}
-path = "source/common"
-default = false
-[tasks.gnb]
-source = {{url={json.dumps(gnb.as_uri())}, path="source/ran/gnb", branch="main", groups=["radio"]}}
-sources = ["common"]
-build_commands = {json.dumps([build])}
-clean_commands = {json.dumps([clean])}
-deploy_commands = {json.dumps([deploy])}
-[tasks.open5gs]
-source = {{url={json.dumps(core.as_uri())}, path="source/core/open5gs", branch="main", groups=["core"]}}
-sources = ["common"]
-build_commands = {json.dumps([build])}
-deploy_commands = {json.dumps([deploy])}
-[tasks.experimental]
-source = {{url={json.dumps(optional.as_uri())}, default=false, groups=["radio"]}}
-build_commands = [["echo","experimental"]]
-''')
+        self.load({
+            "sources": {"common": {"url": shared.as_uri(), "path": "source/common", "default": False}},
+            "tasks": {
+                "gnb": {"source": {"url": gnb.as_uri(), "path": "source/ran/gnb", "branch": "main", "groups": ["radio"]},
+                        "sources": ["common"], "build_commands": [build], "clean_commands": [clean],
+                        "deploy_commands": [deploy]},
+                "open5gs": {"source": {"url": core.as_uri(), "path": "source/core/open5gs", "branch": "main", "groups": ["core"]},
+                            "sources": ["common"], "build_commands": [build], "deploy_commands": [deploy]},
+                "experimental": {"source": {"url": optional.as_uri(), "default": False, "groups": ["radio"]},
+                                 "build_commands": [["echo", "experimental"]]}
+            }
+        })
         plan = self.cli_plan("download", "all")
         self.assertEqual(plan["requested"], "clone.all")
         self.assertEqual(len(plan["steps"]), 3)
@@ -183,21 +165,16 @@ build_commands = [["echo","experimental"]]
         self.assertTrue((self.root / "source/experimental").exists())
 
     def test_advanced_module_operation_reuses_native_targets_and_transfers(self):
-        self.load('''
-[transfer_history]
-enabled=true
-[targets.lab]
-kind="ssh"
-host="dev@example.invalid"
-workdir="/srv/demo"
-[tasks.gnb]
-source={path="src", groups=["radio"]}
-build_commands=[["make","-j4"]]
-[tasks.gnb.deploy]
-target="lab"
-commands=[["./activate.sh"]]
-transfers=[{kind="rsync",target="lab",source="dist/gnb",destination="stage/gnb"}]
-''')
+        self.load({'transfer_history': {'enabled': True},
+             'targets': {'lab': {'kind': 'ssh', 'host': 'dev@example.invalid', 'workdir': '/srv/demo'}},
+             'tasks': {'gnb': {'source': {'path': 'src', 'groups': ['radio']},
+                               'build_commands': [['make', '-j4']],
+                               'deploy': {'target': 'lab',
+                                          'commands': [['./activate.sh']],
+                                          'transfers': [{'kind': 'rsync',
+                                                         'target': 'lab',
+                                                         'source': 'dist/gnb',
+                                                         'destination': 'stage/gnb'}]}}}})
         plan = self.cli_plan("deploy", "radio")
         self.assertEqual([s["target_kind"] for s in plan["steps"]], ["transfer", "ssh"])
         self.assertEqual(plan["steps"][0]["transfer_info"]["sources"], ["dist/gnb"])
@@ -206,19 +183,11 @@ transfers=[{kind="rsync",target="lab",source="dist/gnb",destination="stage/gnb"}
         self.assertFalse((self.base / "state").exists())
 
     def test_explicit_group_override_and_backend_coexistence(self):
-        project = self.load('''
-[backend]
-command="echo legacy"
-actions=["clone", "update"]
-[tasks.one]
-source={url="https://example.invalid/one.git"}
-build_commands=[["echo","one"]]
-[tasks.two]
-source={path="two"}
-build_commands=[["echo","two"]]
-[tasks."build.all"]
-dependencies=["build.two","build.one"]
-''')
+        project = self.load({'backend': {'command': 'echo legacy', 'actions': ['clone', 'update']},
+             'tasks': {'one': {'source': {'url': 'https://example.invalid/one.git'},
+                               'build_commands': [['echo', 'one']]},
+                       'two': {'source': {'path': 'two'}, 'build_commands': [['echo', 'two']]},
+                       'all': {'build': {'dependencies': ['build.two', 'build.one']}}}})
         self.assertEqual([s.task for s in make_plan(project, "build.all").steps],
                          ["build.two", "build.one"])
         self.assertEqual(project.backend_actions, ("clone", "update"))
@@ -226,21 +195,15 @@ dependencies=["build.two","build.one"]
         self.assertEqual(self.cli_plan("clone", "one")["steps"][0]["argv"], ["echo", "legacy", "clone", "one"])
 
     def test_configured_single_command_can_own_business_arguments(self):
-        self.load('''
-[tasks.open5gs]
-source={path="core", groups=["core"]}
-cwd="."
-forward_args=true
-build_commands=[["echo","build","core"]]
-deploy_commands=[["echo","deploy","core"]]
-[tasks.gnb]
-source={path="ran", groups=["radio"]}
-forward_args=true
-build_commands=[["echo","build","ran"]]
-[tasks."build.all"]
-commands=[["echo","build","all"]]
-forward_args=true
-''')
+        self.load({'tasks': {'open5gs': {'source': {'path': 'core', 'groups': ['core']},
+                                   'cwd': '.',
+                                   'forward_args': True,
+                                   'build_commands': [['echo', 'build', 'core']],
+                                   'deploy_commands': [['echo', 'deploy', 'core']]},
+                       'gnb': {'source': {'path': 'ran', 'groups': ['radio']},
+                               'forward_args': True,
+                               'build_commands': [['echo', 'build', 'ran']]},
+                       'all': {'build_commands': [['echo', 'build', 'all']], 'forward_args': True}}})
         for invocation, expected in (
             (("build", "core", "--platform", "phytium", "--jobs", "8"),
              ["echo", "build", "core", "--platform", "phytium", "--jobs", "8"]),
@@ -256,15 +219,14 @@ forward_args=true
 
     def test_docker_source_uses_explicit_pull_recipe(self):
         digest = "sha256:" + "a" * 64
-        self.load(f'''
-[tasks.builder]
-source = {{type="docker", url="registry.example.invalid/tool/builder@{digest}", platform="linux/amd64", groups=["deps"], default=false}}
-build_commands = [["echo","builder ready"]]
-[tasks.runtime]
-source = {{type="docker", url="registry.example.invalid/app/runtime:1", platform="linux/arm64", groups=["deps"]}}
-[tasks.library]
-source = {{type="git", url="https://example.invalid/library.git", groups=["deps"]}}
-''')
+        self.load({"tasks": {
+            "builder": {"source": {"type": "docker", "url": f"registry.example.invalid/tool/builder@{digest}",
+                                   "platform": "linux/amd64", "groups": ["deps"], "default": False},
+                        "build_commands": [["echo", "builder ready"]]},
+            "runtime": {"source": {"type": "docker", "url": "registry.example.invalid/app/runtime:1",
+                                   "platform": "linux/arm64", "groups": ["deps"]}},
+            "library": {"source": {"type": "git", "url": "https://example.invalid/library.git", "groups": ["deps"]}}
+        }})
         plan = self.cli_plan("download", "builder")
         self.assertEqual(plan["steps"][0]["argv"],
                          ["docker", "pull", "--platform", "linux/amd64", f"registry.example.invalid/tool/builder@{digest}"])
@@ -285,28 +247,32 @@ source = {{type="git", url="https://example.invalid/library.git", groups=["deps"
 
     def test_validation_rejects_ambiguous_or_invalid_module_declarations(self):
         invalid = [
-            '[tasks.all]\nbuild_commands=[["true"]]',
-            '[tasks.x]\nsource={path="../outside"}\nbuild_commands=[["true"]]',
-            '[tasks.x]\nsource={path="/outside"}\nbuild_commands=[["true"]]',
-            '[tasks.x]\nsource={path="a",branch="main"}\nbuild_commands=[["true"]]',
-            '[tasks.x]\nsource={url="https://user:password@example.invalid/x"}',
-            '[tasks.x]\nsources=["missing"]\nbuild_commands=[["true"]]',
-            '[tasks.x]\nsource={path="x"}',
-            '[tasks.x]\nbuild_commands=[["true"]]\ndefault=1',
-            '[tasks.x]\nbuild_commands=[["true"]]\ngroups=["all"]',
-            '[tasks.x]\nbuild_commands=[["true"]]\ncommands=[["true"]]',
-            '[tasks.x]\nbuild_commands=[["true"]]\n[tasks.x.build]\ncommands=[["true"]]',
-            '[tasks.x]\nbuild_commands=[["true"]]\n[commands]\n"build.x"="true"',
-            '[tasks.x]\nbuild_commands=[["true"]]\n[backend]\ncommand="echo"\nactions=["build"]',
-            '[tasks.x]\nsource={url="https://example.invalid/x"}\n[aliases]\n"download.x"="clone.x"',
-            '[tasks.x]\nsource={url="https://example.invalid/x"}\n[sources.x]\nurl="https://example.invalid/x"',
-            '[tasks.x]\nbuild_commands=[["true"]]\ngroups=["y"]\n[tasks.y]\nbuild_commands=[["true"]]',
-            '[tasks.x]\nsource={type="docker",url="ubuntu"}',
-            '[tasks.x]\nsource={type="docker",url="ubuntu:22.04",branch="main"}',
-            '[tasks.x]\nsource={type="docker",url="ubuntu:22.04",path="source/x"}',
-            '[tasks.x]\nsource={type="docker",url="ubuntu:22.04",platform="bad"}',
-            '[tasks.x]\nsource={type="unknown",url="example.invalid"}',
-            '[tasks.x]\nforward_args=true\nbuild_commands=[["true"],["true"]]',
+            {'tasks': {'all': {'source': {'url': 'https://example.invalid/x'}, 'build_commands': [['true']]}}},
+            {'tasks': {'x': {'source': {'path': '../outside'}, 'build_commands': [['true']]}}},
+            {'tasks': {'x': {'source': {'path': '/outside'}, 'build_commands': [['true']]}}},
+            {'tasks': {'x': {'source': {'path': 'a', 'branch': 'main'}, 'build_commands': [['true']]}}},
+            {'tasks': {'x': {'source': {'url': 'https://user:password@example.invalid/x'}}}},
+            {'tasks': {'x': {'sources': ['missing'], 'build_commands': [['true']]}}},
+            {'tasks': {'x': {'source': {'path': 'x'}}}},
+            {'tasks': {'x': {'build_commands': [['true']], 'default': 1}}},
+            {'tasks': {'x': {'build_commands': [['true']], 'groups': ['all']}}},
+            {'tasks': {'x': {'build_commands': [['true']], 'commands': [['true']]}}},
+            {'tasks': {'x': {'build_commands': [['true']], 'build': {'commands': [['true']]}}}},
+            {'tasks': {'x': {'build_commands': [['true']]}}, 'commands': {'build.x': 'true'}},
+            {'tasks': {'x': {'build_commands': [['true']]}},
+             'backend': {'command': 'echo', 'actions': ['build']}},
+            {'tasks': {'x': {'source': {'url': 'https://example.invalid/x'}}},
+             'aliases': {'download.x': 'clone.x'}},
+            {'tasks': {'x': {'source': {'url': 'https://example.invalid/x'}}},
+             'sources': {'x': {'url': 'https://example.invalid/x'}}},
+            {'tasks': {'x': {'build_commands': [['true']], 'groups': ['y']},
+                       'y': {'build_commands': [['true']]}}},
+            {'tasks': {'x': {'source': {'type': 'docker', 'url': 'ubuntu'}}}},
+            {'tasks': {'x': {'source': {'type': 'docker', 'url': 'ubuntu:22.04', 'branch': 'main'}}}},
+            {'tasks': {'x': {'source': {'type': 'docker', 'url': 'ubuntu:22.04', 'path': 'source/x'}}}},
+            {'tasks': {'x': {'source': {'type': 'docker', 'url': 'ubuntu:22.04', 'platform': 'bad'}}}},
+            {'tasks': {'x': {'source': {'type': 'unknown', 'url': 'example.invalid'}}}},
+            {'tasks': {'x': {'forward_args': True, 'build_commands': [['true'], ['true']]}}},
         ]
         for config in invalid:
             with self.subTest(config=config), self.assertRaises(DevtoolError):

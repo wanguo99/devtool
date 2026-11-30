@@ -18,11 +18,11 @@ class ProvidersAutomation(unittest.TestCase):
     def setUp(self):
         temp=tempfile.TemporaryDirectory();self.addCleanup(temp.cleanup)
         self.base=Path(temp.name);self.root=self.base/'project';self.root.mkdir()
-        self.config=self.root/'devtool.toml'
+        self.config=self.root/'devtool.json'
         env=patch.dict(os.environ,{'DEVTOOL_STATE_HOME':str(self.base/'state')});env.start();self.addCleanup(env.stop)
 
-    def write_provider(self,source,extra=''):
-        self.config.write_text('schema=1\nproviders=["provider.py"]\n[project]\nname="demo"\n'+extra)
+    def write_provider(self,source,extra=None):
+        self.config.write_text(json.dumps({'schema': 1, 'providers': ['provider.py'], 'project': {'name': 'demo'}, **(extra or {})}))
         (self.root/'provider.py').write_text(source)
 
     def call(self,*args):
@@ -41,13 +41,13 @@ class ProvidersAutomation(unittest.TestCase):
         self.assertEqual(make_plan(project,'build.all').steps[0].argv,('true',))
 
     def test_provider_validation_and_duplicate_names(self):
-        self.write_provider('def provide(context):\n return {"tasks":{"build.all":{"commands":[["true"]]}}}\n', '[tasks."build.all"]\ncommands=[["echo","original"]]')
+        self.write_provider('def provide(context):\n return {"tasks":{"build.all":{"commands":[["true"]]}}}\n', {'tasks': {'build.all': {'commands': [['echo', 'original']]}}})
         with self.assertRaisesRegex(DevtoolError,'duplicates'):
             read_project(self.config,allow_providers=True)
         self.write_provider('def provide(context):\n return {"tasks":{"broken":{"dependencies":["missing"]}}}\n')
         with self.assertRaisesRegex(DevtoolError,'unknown task'):
             read_project(self.config,allow_providers=True)
-        self.config.write_text('schema=1\nproviders=["../outside.py"]\n[project]\nname="demo"')
+        self.config.write_text(json.dumps({'schema': 1, 'providers': ['../outside.py'], 'project': {'name': 'demo'}}))
         (self.base/'outside.py').write_text('raise RuntimeError("must not run")')
         with self.assertRaisesRegex(DevtoolError,'invalid provider path'):
             read_project(self.config,allow_providers=True)
@@ -83,7 +83,7 @@ class ProvidersAutomation(unittest.TestCase):
         self.assertEqual(self.call('history')[0],0)
 
     def test_list_and_validate_json(self):
-        self.config.write_text('schema=1\n[project]\nname="demo"\n[tasks."test.all"]\ncommands=[["true"]]\n')
+        self.config.write_text(json.dumps({'schema': 1, 'project': {'name': 'demo'}, 'tasks': {'test.all': {'commands': [['true']]}}}))
         for args in (('list','--json'),('validate',)):
             code,out,_=self.call(*args);self.assertEqual(code,0)
             self.assertEqual(json.loads(out)['tasks'][0]['name'],'test.all')

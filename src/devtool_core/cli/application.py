@@ -6,9 +6,9 @@ import json
 import shutil
 from pathlib import Path
 import sys
-import tomllib
 
 from ..config import CONFIG, ConfigNotFound, find_config, read_project, read_identity, project_name
+from ..config.document import read_document
 from ..model import DevtoolError, Project, Plan, Step, identifier, ID
 from ..planning.planner import action_task, make_plan
 from ..execution.runner import execute
@@ -24,18 +24,9 @@ def init_project(path: str | None, name: str | None):
         raise DevtoolError("init requires an existing directory")
     name = identifier(name or project_name(directory), "project name (use --name to override)")
     destination = directory / CONFIG
-    content = f'''schema = 1
-
-[project]
-name = "{name}"
-
-[commands]
-# Replace this example with your project commands.
-test = ["python3", "-c", "print('devtool ready')"]
-# build = "make"
-# deploy = "./scripts/deploy.sh"
-# status = "docker compose ps"
-'''
+    content = json.dumps({"schema": 1, "project": {"name": name},
+                          "commands": {"test": ["python3", "-c", "print('devtool ready')"]}},
+                         indent=2, ensure_ascii=False) + "\n"
     with destination.open("x", encoding="utf-8") as stream:
         stream.write(content)
     print(destination)
@@ -129,13 +120,12 @@ def main(argv=None):
                 # A configured backend owns its own action-specific help.
                 try:
                     config = find_config(prefix.project)
-                    with config.open("rb") as stream:
-                        raw = tomllib.load(stream)
+                    raw = read_document(config)
                     backend = raw.get("backend", {})
                     actions = backend.get("actions", []) if isinstance(backend, dict) else []
                     if isinstance(actions, list) and action in actions and not raw.get("providers"):
                         preloaded = read_project(config)
-                except (ConfigNotFound, tomllib.TOMLDecodeError):
+                except (ConfigNotFound, json.JSONDecodeError):
                     pass
         if preloaded and action in preloaded.backend_actions:
             outer_index = command_index(argv)
@@ -200,6 +190,6 @@ def main(argv=None):
     except KeyboardInterrupt:
         print("devtool: interrupted", file=sys.stderr)
         return 130
-    except (DevtoolError, OSError, tomllib.TOMLDecodeError, json.JSONDecodeError) as exc:
+    except (DevtoolError, OSError, UnicodeError, json.JSONDecodeError) as exc:
         print(f"devtool: {exc}", file=sys.stderr)
         return 2

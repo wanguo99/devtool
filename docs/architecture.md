@@ -6,11 +6,11 @@ Devtool is a project-neutral task engine. Application build and rollout policy b
 
 ```text
 devtool                         Source-checkout launcher
-devtool.toml                    This repository's own engineering tasks
+devtool.json                    This repository's own engineering tasks
 src/devtool_core/
   model.py                      Shared configuration and plan contracts
   cli/                          CLI syntax, command dispatch and internal helpers
-  config/                       TOML discovery, schema, options, task parsing
+  config/                       JSON discovery, schema, options, task parsing
   planning/                     Task dependency graph and parameter resolution
   execution/                    Plan orchestration, subprocesses, logs and state
   runtime/                      System-command environment, SSH/Docker adapters
@@ -36,7 +36,7 @@ dist/                           Generated wheel/executables (not source-controll
 | Area | Owns | Does not own |
 | --- | --- | --- |
 | `model.py` | Configuration/plan data contracts, shared validation primitives | IO, CLI, external processes |
-| `config/` | Find TOML; validate identity, parameters, targets, commands, tasks; enable reviewed providers; assemble the task graph | Running commands or preparing releases |
+| `config/` | Find JSON; validate identity, parameters, targets, commands, tasks; enable reviewed providers; assemble the task graph | Running commands or preparing releases |
 | `planning/` | Topological ordering, per-plan parameter resolution and template rendering, argument vectors, artifact paths, conditional steps | Command execution; SSH connections |
 | `execution/` | Preflight, task sequence, process groups, bounded redacted logs, resource locks, recovery, persisted outcomes and optional transfer-history journal | Project deployment policy and transfer protocol implementations |
 | `runtime/` | Source/frozen helper commands, subprocess environment, SSH and Docker command adapters | Task graph, record lifecycle, archive formats |
@@ -76,7 +76,7 @@ The optional transfer history settings travel through the shared project/plan co
 
 Local-only projects do not load the remote delivery, Docker, SSH or Git execution modules to produce a plan. Optional features are imported at their explicit boundaries. The architecture regression tests check this in a fresh process and reject upward package dependencies. `[backend]` expands each delegated action into a normal `Task`; the CLI consumes only engine controls and supplies the remaining argv to the existing planner. Delegation does not introduce a second executor or an application-specific adapter inside the engine.
 
-Module-oriented `[tasks.NAME]` declarations (inline `source` and per-operation `*_commands`) are expanded in `config/modules.py` into the existing source catalog and ordinary `action.module` / `action.group` tasks. Type-specific source task generation (Git helper or Docker pull), dependency ordering, preflight, transfer accounting and execution stay shared; no project-specific backend is needed and no new task executor is introduced.
+Module objects nested under `tasks` (inline `source` and per-operation `*_commands`) are expanded in `config/modules.py` into the existing source catalog and ordinary `action.module` / `action.group` tasks. Type-specific source task generation (Git helper or Docker pull), dependency ordering, preflight, transfer accounting and execution stay shared; no project-specific backend is needed and no new task executor is introduced.
 
 ## Extending the engine
 
@@ -86,7 +86,7 @@ Module-oriented `[tasks.NAME]` declarations (inline `source` and per-operation `
 - New transport: keep argument planning in `delivery/planning.py`, protocol implementation in `delivery/`, and helper dispatch in `cli/transport.py`. Shared OS/SSH/Docker operations belong in `runtime/`; reuse artifact validation rather than importing a different transport for utility functions.
 - Source or artifact preparation: use `sources/` or `artifacts/` respectively. Keep these usable without importing application operations.
 
-The public CLI, schema-1 TOML, serialized plans/history and helper command names are compatible with earlier releases. `python -m devtool_core.transport`, `python -m devtool_core.manifest`, `python -m devtool_core.sources` and the packaged executable's `_internal` helper names remain valid for old source-mode and remote plans. The internal Python implementation modules are not a supported application API; their import paths were reorganized in 0.11.0. Project providers should use the documented configuration-fragment contract rather than importing implementation modules.
+The project configuration is now exclusively JSON; the task field schema, public operation CLI, serialized plans/history and helper command names retain their existing meanings. `python -m devtool_core.transport`, `python -m devtool_core.manifest`, `python -m devtool_core.sources` and the packaged executable's `_internal` helper names remain valid for old source-mode and remote plans. The internal Python implementation modules are not a supported application API; their import paths were reorganized in 0.11.0. Project providers should use the documented configuration-fragment contract rather than importing implementation modules.
 
 ## Regression checks
 

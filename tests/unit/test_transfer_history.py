@@ -31,7 +31,7 @@ Total bytes received: 42
 sent 1,024 bytes  received 42 bytes  500.00 bytes/sec
 total size is 10,000  speedup is 9.38
 """
-SETTINGS = '[transfer_history]\nenabled=true\npath="records/history.jsonl"\nmax_records=2\n'
+SETTINGS = {'transfer_history': {'enabled': True, 'path': 'records/history.jsonl', 'max_records': 2}}
 
 
 class TransferHistoryTests(unittest.TestCase):
@@ -39,14 +39,14 @@ class TransferHistoryTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
-        self.config = self.root / "devtool.toml"
+        self.config = self.root / "devtool.json"
         self.journal = self.root / "records/history.jsonl"
         env = patch.dict(os.environ, {"DEVTOOL_STATE_HOME": str(self.root / "state")})
         env.start()
         self.addCleanup(env.stop)
 
     def plan(self, body, task="sync", settings=SETTINGS):
-        self.config.write_text(settings + body)
+        self.config.write_text(json.dumps({**settings, **body}))
         return make_plan(read_project(self.config), task)
 
     def run_plan(self, plan, **kwargs):
@@ -63,9 +63,9 @@ class TransferHistoryTests(unittest.TestCase):
         return [json.loads(line) for line in self.journal.read_text().splitlines()]
 
     def test_configuration_defaults_disabled_and_readonly_plan(self):
-        body = '[commands]\nsync=["rsync","-az","file","dev@example.invalid:/stage/"]\n'
-        plain = self.plan(body, settings="")
-        disabled = self.plan(body, settings="[transfer_history]\nenabled=false\n")
+        body = {'commands': {'sync': ['rsync', '-az', 'file', 'dev@example.invalid:/stage/']}}
+        plain = self.plan(body, settings={})
+        disabled = self.plan(body, settings={'transfer_history': {'enabled': False}})
         self.assertEqual(plain.public(), disabled.public())
         self.assertEqual(disabled.transfer_history.max_records, 1000)
         self.assertEqual(disabled.transfer_history.path, self.root / ".devtool/transfer-history.jsonl")
@@ -79,13 +79,14 @@ class TransferHistoryTests(unittest.TestCase):
         self.cli("sync", "--check")
         self.assertFalse(self.journal.parent.exists())
         self.assertFalse((self.root / "state").exists())
-        for value in ('enabled="true"', 'enabled=1', 'max_records=0', 'max_records=-1',
-                      'max_records=true', 'max_records=1.5', f'max_records={sys.maxsize + 1}', 'path=""', 'path=1',
-                      'path="/"', 'unrecognized=true'):
+        for value in ({"enabled": "true"}, {"enabled": 1}, {"max_records": 0},
+                      {"max_records": -1}, {"max_records": True}, {"max_records": 1.5},
+                      {"max_records": sys.maxsize + 1}, {"path": ""}, {"path": 1},
+                      {"path": "/"}, {"unrecognized": True}):
             with self.subTest(value=value), self.assertRaises(DevtoolError):
-                self.plan(body, settings="[transfer_history]\n" + value + "\n")
+                self.plan(body, settings={"transfer_history": value})
         absolute = self.root / "other/file.jsonl"
-        self.assertEqual(self.plan(body, settings=f'[transfer_history]\npath="{absolute}"\n').transfer_history.path, absolute)
+        self.assertEqual(self.plan(body, settings={"transfer_history": {"path": str(absolute)}}).transfer_history.path, absolute)
 
     def test_rsync_operands_and_option_arguments(self):
         argv = ("rsync", "-avhe", "ssh -p 2222", "--exclude", "private",
@@ -107,7 +108,7 @@ class TransferHistoryTests(unittest.TestCase):
         (self.root / "source").mkdir()
         (self.root / "dest").mkdir()
         (self.root / "source" / "large.bin").write_bytes(b"a" * 1024 * 1024)
-        plan = self.plan('[commands]\nsync=["rsync","-azhh","source/","dest/"]\n')
+        plan = self.plan({'commands': {'sync': ['rsync', '-azhh', 'source/', 'dest/']}})
         code, output, _ = self.run_plan(plan, log_limit=0)
         self.assertEqual(code, 0)
         first, = self.entries()
@@ -138,7 +139,7 @@ class TransferHistoryTests(unittest.TestCase):
 
     def test_multiple_script_reports_failed_and_unavailable(self):
         script = f"print({STATS!r}); print('sent 50 bytes  received 100 bytes  1.2 bytes/sec'); print('total size is 0  speedup is 0.00 (DRY RUN)'); raise SystemExit(7)"
-        body = '[commands]\n"deploy.api"=' + json.dumps([sys.executable, "-c", script]) + '\n'
+        body = {"commands": {"deploy.api": [sys.executable, "-c", script]}}
         plan = self.plan(body, "deploy.api")
         self.assertEqual(self.run_plan(plan, log_limit=10)[0], 7)
         a, b = self.entries()
@@ -152,7 +153,7 @@ class TransferHistoryTests(unittest.TestCase):
         self.assertEqual(a["task"], "deploy.api")
         self.assertEqual(a["status"], "FAILED")
         self.assertEqual(a["exit_code"], 7)
-        plan = self.plan('[commands]\n"deploy.api"=["true"]\n', "deploy.api")
+        plan = self.plan({'commands': {'deploy.api': ['true']}}, "deploy.api")
         self.assertEqual(self.run_plan(plan)[0], 0)
         missing = self.entries()[-1]
         self.assertEqual(missing["measurement"], "unavailable")
@@ -168,7 +169,7 @@ class TransferHistoryTests(unittest.TestCase):
                   "print(" + repr(STATS) + "); "
                   "print('DEVTOOL_TRANSFER '+" + repr(json.dumps(core)) + "); "
                   "raise SystemExit(7)")
-        body = '[backend]\ncommand=' + json.dumps([sys.executable, "-c", script]) + '\nactions=["deploy"]\n'
+        body = {"backend": {"command": [sys.executable, "-c", script], "actions": ["deploy"]}}
         self.assertEqual(self.run_plan(self.plan(body, "deploy"))[0], 7)
         first, second = self.entries()
         self.assertEqual(first["module"], "ran")
@@ -208,7 +209,7 @@ class TransferHistoryTests(unittest.TestCase):
         restored = self.root / "restored"
         upload = ["rsync", "-a", "-e", str(wrapper), "--", str(source), f"fixture:{remote}"]
         download = ["rsync", "-a", "-e", str(wrapper), "--", f"fixture:{remote}", str(restored)]
-        body = '[commands]\nsync=' + json.dumps([upload, download]) + '\n'
+        body = {"commands": {"sync": [upload, download]}}
         self.assertEqual(self.run_plan(self.plan(body))[0], 0)
         self.assertEqual(source.read_bytes(), restored.read_bytes())
         sent, received = self.entries()
@@ -220,21 +221,21 @@ class TransferHistoryTests(unittest.TestCase):
         self.assertEqual(received["sources"], [f"fixture:{remote}"])
 
     def test_native_transfer_records_names_and_skipped_oci(self):
-        body = """
-[targets.lab]
-kind="ssh"
-host="dev@example.invalid"
-workdir="/srv/demo"
-[tasks."deploy.api"]
-target="lab"
-transfers=[
-    {kind="rsync",target="lab",source="dist/api",destination="stage/api"},
-    {kind="oci-delta",target="lab",image="example.invalid/api:1",destination="cache"},
-    {kind="registry",target="lab",image="example.invalid/api:2"},
-]
-commands=[["./activate.sh"]]
-"""
-        plan = self.plan(body, "deploy.api", SETTINGS.replace("max_records=2", "max_records=10"))
+        body = {'targets': {'lab': {'kind': 'ssh', 'host': 'dev@example.invalid', 'workdir': '/srv/demo'}},
+             'tasks': {'deploy.api': {'target': 'lab',
+                                      'transfers': [{'kind': 'rsync',
+                                                     'target': 'lab',
+                                                     'source': 'dist/api',
+                                                     'destination': 'stage/api'},
+                                                    {'kind': 'oci-delta',
+                                                     'target': 'lab',
+                                                     'image': 'example.invalid/api:1',
+                                                     'destination': 'cache'},
+                                                    {'kind': 'registry',
+                                                     'target': 'lab',
+                                                     'image': 'example.invalid/api:2'}],
+                                      'commands': [['./activate.sh']]}}}
+        plan = self.plan(body, "deploy.api", {"transfer_history": {**SETTINGS["transfer_history"], "max_records": 10}})
         def step_output(step, *args, observer=None):
             if step.transfer_info.get("kind") == "rsync":
                 for line in STATS.splitlines():
@@ -272,16 +273,16 @@ commands=[["./activate.sh"]]
         self.assertIsNone(rounded["total_bytes"])
 
     def test_disabled_and_unrelated_operations_do_not_create_journal(self):
-        plan = self.plan('[commands]\nsync=["true"]\n')
+        plan = self.plan({'commands': {'sync': ['true']}})
         self.assertEqual(self.run_plan(plan)[0], 0)
         self.assertFalse(self.journal.exists())
-        plan = self.plan('[commands]\n"deploy.api"=["true"]\n', "deploy.api",
-                         SETTINGS.replace("enabled=true", "enabled=false"))
+        plan = self.plan({'commands': {'deploy.api': ['true']}}, "deploy.api",
+                         {"transfer_history": {**SETTINGS["transfer_history"], "enabled": False}})
         self.assertEqual(self.run_plan(plan)[0], 0)
         self.assertFalse(self.journal.exists())
 
     def test_deployment_alias_labels_opaque_update_task(self):
-        plan = self.plan('[commands]\n"update.api"=["true"]\n[aliases]\n"deploy.api"="update.api"\n',
+        plan = self.plan({'commands': {'update.api': ['true']}, 'aliases': {'deploy.api': 'update.api'}},
                          "deploy.api")
         self.assertEqual(self.run_plan(plan)[0], 0)
         item, = self.entries()
@@ -290,15 +291,8 @@ commands=[["./activate.sh"]]
         self.assertIsNone(item["total_bytes"])
 
     def test_unknown_ssh_outcome_is_recorded(self):
-        plan = self.plan('''
-[targets.lab]
-kind="ssh"
-host="dev@example.invalid"
-workdir="/srv/demo"
-[tasks.sync]
-target="lab"
-commands=[["true"]]
-''')
+        plan = self.plan({'targets': {'lab': {'kind': 'ssh', 'host': 'dev@example.invalid', 'workdir': '/srv/demo'}},
+             'tasks': {'sync': {'target': 'lab', 'commands': [['true']]}}})
         with patch("devtool_core.execution.runner.run_step", return_value=(255, False)):
             self.assertEqual(self.run_plan(plan)[0], 255)
         item, = self.entries()
@@ -307,14 +301,14 @@ commands=[["true"]]
         self.assertIsNone(item["total_bytes"])
 
     def test_timeout_record_and_history_error_do_not_change_exit_code(self):
-        body = '[tasks."deploy.api"]\ncommands=' + json.dumps([[sys.executable, "-c", "import time; time.sleep(15)"]]) + '\ntimeout=1\n'
+        body = {"tasks": {"deploy.api": {"commands": [[sys.executable, "-c", "import time; time.sleep(15)"]], "timeout": 1}}}
         plan = self.plan(body, "deploy.api")
         self.assertEqual(self.run_plan(plan)[0], 124)
         item, = self.entries()
         self.assertEqual(item["status"], "TIMED_OUT")
         self.assertIsNone(item["sent_bytes"])
         self.journal.write_text("not a journal\n")
-        plan = self.plan('[commands]\n"deploy.api"=["true"]\n', "deploy.api")
+        plan = self.plan({'commands': {'deploy.api': ['true']}}, "deploy.api")
         code, _, error = self.run_plan(plan)
         self.assertEqual(code, 0)
         self.assertIn("transfer history:", error)
@@ -339,7 +333,7 @@ commands=[["true"]]
 
     def test_path_metadata_is_redacted(self):
         secret = "fixture-private-secret-value"
-        plan = self.plan('[commands]\nsync=' + json.dumps(["rsync", "-a", secret, "dev@example.invalid:/stage/"]) + "\n")
+        plan = self.plan({"commands": {"sync": ["rsync", "-a", secret, "dev@example.invalid:/stage/"]}})
         with patch.dict(os.environ, {"FIXTURE_TOKEN": secret}), patch("devtool_core.execution.runner.run_step", return_value=(0, False)):
             self.assertEqual(self.run_plan(plan)[0], 0)
         self.assertNotIn(secret, self.journal.read_text())

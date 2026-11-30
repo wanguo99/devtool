@@ -1,21 +1,34 @@
 # Optional execution and delivery capabilities
 
-These features are optional. A project can use only the `[commands]` table in its `devtool.toml` and never configure targets, transfers, or providers. See the [quick start](../README.md) first. Commands in this document that begin with `./devtool` assume you are in the Devtool source checkout.
+These features are optional. A project can use only the `[commands]` table in its `devtool.json` and never configure targets, transfers, or providers. See the [quick start](../README.md) first. Commands in this document that begin with `./devtool` assume you are in the Devtool source checkout.
 
 ## Operation records and execution controls
 
-```toml
-[tasks."build.app"]
-commands = [["python3", "scripts/build.py"]]
-resources = ["project", "compiler"]
-timeout = 3600
-artifacts = ["dist/app"]
-env = { BUILD_MODE = "release" }
-
-[tasks."deploy.app"]
-commands = [["python3", "scripts/deploy.py"]]
-secret_env = { APP_TOKEN = "MY_DEPLOY_TOKEN" }
-resources = ["project", "deployment"]
+```json
+{
+  "tasks": {
+    "build.app": {
+      "commands": [
+        ["python3", "scripts/build.py"]
+      ],
+      "resources": ["project", "compiler"],
+      "timeout": 3600,
+      "artifacts": ["dist/app"],
+      "env": {
+        "BUILD_MODE": "release"
+      }
+    },
+    "deploy.app": {
+      "commands": [
+        ["python3", "scripts/deploy.py"]
+      ],
+      "secret_env": {
+        "APP_TOKEN": "MY_DEPLOY_TOKEN"
+      },
+      "resources": ["project", "deployment"]
+    }
+  }
+}
 ```
 
 - `timeout` is an optional per-command wall-clock limit in seconds. Omit it for an unbounded build. Ctrl-C stops the owned local subprocess group. An interrupted external operation may require project-specific reconciliation; Devtool does not automatically retry a deployment.
@@ -33,51 +46,80 @@ For deployment and rsync traffic analysis, optionally enable the separate [trans
 
 Commands are local by default. A task may explicitly choose a named SSH target or an existing Docker container. Target workdirs are absolute, task `cwd` is relative to that workdir. For example:
 
-```toml
-[parameters.host]
-type = "string"
-default = "dev@example.invalid"
-
-[targets.lab]
-kind = "ssh"
-host = "{{host}}"
-workdir = "/srv/demo"
-port = 22
-
-[targets.builder]
-kind = "docker"
-container = "demo-builder"
-workdir = "/app"
-
-[tasks."status.all"]
-target = "lab"
-commands = [["docker", "compose", "ps"]]
-resources = []
-
-[tasks."test.container"]
-target = "builder"
-commands = [["python3", "-m", "unittest", "discover"]]
+```json
+{
+  "parameters": {
+    "host": {
+      "type": "string",
+      "default": "dev@example.invalid"
+    }
+  },
+  "targets": {
+    "lab": {
+      "kind": "ssh",
+      "host": "{{host}}",
+      "workdir": "/srv/demo",
+      "port": 22
+    },
+    "builder": {
+      "kind": "docker",
+      "container": "demo-builder",
+      "workdir": "/app"
+    }
+  },
+  "tasks": {
+    "status.all": {
+      "target": "lab",
+      "commands": [
+        ["docker", "compose", "ps"]
+      ],
+      "resources": []
+    },
+    "test.container": {
+      "target": "builder",
+      "commands": [
+        ["python3", "-m", "unittest", "discover"]
+      ]
+    }
+  }
+}
 ```
 
 `devtool status --set host=dev@lab.example` executes the configured remote command; `devtool plan status` makes no SSH connection. SSH uses batch authentication and known-host verification; optional `identity` selects an existing local SSH key file. Docker targets address existing containers, without pulling or creating them. Target environments accept non-secret `env` only; use the project's existing target-side credential configuration for secrets. The first version supports SSH `user@hostname` and `user@IPv4`.
 
 Transfer tasks stage files or images before executing subsequent commands. They never activate a service by themselves:
 
-```toml
-[tasks."stage.files"]
-transfers = [
-    { kind = "rsync", target = "lab", source = "dist/app", destination = "staging/app" }
-]
-
-[tasks."stage.images"]
-transfers = [
-    { kind = "registry", target = "lab", image = "registry.example.invalid/demo:1.0" }
-]
-
-[tasks."deploy.all"]
-dependencies = ["stage.files"]
-target = "lab"
-commands = [["./rollout.sh", "staging/app"]]
+```json
+{
+  "tasks": {
+    "stage.files": {
+      "transfers": [
+        {
+          "kind": "rsync",
+          "target": "lab",
+          "source": "dist/app",
+          "destination": "staging/app"
+        }
+      ]
+    },
+    "stage.images": {
+      "transfers": [
+        {
+          "kind": "registry",
+          "target": "lab",
+          "image": "registry.example.invalid/demo:1.0"
+        }
+      ]
+    },
+    "deploy.all": {
+      "dependencies": ["stage.files"],
+      "target": "lab",
+      "commands": [
+        ["./rollout.sh", "staging/app"]
+      ]
+    }
+  }
+}
 ```
 
 - `rsync` requires a compatible Devtool helper on the destination (a matching binary or installed Python package; see [binary distribution](binary.md)), SSH and rsync on both ends, and an existing target workspace. It prepares a dedicated child staging directory, performs checksum-based compressed incremental copy with partial-file reuse, verifies the source did not change and verifies the entire received tree SHA-256. It does **not** delete destination files; if stale extra files remain, verification fails. Use a dedicated staging directory; never use a live data directory. Symlinks must be relative and contained in the tree; special files are rejected.
@@ -88,17 +130,39 @@ commands = [["./rollout.sh", "staging/app"]]
 
 ### Offline bundles and OCI layer staging
 
-```toml
-[tasks."export.all"]
-transfers = [{ kind = "archive-pack", source = "dist", destination = "bundles/release.tar.gz" }]
-
-[tasks."import.all"]
-transfers = [{ kind = "archive-unpack", source = "bundles/release.tar.gz", destination = "restored" }]
-
-[tasks."stage.oci"]
-transfers = [
-    { kind = "oci-delta", target = "lab", image = "registry.example.invalid/demo:1.0", destination = "staging/oci" }
-]
+```json
+{
+  "tasks": {
+    "export.all": {
+      "transfers": [
+        {
+          "kind": "archive-pack",
+          "source": "dist",
+          "destination": "bundles/release.tar.gz"
+        }
+      ]
+    },
+    "import.all": {
+      "transfers": [
+        {
+          "kind": "archive-unpack",
+          "source": "bundles/release.tar.gz",
+          "destination": "restored"
+        }
+      ]
+    },
+    "stage.oci": {
+      "transfers": [
+        {
+          "kind": "oci-delta",
+          "target": "lab",
+          "image": "registry.example.invalid/demo:1.0",
+          "destination": "staging/oci"
+        }
+      ]
+    }
+  }
+}
 ```
 
 - `archive-pack` creates a portable, deterministic gzip/tar bundle of a directory and its SHA-256 tree manifest. `archive-unpack` validates paths, file types and links, extracts in a private temporary directory, checks the complete tree, and publishes into a new destination. Neither overwrites an existing output. The internal digest checks integrity, not publisher authenticity; use your project's trusted artifact channel. A project may put its Docker-save archives, non-secret configuration and build artifacts into such a directory to deliver an offline environment.
@@ -109,14 +173,17 @@ transfers = [
 
 Use declarative tasks by default. A complex project can explicitly register Python task providers:
 
-```toml
-schema = 1
-providers = ["tools/provider.py"]
-[project]
-name = "example"
+```json
+{
+  "schema": 1,
+  "providers": ["tools/provider.py"],
+  "project": {
+    "name": "example"
+  }
+}
 ```
 
-The provider defines `provide(context)` and returns tables for `tasks`, `parameters`, `targets` and/or `aliases`. The same strict schema and DAG validation apply; duplicate definitions fail. Providers are trusted executable project code, so they require explicit `--allow-providers`; they must return descriptions without performing the actual operations. A plain TOML plan does not execute project code. See [provider example](../examples/provider/devtool.toml):
+The provider defines `provide(context)` and returns tables for `tasks`, `parameters`, `targets` and/or `aliases`. The same strict schema and DAG validation apply; duplicate definitions fail. Providers are trusted executable project code, so they require explicit `--allow-providers`; they must return descriptions without performing the actual operations. A plain JSON plan does not execute project code. See [provider example](../examples/provider/devtool.json):
 
 ```sh
 ./devtool --project examples/provider --allow-providers plan task verify

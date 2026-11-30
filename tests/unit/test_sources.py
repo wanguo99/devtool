@@ -1,3 +1,4 @@
+import json
 import contextlib
 import io
 import os
@@ -28,15 +29,12 @@ class SourceTests(unittest.TestCase):
         env=patch.dict(os.environ,{'GIT_ALLOW_PROTOCOL':'file'});env.start();self.addCleanup(env.stop)
 
     def test_declarative_source_group_default_exclusion(self):
-        cfg=self.root/'devtool.toml';cfg.write_text('''[sources.radio]
-url="https://example.invalid/radio.git"
-groups=["ran"]
-branch="main"
-[sources.old]
-url="https://example.invalid/old.git"
-groups=["legacy"]
-default=false
-''')
+        cfg=self.root/'devtool.json';cfg.write_text(json.dumps({'sources': {'radio': {'url': 'https://example.invalid/radio.git',
+                                   'groups': ['ran'],
+                                   'branch': 'main'},
+                         'old': {'url': 'https://example.invalid/old.git',
+                                 'groups': ['legacy'],
+                                 'default': False}}}))
         project=read_project(cfg)
         self.assertEqual(make_plan(project,action_task(project,'clone')).tasks,('source.clone.radio','clone.all'))
         self.assertEqual(make_plan(project,action_task(project,'clone','legacy')).tasks,('source.clone.old','clone.legacy'))

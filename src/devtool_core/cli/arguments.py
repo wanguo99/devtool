@@ -71,7 +71,7 @@ def parser(extra_actions=(), options=()):
                                    epilog="Any configured command can be invoked by name; use devtool list. Arguments after -- are passed to a single-command task.",
                                    allow_abbrev=False)
     root.add_argument("--version", action="version", version=__version__)
-    root.add_argument("--project", metavar="PATH", help="project directory or TOML file (default: search upward)")
+    root.add_argument("--project", metavar="PATH", help="project directory or JSON file (default: search upward)")
     root.add_argument("--allow-providers", action="store_true", help="enable reviewed project-local Python providers")
     sub = root.add_subparsers(dest="command", required=True)
     action_parsers(sub, extra_actions,options)
@@ -85,7 +85,7 @@ def parser(extra_actions=(), options=()):
     history.add_argument("--limit", type=int, default=20)
     show = sub.add_parser("show", help="show a single operation record")
     show.add_argument("operation")
-    init = sub.add_parser("init", help="create a minimal devtool.toml without overwriting existing files")
+    init = sub.add_parser("init", help="create a minimal devtool.json without overwriting existing files")
     init.add_argument("--name", default=None)
     return root
 

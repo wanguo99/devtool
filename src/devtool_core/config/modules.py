@@ -34,8 +34,8 @@ def expand_module_tasks(data: dict) -> tuple[dict, bool]:
 
     for name, raw in modules.items():
         identifier(name, "module task name")
-        if name == "all":
-            raise DevtoolError("module task name 'all' is reserved for the default selection")
+        if name == "all" and set(raw) & {"source", "sources", "groups", "default"}:
+            raise DevtoolError("tasks.all defines aggregate recipes, not another source or module")
         if name in commands:
             raise DevtoolError(f"module task {name!r} conflicts with an explicit command")
         label = f"tasks.{name}"
@@ -98,7 +98,7 @@ def expand_module_tasks(data: dict) -> tuple[dict, bool]:
             task["env"] = {**env, **environment(task.get("env", {}), f"{label}.{operation}.env")}
             task.setdefault("description", f"{operation} module {name}")
             tasks[key] = task
-            if included:
+            if included and name != "all":
                 aggregate(operation, "all", key)
             for group in groups:
                 if group != name:
@@ -124,7 +124,7 @@ def expand_module_tasks(data: dict) -> tuple[dict, bool]:
 
     aliases = dict(mapping(data.get("aliases", {}), "aliases"))
     for key, dependencies in aggregates.items():
-        if key not in explicit:
+        if key not in explicit and key not in tasks:
             if len(dependencies) == 1 and tasks[dependencies[0]].get("forward_args") is True:
                 if key in aliases:
                     raise DevtoolError(f"module group {key!r} conflicts with an explicit alias")

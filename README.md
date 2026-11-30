@@ -8,26 +8,29 @@ Devtool simplifies development and operations by running project-defined command
 
 Use the architecture-appropriate Linux executable. Build it with `./scripts/build-binary.sh` (Docker), or `./devtool build binary` in this source checkout. The output is `dist/linux-$(uname -m)/devtool`; see [binary distribution](docs/binary.md). Copy this single file into any project. The executable contains its Python runtime; configured external commands still require their project tools.
 
-For source development the repository launcher requires Python 3.11+; no runtime third-party Python dependencies are needed. The executable discovers `devtool.toml` in the current directory or an ancestor; `--project PATH` selects another project directory or configuration file explicitly.
+For source development the repository launcher requires Python 3.11+; no runtime third-party Python dependencies are needed. The executable discovers `devtool.json` in the current directory or an ancestor; `--project PATH` selects another project directory or JSON file explicitly. JSON is the only project configuration format; there is no TOML fallback. Python packaging metadata is unrelated.
 
 ## 2. Integrate Devtool into a project
 
-For a new project, place the matching executable and the [configuration template](templates/devtool.toml) at its root:
+For a new project, place the matching executable and the [configuration template](templates/devtool.json) at its root:
 
 ```sh
 DEVTOOL_REPO=/path/to/devtool
 cd /path/to/my-project
 cp -n "$DEVTOOL_REPO/dist/linux-$(uname -m)/devtool" ./devtool
-cp -n "$DEVTOOL_REPO/templates/devtool.toml" ./devtool.toml
+cp -n "$DEVTOOL_REPO/templates/devtool.json" ./devtool.json
 ```
 
-The template follows the style of `sshd_config`: **every configuration declaration is commented out by default**. Optional engine settings show their actual defaults; entries without a universal default (such as project commands, source URLs and target addresses) show illustrative values instead. Uncomment only the table headers and settings you intend to use, and replace the sample paths with the project's actual commands. No real target or credential is configured. The copy commands do not overwrite existing files; for an existing project, review its current launcher and configuration before replacing them.
+The template is a valid minimal JSON document with one harmless `doctor` command. Add only the objects and fields you need. Optional settings and illustrative values are documented in the [configuration reference](docs/configuration.md) and [complete example](examples/complete/devtool.json); JSON has no comments, and no real target or credential is configured. The copy commands do not overwrite existing files; for an existing project, review its current launcher and configuration before replacing them.
 
-For example, enable just these two lines in the copied file:
+The copied file contains:
 
-```toml
-[commands]
-doctor = ["uname", "-m"]
+```json
+{
+  "commands": {
+    "doctor": ["uname", "-m"]
+  }
+}
 ```
 
 Then check the result without running a build or deployment:
@@ -38,54 +41,95 @@ Then check the result without running a build or deployment:
 ./devtool plan doctor
 ```
 
-`validate` checks the configuration and dependency graph; for configured build or deploy tasks, `--check` also checks local prerequisites. A fully commented template contains no tasks and will not validate as an operational project until you enable at least one command or task. The sample script commands require the corresponding project scripts to exist. Alternatively, run `./devtool init` in a project without an existing config to generate a small active starter configuration.
+`validate` checks the configuration and dependency graph; for configured build or deploy tasks, `--check` also checks local prerequisites. The minimal template validates immediately. An empty object has no configured tasks and does not validate. The sample script commands require the corresponding project scripts to exist. Alternatively, run `./devtool init` in a project without an existing config to generate a small active starter configuration.
 
 ## 3. Configure the project's existing commands
 
-If writing **`devtool.toml`** from scratch, a typical web or service project could use:
+If writing **`devtool.json`** from scratch, a typical web or service project could use:
 
-```toml
-[commands]
-build = "pnpm build"
-test = "pnpm test"
-deploy = "./scripts/deploy.sh"
-start = "docker compose up -d"
-stop = "docker compose stop"
-status = "docker compose ps"
-logs = "docker compose logs --tail 100"
-backup = "./scripts/backup.sh"
+```json
+{
+  "commands": {
+    "build": "pnpm build",
+    "test": "pnpm test",
+    "deploy": "./scripts/deploy.sh",
+    "start": "docker compose up -d",
+    "stop": "docker compose stop",
+    "status": "docker compose ps",
+    "logs": "docker compose logs --tail 100",
+    "backup": "./scripts/backup.sh"
+  }
+}
 ```
 
 These are example commands; replace them with the commands your project already uses. No `[project]` table, plugin, backend, or additional file is required. `devtool init` can generate a starter config without overwriting an existing file.
 
-### Describe each module in one table
+### Describe each module in one JSON object
 
-For a project with several independently downloadable, buildable and deployable modules, keep their source and action recipes together in the same `devtool.toml`. No per-module configuration file, Python backend or plugin is needed:
+For a project with several independently downloadable, buildable and deployable modules, keep their source and action recipes together in the same `devtool.json`. No per-module configuration file, Python backend or plugin is needed:
 
-```toml
-[tasks.frontend]
-source = { url = "https://example.invalid/frontend.git", path = "source/frontend", branch = "main", groups = ["apps"] }
-build_commands = [["pnpm", "install", "--frozen-lockfile"], ["pnpm", "build"]]
-clean_commands = [["pnpm", "clean"]]
-deploy_commands = [["rsync", "-az", "dist/", "dev@example.invalid:/srv/web/"]]
-
-[tasks.backend]
-source = { url = "https://example.invalid/backend.git", path = "source/backend", branch = "main", groups = ["apps"] }
-build_commands = [["make", "-j8"]]
-clean_commands = [["make", "clean"]]
-deploy_commands = [["docker", "compose", "up", "-d"]]
+```json
+{
+  "tasks": {
+    "frontend": {
+      "source": {
+        "url": "https://example.invalid/frontend.git",
+        "path": "source/frontend",
+        "branch": "main",
+        "groups": ["apps"]
+      },
+      "build_commands": [
+        ["pnpm", "install", "--frozen-lockfile"],
+        ["pnpm", "build"]
+      ],
+      "clean_commands": [
+        ["pnpm", "clean"]
+      ],
+      "deploy_commands": [
+        ["rsync", "-az", "dist/", "dev@example.invalid:/srv/web/"]
+      ]
+    },
+    "backend": {
+      "source": {
+        "url": "https://example.invalid/backend.git",
+        "path": "source/backend",
+        "branch": "main",
+        "groups": ["apps"]
+      },
+      "build_commands": [
+        ["make", "-j8"]
+      ],
+      "clean_commands": [
+        ["make", "clean"]
+      ],
+      "deploy_commands": [
+        ["docker", "compose", "up", "-d"]
+      ]
+    }
+  }
+}
 ```
 
-The commands above are illustrative recipes; substitute the project's actual Git URLs and build/deploy tools. Each command runs in its module's source directory by default. For a module already in the project, omit the URL and use `source = { path = "frontend" }`.
+The commands above are illustrative recipes; substitute the project's actual Git URLs and build/deploy tools. Each command runs in its module's source directory by default. For a module already in the project, omit the URL and use `"source": {"path": "frontend"}`.
 
 Source downloaders are selected by `source.type`: omitted or `"git"` uses Git; `"docker"` pulls an explicitly tagged or digest-pinned image into the local Docker engine. Docker sources do not create a checkout directory, and their commands default to the project root.
 
-```toml
-[tasks.build-image]
-source = { type = "docker", url = "registry.example.invalid/team/builder:1", platform = "linux/amd64", default = false }
+```json
+{
+  "tasks": {
+    "build-image": {
+      "source": {
+        "type": "docker",
+        "url": "registry.example.invalid/team/builder:1",
+        "platform": "linux/amd64",
+        "default": false
+      }
+    }
+  }
+}
 ```
 
-`./devtool download build-image` runs `docker pull --platform linux/amd64 registry.example.invalid/team/builder:1`. A Git source may declare `aliases = ["source/legacy-name"]` to preserve an existing alternate checkout location. For a project-specific submodule mirror or other special preparation, define a separate named module with its own `build_commands`. Use `forward_args = true` for a single-command recipe that parses its own business options.
+`./devtool download build-image` runs `docker pull --platform linux/amd64 registry.example.invalid/team/builder:1`. A Git source may declare `"aliases": ["source/legacy-name"]` to preserve an existing alternate checkout location. For a project-specific submodule mirror or other special preparation, define a separate named module with its own `build_commands`. Use `"forward_args": true` for a single-command recipe that parses its own business options.
 
 ```sh
 ./devtool download frontend     # native source download (Git by default)
@@ -96,17 +140,23 @@ source = { type = "docker", url = "registry.example.invalid/team/builder:1", pla
 ./devtool build all             # all default modules, in configuration order
 ```
 
-Download, build, clean and deployment are separate phases, not implicit dependencies. Tasks can share source entries and use the existing dependency, target, artifact and transfer controls. See [module-oriented tasks](docs/configuration.md#module-oriented-tasks) for the complete fields and [example](examples/modules/devtool.toml).
+Download, build, clean and deployment are separate phases, not implicit dependencies. Tasks can share source entries and use the existing dependency, target, artifact and transfer controls. See [module-oriented tasks](docs/configuration.md#module-oriented-tasks) for the complete fields and [example](examples/modules/devtool.json).
 
 If the project already has a command-line backend that parses its own actions and options, delegate those actions in two declarations instead of repeating every flag and module:
 
-```toml
-[backend]
-command = ["python3", "-m", "my_project"]
-actions = ["clone", "update", "build", "deploy", "test"]
-
-[sources]
-component = { url = "https://example.invalid/component.git", branch = "main" }
+```json
+{
+  "backend": {
+    "command": ["python3", "-m", "my_project"],
+    "actions": ["clone", "update", "build", "deploy", "test"]
+  },
+  "sources": {
+    "component": {
+      "url": "https://example.invalid/component.git",
+      "branch": "main"
+    }
+  }
+}
 ```
 
 `devtool build server --jobs 8` invokes `python3 -m my_project build server --jobs 8`. Devtool still handles planning, local preflight, execution, locks and operation history. The backend owns its business arguments and can read `[sources]` from the same file. Use this only when an existing backend already implements those operations; otherwise module-oriented `[tasks]`, ordinary `[commands]` and native `[sources]` are sufficient. See [backend delegation](docs/configuration.md#delegate-an-existing-project-backend).
@@ -145,11 +195,14 @@ Additional arguments go only to the requested single-command task, not to its de
 
 Enable an optional journal in the project configuration to analyze deployment and file-transfer activity:
 
-```toml
-[transfer_history]
-enabled = true
-path = ".devtool/transfer-history.jsonl"
-max_records = 1000
+```json
+{
+  "transfer_history": {
+    "enabled": true,
+    "path": ".devtool/transfer-history.jsonl",
+    "max_records": 1000
+  }
+}
 ```
 
 | Setting | Default | Purpose |
@@ -174,14 +227,22 @@ See [transfer history](docs/configuration.md#transfer-history) for the complete 
 
 A command may use a shell-like string, an explicit argument array, or multiple argument arrays. Strings are split into words, **not** evaluated by a shell. For pipelines or redirections, use a project script or explicitly specify `['sh', '-c', '...']` as an argument array.
 
-```toml
-[commands]
-test = [["pnpm", "check"], ["pnpm", "test"]]
-build = ["pnpm", "build"]
-deploy = "./scripts/deploy.sh"
-
-[tasks.release]
-dependencies = ["test", "build", "deploy"]
+```json
+{
+  "commands": {
+    "test": [
+      ["pnpm", "check"],
+      ["pnpm", "test"]
+    ],
+    "build": ["pnpm", "build"],
+    "deploy": "./scripts/deploy.sh"
+  },
+  "tasks": {
+    "release": {
+      "dependencies": ["test", "build", "deploy"]
+    }
+  }
+}
 ```
 
 ```sh
@@ -191,13 +252,18 @@ dependencies = ["test", "build", "deploy"]
 
 Tasks execute once in dependency order and stop on the first failure. With more complex projects, add named modules, parameters, working directories or outputs only where required:
 
-```toml
-[commands]
-"build.frontend" = "pnpm build"
-"build.backend" = "./mvnw package"
-
-[tasks."build.all"]
-dependencies = ["build.frontend", "build.backend"]
+```json
+{
+  "commands": {
+    "build.frontend": "pnpm build",
+    "build.backend": "./mvnw package"
+  },
+  "tasks": {
+    "build.all": {
+      "dependencies": ["build.frontend", "build.backend"]
+    }
+  }
+}
 ```
 
 Then use `devtool build frontend`, `devtool build backend`, or `devtool build`. See [configuration reference](docs/configuration.md) for the complete syntax and [integration guide](docs/integration.md) for migrating an existing project.
@@ -220,7 +286,7 @@ The implementation is divided by responsibility rather than by application:
 | Directory in `src/devtool_core/` | Responsibility |
 | --- | --- |
 | `cli/` | Argument parsing, command dispatch, helper entry points |
-| `config/` | Project discovery, TOML decoding, validation and providers |
+| `config/` | Project discovery, JSON decoding, validation and providers |
 | `planning/` | Dependency graph, parameters and read-only execution plans |
 | `execution/` | Process execution, preflight, logs, locks and operation state |
 | `runtime/` | System-command, SSH, Docker and packaged-runtime adapters |
@@ -243,7 +309,7 @@ This repository also uses Devtool for its own checks:
 
 Run an explicitly supplied local command, even without a project config, with `devtool exec -- COMMAND [ARG...]`. CI and external schedulers can call any configured task and use its exit code or JSON result.
 
-The fast suite checks that the reusable template is entirely commented and that selective activation and the optional extension blocks produce valid, read-only plans.
+The fast suite checks the minimal JSON template, the complete example and optional extensions with valid, read-only plans.
 
 For changes affecting image delivery or the executable, run the corresponding opt-in checks:
 
@@ -256,7 +322,7 @@ For changes affecting image delivery or the executable, run the corresponding op
 
 Use the [existing-project compatibility matrix](docs/validation.md) to check changes against Smart Alarm, ZipPOS and NTN workspace without replacing their launchers or contacting a deployment host.
 
-- [Reusable configuration template](templates/devtool.toml)
+- [Reusable configuration template](templates/devtool.json)
 - [Executable distribution and builds](docs/binary.md)
 - [Source architecture and module boundaries](docs/architecture.md)
 - [Existing project compatibility configs](examples/projects/README.md) and [migration coverage](docs/migration-coverage.md)
@@ -266,7 +332,7 @@ Use the [existing-project compatibility matrix](docs/validation.md) to check cha
 - [Source groups, artifact manifests and strip](docs/sources-artifacts.md)
 - [Advanced execution and delivery capabilities](docs/advanced.md)
 - [Integration guide](docs/integration.md)
-- [Simple example](examples/simple/devtool.toml)
+- [Simple example](examples/simple/devtool.json)
 - [Change history](CHANGELOG.md)
 
 Only execute configurations from projects you trust. Logs and history are private per-checkout operation records, not build artifacts. Do not pass credentials as command arguments; use the project's existing secret mechanism.

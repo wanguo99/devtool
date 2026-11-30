@@ -9,62 +9,176 @@ trap 'rm -rf "$scratch"' EXIT HUP INT TERM
 cp "$binary" "$scratch/devtool"
 mkdir "$scratch/data"
 printf 'binary fixture\n' > "$scratch/data/text"
-cat > "$scratch/devtool.toml" <<'TOML'
-[parameters.mode]
-default = "release"
-[options]
-debug = {parameter="mode",value="debug"}
-[sources.fixture]
-url = "https://example.invalid/fixture.git"
-[commands]
-inspect = ["sh", "-c", "printf '%s\\n' \"$1\"", "inspect", "{{mode}}"]
-status = ["sh", "-c", "printf 'binary works\\n'"]
-backup = ["sh", "-c", "printf '%s\\n' \"$1\"", "backup"]
-[tasks.export]
-transfers = [{kind="archive-pack",source="data",destination="bundle.tar.gz"}]
-[tasks.import]
-transfers = [{kind="archive-unpack",source="bundle.tar.gz",destination="restored"}]
-TOML
-cat > "$scratch/delegated.toml" <<'TOML'
-[backend]
-command = ["sh", "backend.sh"]
-actions = ["clone", "update", "build"]
-[sources.fixture]
-url = "https://example.invalid/fixture.git"
-branch = "main"
-TOML
+cat > "$scratch/devtool.json" <<'JSON'
+{
+  "parameters": {
+    "mode": {
+      "default": "release"
+    }
+  },
+  "options": {
+    "debug": {
+      "parameter": "mode",
+      "value": "debug"
+    }
+  },
+  "sources": {
+    "fixture": {
+      "url": "https://example.invalid/fixture.git"
+    }
+  },
+  "commands": {
+    "inspect": [
+      "sh",
+      "-c",
+      "printf '%s\\n' \"$1\"",
+      "inspect",
+      "{{mode}}"
+    ],
+    "status": [
+      "sh",
+      "-c",
+      "printf 'binary works\\n'"
+    ],
+    "backup": [
+      "sh",
+      "-c",
+      "printf '%s\\n' \"$1\"",
+      "backup"
+    ]
+  },
+  "tasks": {
+    "export": {
+      "transfers": [
+        {
+          "kind": "archive-pack",
+          "source": "data",
+          "destination": "bundle.tar.gz"
+        }
+      ]
+    },
+    "import": {
+      "transfers": [
+        {
+          "kind": "archive-unpack",
+          "source": "bundle.tar.gz",
+          "destination": "restored"
+        }
+      ]
+    }
+  }
+}
+JSON
+cat > "$scratch/delegated.json" <<'JSON'
+{
+  "backend": {
+    "command": [
+      "sh",
+      "backend.sh"
+    ],
+    "actions": [
+      "clone",
+      "update",
+      "build"
+    ]
+  },
+  "sources": {
+    "fixture": {
+      "url": "https://example.invalid/fixture.git",
+      "branch": "main"
+    }
+  }
+}
+JSON
 cat > "$scratch/backend.sh" <<'SH'
 printf '%s\n' "$@" > received.txt
 SH
-cat > "$scratch/transfer.toml" <<'TOML'
-[transfer_history]
-enabled = true
-path = "transfers/history.jsonl"
-max_records = 1
-[commands]
-"deploy.fixture" = ["sh", "transfer.sh"]
-TOML
+cat > "$scratch/transfer.json" <<'JSON'
+{
+  "transfer_history": {
+    "enabled": true,
+    "path": "transfers/history.jsonl",
+    "max_records": 1
+  },
+  "commands": {
+    "deploy.fixture": [
+      "sh",
+      "transfer.sh"
+    ]
+  }
+}
+JSON
 cat > "$scratch/transfer.sh" <<'SH'
 printf '%s\n' 'DEVTOOL_TRANSFER {"module":"fixture","sources":["data/"],"direction":"send"}'
 printf '%s\n' 'Number of files: 1' 'Total bytes sent: 1234' 'Total bytes received: 42' \
     'sent 1234 bytes  received 42 bytes  100.00 bytes/sec' 'total size is 1000  speedup is 0.78'
 SH
-cat > "$scratch/modules.toml" <<'TOML'
-[tasks.local]
-source = {path="data", groups=["apps"]}
-build_commands = [["sh", "-c", "printf module-build > build.out"]]
-clean_commands = [["rm", "--", "build.out"]]
-deploy_commands = [["sh", "-c", "cp build.out deployed.out"]]
-[tasks.optional]
-source = {url="https://example.invalid/module.git", default=false}
-build_commands = [["echo", "not a default module"]]
-[tasks.builder]
-source = {type="docker", url="registry.example.invalid/builder:1", platform="linux/arm64", default=false}
-[tasks.recipe]
-default = false
-forward_args = true
-build_commands = [["sh", "backend.sh", "build"]]
-TOML
+cat > "$scratch/modules.json" <<'JSON'
+{
+  "tasks": {
+    "local": {
+      "source": {
+        "path": "data",
+        "groups": [
+          "apps"
+        ]
+      },
+      "build_commands": [
+        [
+          "sh",
+          "-c",
+          "printf module-build > build.out"
+        ]
+      ],
+      "clean_commands": [
+        [
+          "rm",
+          "--",
+          "build.out"
+        ]
+      ],
+      "deploy_commands": [
+        [
+          "sh",
+          "-c",
+          "cp build.out deployed.out"
+        ]
+      ]
+    },
+    "optional": {
+      "source": {
+        "url": "https://example.invalid/module.git",
+        "default": false
+      },
+      "build_commands": [
+        [
+          "echo",
+          "not a default module"
+        ]
+      ]
+    },
+    "builder": {
+      "source": {
+        "type": "docker",
+        "url": "registry.example.invalid/builder:1",
+        "platform": "linux/arm64",
+        "default": false
+      }
+    },
+    "recipe": {
+      "default": false,
+      "forward_args": true,
+      "build_commands": [
+        [
+          "sh",
+          "backend.sh",
+          "build"
+        ]
+      ]
+    }
+  }
+}
+JSON
 docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp -e DEVTOOL_STATE_HOME=/tmp/state \
     --mount "type=bind,source=$scratch,target=/project" --workdir /project debian:bullseye-slim sh -eu -c '
     if command -v python3 >/dev/null; then echo "Test image unexpectedly contains Python" >&2; exit 1; fi
@@ -88,39 +202,39 @@ docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp -e DEVTOO
     ./devtool artifact fetch --url file:///project/data/text --output cached.txt --sha256 "$digest"
     cmp data/text cached.txt
     ./devtool history --limit 1 >/tmp/history.json
-    ./devtool --project delegated.toml validate >/tmp/delegated-config.json
-    ./devtool --project delegated.toml plan clone fixture --list >/tmp/delegated-plan.json
+    ./devtool --project delegated.json validate >/tmp/delegated-config.json
+    ./devtool --project delegated.json plan clone fixture --list >/tmp/delegated-plan.json
     test ! -e received.txt
-    ./devtool --project delegated.toml build ran --platform arm64 --jobs 8 --path "with spaces"
+    ./devtool --project delegated.json build ran --platform arm64 --jobs 8 --path "with spaces"
     printf "%s\n" build ran --platform arm64 --jobs 8 --path "with spaces" > expected.txt
     cmp received.txt expected.txt
-    ./devtool --project transfer.toml validate >/tmp/transfer-config.json
-    ./devtool --project transfer.toml plan deploy fixture >/tmp/transfer-plan.json
+    ./devtool --project transfer.json validate >/tmp/transfer-config.json
+    ./devtool --project transfer.json plan deploy fixture >/tmp/transfer-plan.json
     test ! -e transfers
-    ./devtool --project transfer.toml deploy fixture
-    ./devtool --project transfer.toml deploy fixture
+    ./devtool --project transfer.json deploy fixture
+    ./devtool --project transfer.json deploy fixture
     test "$(wc -l < transfers/history.jsonl)" -eq 1
     grep -q '"'"'"task":"deploy.fixture"'"'"' transfers/history.jsonl
     grep -q '"'"'"module":"fixture"'"'"' transfers/history.jsonl
     grep -q '"'"'"sent_bytes":1234'"'"' transfers/history.jsonl
     grep -q '"'"'"received_bytes":42'"'"' transfers/history.jsonl
     grep -q '"'"'"total_bytes":1276'"'"' transfers/history.jsonl
-    ./devtool --project modules.toml validate >/tmp/modules-config.json
-    ./devtool --project modules.toml plan download optional >/tmp/module-download.json
-    ./devtool --project modules.toml plan download builder >/tmp/image-download.json
+    ./devtool --project modules.json validate >/tmp/modules-config.json
+    ./devtool --project modules.json plan download optional >/tmp/module-download.json
+    ./devtool --project modules.json plan download builder >/tmp/image-download.json
     grep -q "registry.example.invalid/builder:1" /tmp/image-download.json
     grep -q "linux/arm64" /tmp/image-download.json
-    ./devtool --project modules.toml build recipe --platform arm64
+    ./devtool --project modules.json build recipe --platform arm64
     printf "%s\n" build --platform arm64 > expected.txt
     cmp received.txt expected.txt
-    ./devtool --project modules.toml plan build apps >/tmp/module-build.json
+    ./devtool --project modules.json plan build apps >/tmp/module-build.json
     test ! -e source/optional
     test ! -e data/build.out
-    ./devtool --project modules.toml build
+    ./devtool --project modules.json build
     test "$(cat data/build.out)" = module-build
-    ./devtool --project modules.toml deploy local
+    ./devtool --project modules.json deploy local
     cmp data/build.out data/deployed.out
-    ./devtool --project modules.toml clean local
+    ./devtool --project modules.json clean local
     test ! -e data/build.out
     test -e data/deployed.out
     echo "No-Python executable, module tasks, delegated options, transfer history and internal archive helper: PASS"

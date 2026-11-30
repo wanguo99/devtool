@@ -33,16 +33,17 @@ class ManifestTests(unittest.TestCase):
         from devtool_core.config import read_project
         from devtool_core.planning.planner import make_plan
         from devtool_core.execution.runner import execute
-        config=self.root/'devtool.toml'
-        config.write_text('''[tasks.build]
-commands=[["%s", "-c", "from pathlib import Path; Path('dist/app').write_text('new')"]]
-artifacts=["dist/app"]
-manifest="candidate.json"
-[tasks.deploy]
-requires=["dist/app"]
-verify_manifests=["candidate.json"]
-commands=[["%s","-c","from pathlib import Path; Path('activated').touch()"]]
-'''%(sys.executable,sys.executable))
+        config=self.root/'devtool.json'
+        config.write_text(json.dumps({'tasks': {'build': {'commands': [[sys.executable,
+                                               '-c',
+                                               "from pathlib import Path; Path('dist/app').write_text('new')"]],
+                                 'artifacts': ['dist/app'],
+                                 'manifest': 'candidate.json'},
+                       'deploy': {'requires': ['dist/app'],
+                                  'verify_manifests': ['candidate.json'],
+                                  'commands': [[sys.executable,
+                                                '-c',
+                                                "from pathlib import Path; Path('activated').touch()"]]}}}))
         project=read_project(config)
         with contextlib.redirect_stdout(io.StringIO()),contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(execute(make_plan(project,'build'),state_root=self.root/'state'),0)

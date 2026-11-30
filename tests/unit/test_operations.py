@@ -30,12 +30,12 @@ class Operations(unittest.TestCase):
         self.base = Path(base.name)
         self.root = self.base / 'project'
         self.root.mkdir()
-        self.config = self.root / 'devtool.toml'
+        self.config = self.root / 'devtool.json'
         self.store = StateStore(self.base / 'operations')
 
-    def plan(self, commands, fields=''):
-        # JSON arrays of strings are also valid TOML arrays.
-        self.config.write_text('schema=1\n[project]\nname="demo"\n[tasks.x]\ncommands=' + json.dumps(commands) + '\n' + fields)
+    def plan(self, commands, fields=None):
+        self.config.write_text(json.dumps({"schema": 1, "project": {"name": "demo"},
+                                           "tasks": {"x": {"commands": commands, **(fields or {})}}}))
         return make_plan(read_project(self.config), 'x')
 
     def run_plan(self, plan, **kwargs):
@@ -47,7 +47,7 @@ class Operations(unittest.TestCase):
         return self.store.history(1)[0]
 
     def test_successful_artifact_and_history(self):
-        plan = self.plan([[sys.executable, '-c', "from pathlib import Path; Path('out').write_text('abc')"]], 'artifacts=["out"]')
+        plan = self.plan([[sys.executable, '-c', "from pathlib import Path; Path('out').write_text('abc')"]], {'artifacts': ['out']})
         status, _ = self.run_plan(plan)
         self.assertEqual(status, 0)
         record = self.latest()
@@ -60,7 +60,7 @@ class Operations(unittest.TestCase):
             self.store.read('../somewhere')
 
     def test_missing_artifact_stops_dependents(self):
-        plan = self.plan([[sys.executable, '-c', 'pass']], 'artifacts=["missing"]')
+        plan = self.plan([[sys.executable, '-c', 'pass']], {'artifacts': ['missing']})
         status, _ = self.run_plan(plan)
         self.assertNotEqual(status, 0)
         self.assertEqual(self.latest()['status'], 'FAILED')
@@ -85,7 +85,7 @@ class Operations(unittest.TestCase):
         self.assertEqual(self.run_plan(plan)[0],0)
 
     def test_timeout_is_recorded(self):
-        plan = self.plan([[sys.executable, '-c', 'import time; time.sleep(30)']], 'timeout=1')
+        plan = self.plan([[sys.executable, '-c', 'import time; time.sleep(30)']], {'timeout': 1})
         started = time.monotonic()
         self.assertEqual(self.run_plan(plan)[0],124)
         self.assertLess(time.monotonic()-started, 6)
@@ -93,7 +93,7 @@ class Operations(unittest.TestCase):
         self.assertEqual(self.latest()['steps'][0]['status'], 'TIMED_OUT')
 
     def test_secret_reference_redacted_and_missing_is_preflight(self):
-        plan = self.plan([[sys.executable, '-c', "import os; print(os.environ['APP_PASSWORD'])"]], 'secret_env={ APP_PASSWORD="DEVTOOL_TEST_SECRET" }')
+        plan = self.plan([[sys.executable, '-c', "import os; print(os.environ['APP_PASSWORD'])"]], {'secret_env': {'APP_PASSWORD': 'DEVTOOL_TEST_SECRET'}})
         secret = 'fixture-secret-value-abc123'
         self.assertNotIn(secret, json.dumps(plan.public()))
         with patch.dict(os.environ, {'DEVTOOL_TEST_SECRET':secret}):

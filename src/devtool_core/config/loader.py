@@ -1,7 +1,6 @@
 """Assemble a validated project and its complete task graph."""
 from __future__ import annotations
 
-import tomllib
 from pathlib import Path
 from dataclasses import replace
 
@@ -15,12 +14,12 @@ from .tasks import parse_tasks
 from .providers import extend_config
 from .transfer_history import parse_transfer_history
 from .modules import expand_module_tasks
+from .document import read_document
 
 
 def read_project(config: Path, *, allow_providers=False) -> Project:
     config = config.resolve()
-    with config.open("rb") as stream:
-        data = tomllib.load(stream)
+    data = read_document(config)
     fields(data, {"schema", "project", "defaults", "parameters", "aliases", "tasks", "targets", "providers", "commands", "sources", "options", "backend", "transfer_history"}, "configuration")
     name = configuration_name(data, config)
     transfer_history = parse_transfer_history(data, config.parent)

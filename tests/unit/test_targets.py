@@ -17,23 +17,12 @@ from devtool_core.delivery import registry, rsync, ssh
 from devtool_core.artifacts.tree import tree_identity
 
 
-HEADER = '''schema=1
-[project]
-name="fixture"
-[parameters.host]
-default="dev@example.invalid"
-[parameters.message]
-default="a b; $(literal)"
-[targets.lab]
-kind="ssh"
-host="{{host}}"
-workdir="/srv/demo path"
-port=2222
-[targets.container]
-kind="docker"
-container="demo-app"
-workdir="/app"
-'''
+HEADER = {'schema': 1,
+          'project': {'name': 'fixture'},
+          'parameters': {'host': {'default': 'dev@example.invalid'},
+                         'message': {'default': 'a b; $(literal)'}},
+          'targets': {'lab': {'kind': 'ssh', 'host': '{{host}}', 'workdir': '/srv/demo path', 'port': 2222},
+                      'container': {'kind': 'docker', 'container': 'demo-app', 'workdir': '/app'}}}
 
 
 class TargetTests(unittest.TestCase):
@@ -41,19 +30,17 @@ class TargetTests(unittest.TestCase):
         t = tempfile.TemporaryDirectory()
         self.addCleanup(t.cleanup)
         self.root = Path(t.name)
-        self.config = self.root / 'devtool.toml'
+        self.config = self.root / 'devtool.json'
 
     def plan(self, body, overrides=None):
-        self.config.write_text(HEADER+body)
+        self.config.write_text(json.dumps({**HEADER, **body}))
         return make_plan(read_project(self.config),'x',overrides)
 
     def test_ssh_plan_quotes_parameters_and_uses_host_verification(self):
-        plan=self.plan('''[tasks.x]
-target="lab"
-cwd="work"
-env={ MODE="{{message}}" }
-commands=[["printf","%s","{{message}}"]]
-''')
+        plan=self.plan({'tasks': {'x': {'target': 'lab',
+                             'cwd': 'work',
+                             'env': {'MODE': '{{message}}'},
+                             'commands': [['printf', '%s', '{{message}}']]}}})
         step=plan.steps[0]
         self.assertEqual(step.target_kind,'ssh')
         self.assertIn('StrictHostKeyChecking=yes',step.argv)
@@ -63,22 +50,31 @@ commands=[["printf","%s","{{message}}"]]
         self.assertEqual(words[-1], 'a b; $(literal)')
         self.assertIn('MODE=a b; $(literal)', words)
         with self.assertRaises(DevtoolError):
-            self.plan('[tasks.x]\ntarget="lab"\ncommands=[["true"]]', {'host':'-oAnything'})
+            self.plan({'tasks': {'x': {'target': 'lab', 'commands': [['true']]}}}, {'host':'-oAnything'})
 
     def test_docker_exec_and_remote_path_validation(self):
-        plan=self.plan('[tasks.x]\ntarget="container"\ncwd="work"\nenv={ MODE="test" }\ncommands=[["echo","hi"]]')
+        plan=self.plan({'tasks': {'x': {'target': 'container',
+                             'cwd': 'work',
+                             'env': {'MODE': 'test'},
+                             'commands': [['echo', 'hi']]}}})
         self.assertEqual(plan.steps[0].argv, ('docker','exec','--workdir','/app/work','--env','MODE=test','--','demo-app','echo','hi'))
-        for body in ('[tasks.x]\ntarget="lab"\ncwd="../other"\ncommands=[["true"]]',
-                     '[tasks.x]\ntarget="lab"\nsecret_env={ PASSWORD="HOST_PASSWORD" }\ncommands=[["true"]]',
-                     '[tasks.x]\ntarget="lab"\nartifacts=["out"]\ncommands=[["true"]]'):
+        for body in ({'tasks': {'x': {'target': 'lab', 'cwd': '../other', 'commands': [['true']]}}},
+                     {'tasks': {'x': {'target': 'lab',
+                             'secret_env': {'PASSWORD': 'HOST_PASSWORD'},
+                             'commands': [['true']]}}},
+                     {'tasks': {'x': {'target': 'lab', 'artifacts': ['out'], 'commands': [['true']]}}}):
             with self.assertRaises(DevtoolError): self.plan(body)
 
     def test_transfers_before_activation_commands(self):
-        plan=self.plan('''[tasks.x]
-transfers=[{kind="rsync",target="lab",source="dist",destination="releases/app"}, {kind="registry",target="lab",image="example.invalid/demo:1"}]
-target="lab"
-commands=[["./activate.sh"]]
-''')
+        plan=self.plan({'tasks': {'x': {'transfers': [{'kind': 'rsync',
+                                            'target': 'lab',
+                                            'source': 'dist',
+                                            'destination': 'releases/app'},
+                                           {'kind': 'registry',
+                                            'target': 'lab',
+                                            'image': 'example.invalid/demo:1'}],
+                             'target': 'lab',
+                             'commands': [['./activate.sh']]}}})
         self.assertEqual([step.target_kind for step in plan.steps], ['transfer','transfer','ssh'])
         self.assertEqual(plan.steps[0].argv[3], 'rsync')
         self.assertEqual(plan.steps[1].argv[3], 'registry')
@@ -86,7 +82,7 @@ commands=[["./activate.sh"]]
         self.assertFalse((self.root/'dist').exists())
         for bad in ('../other','.','/other'):
             with self.assertRaises(DevtoolError):
-                self.plan('[tasks.x]\ntransfers=[{kind="rsync",target="lab",source="dist",destination='+json.dumps(bad)+'}]')
+                self.plan({'tasks': {'x': {'transfers': [{'kind': 'rsync', 'target': 'lab', 'source': 'dist', 'destination': bad}]}}})
 
     def test_local_rsync_incremental_tree_matches_digest(self):
         if not shutil.which('rsync'): self.skipTest('rsync not installed')

@@ -6,7 +6,6 @@ import os
 import shutil
 import subprocess
 import tempfile
-import tomllib
 
 
 ROOT=Path(__file__).resolve().parents[2]
@@ -25,7 +24,7 @@ def verify(binary, name, repo, plan_args, full=False):
     with tempfile.TemporaryDirectory(prefix='devtool-project-config-') as directory:
         view=Path(directory)
         shutil.copy2(binary,view/'devtool')
-        shutil.copy2(ROOT/'examples/projects'/name/'devtool.toml',view/'devtool.toml')
+        shutil.copy2(ROOT/'examples/projects'/name/'devtool.json',view/'devtool.json')
         # Only expose the existing backend implementation; no business files or
         # deployment credentials are copied and no original root launcher is used.
         (view/'tools').symlink_to(repo/'tools',target_is_directory=True)
@@ -39,7 +38,7 @@ def verify(binary, name, repo, plan_args, full=False):
             result=json.loads(run([executor,'legacy-plan','--json','--',*plan_args],view,env))
             if result['status']!='SUCCEEDED':raise RuntimeError(f'{name}: backend plan failed')
         if full:
-            config=tomllib.loads((view/'devtool.toml').read_text())
+            config=json.loads((view/'devtool.json').read_text())
             commands=[*config.get('commands',{}),*config.get('aliases',{})]
             tasks=[*commands,*config.get('tasks',{})]
             for task in tasks:
