@@ -43,7 +43,7 @@ class Parameter:
     default: str | int | bool | None = None
     choices: tuple[str | int | bool, ...] = ()
     description: str = ""
-    derive: str = ""
+    derive: str | dict = ""
 
     def parse(self, value: Any, name: str):
         if self.kind == "string":
@@ -72,6 +72,14 @@ class CommandStep:
     timeout: int | None = None
     target: str | None = None
     when: dict[str, tuple[str | int | bool, ...]] = field(default_factory=dict)
+    transfer_module: str = ""
+    arguments: tuple[tuple[tuple[str, ...], dict], ...] = ()
+
+
+@dataclass(frozen=True)
+class ExcludedValues:
+    """A condition that matches values outside its configured list."""
+    values: tuple[str | int | bool, ...]
 
 
 @dataclass(frozen=True)

@@ -43,7 +43,19 @@ The simple `[commands]` interface remains sufficient for most projects. More com
 
 `devtool build --platform arm64 --debug` now uses project-configured option names. Repeating a parameter through different flags (for example `--debug --release`) is rejected. The project may still use `--set` or the single-command argument forwarding delimiter `--`. Reserved engine options such as `--check`, `--json`, and `--dry-run` keep their engine semantics; use explicit named tasks or forwarding for legacy options that conflict.
 
-Derived defaults are `half_cpus` (integer, half the available CPU affinity count with minimum 1), `host_arch` (string, `amd64`/`arm64` where recognizable), `utc_tag` (string, UTC timestamp with microsecond precision), and `project_root` (string). A derived default is evaluated once per plan when referenced. Provide an explicit tag to select the same candidate in separate build/deploy operations.
+Derived defaults are `half_cpus` (integer, half the available CPU affinity count with minimum 1), `host_arch` (string, `amd64`/`arm64` where recognizable), `utc_tag` (string, UTC timestamp with microsecond precision), `project_root` (string), `home` (string), and `uid` / `gid` (integer). A derived default is evaluated once per plan when referenced. Provide an explicit tag to select the same candidate in separate build/deploy operations.
+
+Derived defaults can also use declarative objects, with no project code execution:
+
+| Derivation | Example |
+| --- | --- |
+| File existence | `{"kind":"file_exists","path":"/etc/example","exists":"native","missing":"other"}` |
+| First usable value | `{"kind":"first","parameters":["provided","generated"],"skip":[""]}` |
+| Value mapping | `{"kind":"map","parameter":"mode","values":{"auto":"local"}}` (unmapped values pass through) |
+| Format a string | `{"kind":"format","template":"prefix-{{tag}}"}` |
+| Quote a single shell word | `{"kind":"shell_quote","parameter":"path"}` (only for an explicit shell command argument) |
+
+References are resolved lazily per plan; cycles and unknown references are rejected. No command is executed to resolve these defaults.
 
 ## Conditional tasks and independently configured steps
 
@@ -92,7 +104,7 @@ Derived defaults are `half_cpus` (integer, half the available CPU affinity count
 }
 ```
 
-Each `when` table requires all parameter conditions to match. A condition value can be one value or a list of accepted values (OR). Inactive dependency branches and their exclusive prerequisites are skipped. An explicitly requested disabled task is rejected. The static dependency graph must remain valid even when some tasks are conditional.
+Each `when` table requires all parameter conditions to match. A condition value can be one value or a list of accepted values (OR). Use `{"not": ""}` or `{"not": ["a","b"]}` for excluded values. A step may also declare ordered optional `"arguments": [{"argv": ["--debug"], "when": {"profile": "debug"}}]` groups; only matching groups are appended to its configured argument vector. Inactive dependency branches and their exclusive prerequisites are skipped. An explicitly requested disabled task is rejected. The static dependency graph must remain valid even when some tasks are conditional.
 
 Full tasks can use either `commands` or `steps`. A step table provides one `command` (string or argv) and optional `cwd`, `env`, `secret_env`, `timeout`, `target` and `when`. Step environment values merge with task defaults; paths and targets follow the same validation rules. Transfer steps still precede the task's command steps, and task preflight/artifact checks cover the whole task. Extra forwarded arguments are accepted only if exactly one command step is active in the requested task.
 

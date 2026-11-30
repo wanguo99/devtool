@@ -95,3 +95,38 @@ class WorkflowTests(unittest.TestCase):
         code,out,_=self.cli('doctor','--check');self.assertEqual(code,1)
         self.assertEqual(json.loads(out)['missing_required_tools'],['devtool-definitely-missing-fixture'])
         self.assertTrue(json.loads(out)['missing_required_paths'])
+
+
+    def test_declarative_host_fallback_mapping_and_negative_condition(self):
+        (self.root / "marker").touch()
+        project = self.load({"parameters": {
+            "given": {"default": ""},
+            "auto": {"derive": {"kind": "file_exists", "path": "marker", "exists": "native", "missing": "other"}},
+            "effective": {"derive": {"kind": "first", "parameters": ["given", "auto"]}},
+            "mapped": {"derive": {"kind": "map", "parameter": "effective", "values": {"native": "local"}}},
+            "quoted": {"derive": {"kind": "shell_quote", "parameter": "given"}}
+        }, "tasks": {"build": {"steps": [
+            {"command": ["echo", "{{effective}}", "{{mapped}}"], "when": {"given": ""}},
+            {"command": ["echo", "{{given}}", "{{quoted}}"], "when": {"given": {"not": ""}}}
+        ]}}})
+        self.assertEqual(make_plan(project, "build").steps[0].argv, ("echo", "native", "local"))
+        plan = make_plan(project, "build", {"given": "a b; literal"})
+        self.assertEqual(plan.steps[0].argv, ("echo", "a b; literal", "'a b; literal'"))
+        self.assertFalse((self.root / "state").exists())
+        cyclic = self.load({"parameters": {
+            "a": {"derive": {"kind": "first", "parameters": ["b"]}},
+            "b": {"derive": {"kind": "first", "parameters": ["a"]}}
+        }, "commands": {"build": ["echo", "{{a}}"]}})
+        with self.assertRaisesRegex(DevtoolError, "cyclic"):
+            make_plan(cyclic, "build")
+
+
+    def test_conditional_arguments_are_explicit_argv(self):
+        project = self.load({"parameters": {"name": {"default": ""}, "debug": {"type": "boolean", "default": False},
+                                            "label": {"derive": {"kind": "format", "template": "label-{{name}}"}}},
+                             "tasks": {"build": {"steps": [{"command": ["echo", "{{label}}"],
+                                 "arguments": [{"argv": ["--debug"], "when": {"debug": True}},
+                                               {"argv": ["--name", "{{name}}"], "when": {"name": {"not": ""}}}]}]}}})
+        self.assertEqual(make_plan(project, "build").steps[0].argv, ("echo", "label-"))
+        self.assertEqual(make_plan(project, "build", {"name": "with space", "debug": "true"}).steps[0].argv,
+                         ("echo", "label-with space", "--debug", "--name", "with space"))

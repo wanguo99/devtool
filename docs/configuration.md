@@ -205,6 +205,8 @@ For a sequential project script or delegated backend, print a single line immedi
 DEVTOOL_TRANSFER {"module":"api","sources":["dist/api/"],"destination":"dev@example.invalid:/staging/api/","direction":"send","target":"dev@example.invalid"}
 ```
 
+For a direct rsync configured in a step, the optional `transfer_module` identifier overrides the task label for that step. It does not override actual transfer counters.
+
 The marker accepts only optional nonempty string fields `module`, `destination`, `target`, `direction` (`send`, `receive`, `local`) and a string array `sources`. The label applies to the next observed rsync report; a new marker or step completion without a complete report records the pending transfer with unavailable counters. Invalid markers are ignored; they cannot supply counters, exit status, operation ID or executable commands. Emit one marker per rsync invocation and do not interleave concurrent report streams. The outer task and operation identity remain unchanged, so multiple module records for one deployment can be grouped by `operation_id`. Direct and native transfers continue to use their own plan metadata.
 
 Each line is a JSON object. The common fields are `schema` (currently 1), `project`, `operation_id` (links to `devtool show`), `requested`, `task`, `step`, `phase`, `target`, `target_kind`, `kind`, UTC `started_at` / `finished_at`, `status` and `exit_code`. For a measured rsync report, `measurement = "rsync"`, `report_index`, `sent_bytes`, `received_bytes`, `total_bytes` and `dry_run` identify the report. `sources`, `destination`, `direction`, `image` and `remote_image` appear when known. Full statistics can also provide `files_transferred`, `transferred_file_bytes`, `literal_bytes` and `matched_bytes`.

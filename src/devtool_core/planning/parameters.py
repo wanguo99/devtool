@@ -5,8 +5,10 @@ from datetime import datetime, timezone
 import os
 import platform
 import re
+import shlex
+from pathlib import Path
 
-from ..model import DevtoolError, PLACEHOLDER, Project
+from ..model import DevtoolError, PLACEHOLDER, Project, ExcludedValues
 
 
 def derived_default(kind, project):
@@ -20,6 +22,9 @@ def derived_default(kind, project):
     if kind == "utc_tag":
         return datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ").lower()
     if kind == "project_root": return str(project.root)
+    if kind == "home": return str(Path.home())
+    if kind == "uid": return os.getuid()
+    if kind == "gid": return os.getgid()
     raise DevtoolError(f"unsupported derived default {kind}")
 
 
@@ -40,13 +45,42 @@ class ParameterResolver:
             for name, spec in project.parameters.items()
         }
         self.used = {}
+        self.resolving = set()
 
     def value(self, key):
         if key not in self.values:
             raise DevtoolError(f"unknown parameter {key!r}")
         spec = self.project.parameters[key]
         if self.values[key] is None and spec.derive:
-            self.values[key] = spec.parse(derived_default(spec.derive, self.project), key)
+            if key in self.resolving:
+                raise DevtoolError(f"cyclic derived parameter {key!r}")
+            self.resolving.add(key)
+            try:
+                derive = spec.derive
+                if isinstance(derive, dict):
+                    method = derive["kind"]
+                    if method == "file_exists":
+                        path = Path(derive["path"])
+                        value = derive["exists"] if (self.project.root / path).exists() else derive["missing"]
+                    elif method == "first":
+                        value = None
+                        for ref in derive["parameters"]:
+                            candidate = self.value(ref)
+                            if candidate not in derive.get("skip", [""]):
+                                value = candidate
+                                break
+                    elif method == "map":
+                        original = self.value(derive["parameter"])
+                        value = derive["values"].get(str(original).lower() if isinstance(original, bool) else str(original), original)
+                    elif method == "format":
+                        value = self.render(derive["template"])
+                    else:
+                        value = shlex.quote(str(self.value(derive["parameter"])))
+                else:
+                    value = derived_default(derive, self.project)
+                self.values[key] = spec.parse(value, key)
+            finally:
+                self.resolving.remove(key)
         if self.values[key] is None:
             raise DevtoolError(f"missing parameter {key!r}; specify --set {key}=VALUE")
         self.used[key] = self.values[key]
@@ -66,7 +100,8 @@ class ParameterResolver:
         return TOKENS.sub(substitute, text)
 
     def condition(self, when):
-        return all(self.value(key) in choices for key, choices in when.items())
+        return all(self.value(key) not in choices.values if isinstance(choices, ExcludedValues)
+                   else self.value(key) in choices for key, choices in when.items())
 
     def check_unused(self):
         unused = set(self.overrides) - set(self.used)

@@ -27,10 +27,49 @@ def parse_parameters(data):
         param = Parameter(kind, None, parsed, description)
         default = param.parse(spec["default"], key) if "default" in spec else None
         derive = spec.get("derive", "")
-        derivations = {"half_cpus":"integer", "host_arch":"string", "utc_tag":"string", "project_root":"string"}
-        if not isinstance(derive,str) or (derive and (derivations.get(derive)!=kind or "default" in spec)):
+        derivations = {"half_cpus":"integer", "host_arch":"string", "utc_tag":"string", "project_root":"string",
+                       "home":"string", "uid":"integer", "gid":"integer"}
+        if isinstance(derive, dict):
+            if "default" in spec:
+                raise DevtoolError(f"invalid derived default for {key}")
+            method = derive.get("kind")
+            if method == "file_exists":
+                fields(derive, {"kind", "path", "exists", "missing"}, f"parameter {key}.derive")
+                if not isinstance(derive.get("path"), str) or not derive["path"] or "\0" in derive["path"]:
+                    raise DevtoolError(f"invalid file probe for {key}")
+                param.parse(derive.get("exists"), key)
+                param.parse(derive.get("missing"), key)
+            elif method == "first":
+                fields(derive, {"kind", "parameters", "skip"}, f"parameter {key}.derive")
+                refs = derive.get("parameters")
+                if not isinstance(refs, list) or not refs or any(not isinstance(ref, str) for ref in refs):
+                    raise DevtoolError(f"invalid parameter fallback for {key}")
+                if not isinstance(derive.get("skip", [""]), list):
+                    raise DevtoolError(f"invalid fallback exclusions for {key}")
+            elif method == "shell_quote":
+                fields(derive, {"kind", "parameter"}, f"parameter {key}.derive")
+                if kind != "string" or not isinstance(derive.get("parameter"), str):
+                    raise DevtoolError(f"invalid quoted parameter for {key}")
+            elif method == "map":
+                fields(derive, {"kind", "parameter", "values"}, f"parameter {key}.derive")
+                if not isinstance(derive.get("parameter"), str) or not isinstance(derive.get("values"), dict):
+                    raise DevtoolError(f"invalid mapped parameter for {key}")
+                for value in derive["values"].values():
+                    param.parse(value, key)
+            elif method == "format":
+                fields(derive, {"kind", "template"}, f"parameter {key}.derive")
+                if kind != "string" or not isinstance(derive.get("template"), str):
+                    raise DevtoolError(f"invalid formatted parameter for {key}")
+            else:
+                raise DevtoolError(f"invalid derived default for {key}")
+        elif not isinstance(derive,str) or (derive and (derivations.get(derive)!=kind or "default" in spec)):
             raise DevtoolError(f"invalid derived default for {key}")
         parameters[key] = Parameter(kind, default, parsed, description, derive)
+    for key, param in parameters.items():
+        if isinstance(param.derive, dict):
+            refs = param.derive.get("parameters", [param.derive["parameter"]] if "parameter" in param.derive else [])
+            if any(ref not in parameters for ref in refs):
+                raise DevtoolError(f"unknown derived parameter reference for {key}")
     return parameters
 
 

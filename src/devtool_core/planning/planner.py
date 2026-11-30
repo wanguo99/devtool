@@ -51,7 +51,8 @@ def make_plan(project: Project, requested: str, overrides: dict[str,str] | None=
         secrets={**task.secret_env,**spec.secret_env}
         if set(env)&set(secrets): raise DevtoolError(f"secret/non-secret environment conflict in {task.name}")
         timeout=spec.timeout or task.timeout
-        argv=tuple(render(item) for item in spec.argv)+tuple(extra)
+        optional = tuple(render(item) for argv, when in spec.arguments if condition(when) for item in argv)
+        argv=tuple(render(item) for item in spec.argv)+optional+tuple(extra)
         if not argv[0]: raise DevtoolError(f"empty executable in {task.name}")
         transfer_info = {}
         if project.transfer_history.enabled:
@@ -59,6 +60,8 @@ def make_plan(project: Project, requested: str, overrides: dict[str,str] | None=
             argv, transfer_info = prepare_rsync(argv)
             if transfer_info:
                 env["LC_ALL"] = "C"
+                if spec.transfer_module:
+                    transfer_info["module"] = spec.transfer_module
             elif target_name == "local" and (task.name.split(".", 1)[0] == "deploy"
                                            or task.name in deploy_aliases):
                 transfer_info = {"kind": "deployment"}

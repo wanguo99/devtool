@@ -1,7 +1,7 @@
 """Validate command shorthand, task steps, transfer fields and task policy."""
 from __future__ import annotations
 
-from ..model import DevtoolError, NAME, SENSITIVE, Task, CommandStep, identifier, strings, text
+from ..model import DevtoolError, NAME, SENSITIVE, Task, CommandStep, ExcludedValues, identifier, strings, text
 from .schema import fields, mapping, parse_command, parse_commands
 
 
@@ -9,9 +9,15 @@ def conditions(value, label, parameters):
     result={}
     for key,expect in mapping(value,label).items():
         if key not in parameters: raise DevtoolError(f"unknown condition parameter {key}")
+        negative = isinstance(expect, dict)
+        if negative:
+            fields(expect, {"not"}, label)
+            if "not" not in expect: raise DevtoolError(f"missing not condition in {label}")
+            expect = expect["not"]
         choices=expect if isinstance(expect,list) else [expect]
         if not choices: raise DevtoolError(f"empty condition in {label}")
-        result[key]=tuple(parameters[key].parse(item,key) for item in choices)
+        parsed=tuple(parameters[key].parse(item,key) for item in choices)
+        result[key]=ExcludedValues(parsed) if negative else parsed
     return result
 
 
@@ -80,17 +86,27 @@ def parse_tasks(data, defaults, parameters, targets):
         command_steps=[]
         for i, raw in enumerate(raw_steps,1):
             label=f"{key}.steps[{i}]"
-            item=fields(raw,{"command","cwd","env","secret_env","timeout","target","when"},label)
+            item=fields(raw,{"command","cwd","env","secret_env","timeout","target","when","transfer_module","arguments"},label)
             step_target=item.get("target")
             if step_target is not None and (not isinstance(step_target,str) or step_target not in {"local",*targets}):
                 raise DevtoolError(f"invalid target in {label}")
             timeout=item.get("timeout")
             if timeout is not None and (type(timeout) is not int or timeout<1):
                 raise DevtoolError(f"invalid timeout in {label}")
+            argument_groups = item.get("arguments", [])
+            if not isinstance(argument_groups, list):
+                raise DevtoolError(f"{label}.arguments must be an array")
+            arguments = []
+            for group in argument_groups:
+                group = fields(group, {"argv", "when"}, label+".arguments")
+                arguments.append((strings(group.get("argv"), label+".arguments.argv"),
+                                  conditions(group.get("when", {}), label+".arguments.when", parameters)))
             command_steps.append(CommandStep(parse_command(item.get("command"),label),
                                              text(item["cwd"],label) if "cwd" in item else None,
                                              environment(item.get("env",{}),label),environment(item.get("secret_env",{}),label,True),
-                                             timeout,step_target,conditions(item.get("when",{}),label,parameters)))
+                                             timeout,step_target,conditions(item.get("when",{}),label,parameters),
+                                             identifier(item["transfer_module"], label+".transfer_module") if "transfer_module" in item else "",
+                                             tuple(arguments)))
         recovery=parse_commands(spec.get("on_failure",[]),f"{key}.on_failure")
         cleanup=parse_commands(spec.get("cleanup",[]),f"{key}.cleanup")
         transfers = parse_transfers(spec.get("transfers", []), key, targets)

@@ -319,7 +319,7 @@ The implementation is divided by responsibility rather than by application:
 | `delivery/` | rsync, Registry, OCI and offline image delivery |
 | `sources/` | Git source catalog and checkout operations |
 
-`model.py` contains shared data contracts. Tests are separated into `tests/unit/` and opt-in `tests/integration/`; `templates/` contains the reusable configuration, while `examples/projects/` contains the three application-specific compatibility mappings. See [architecture and dependency boundaries](docs/architecture.md).
+`model.py` contains shared data contracts. Tests are separated into `tests/unit/` and opt-in `tests/integration/`; `templates/` contains the reusable configuration, while `examples/` contains generic, synthetic configurations. Application configurations belong in their own repositories. See [architecture and dependency boundaries](docs/architecture.md).
 
 ## Development
 
@@ -350,7 +350,7 @@ Use the [existing-project compatibility matrix](docs/validation.md) to check cha
 - [Reusable configuration template](templates/devtool.json)
 - [Executable distribution and builds](docs/binary.md)
 - [Source architecture and module boundaries](docs/architecture.md)
-- [Existing project compatibility configs](examples/projects/README.md) and [migration coverage](docs/migration-coverage.md)
+- [Migration coverage and ownership](docs/migration-coverage.md)
 - [Real-project and ARM64 deployment validation](docs/validation.md)
 - [Configuration reference](docs/configuration.md)
 - [Conditional workflows, custom flags and recovery](docs/workflows.md)

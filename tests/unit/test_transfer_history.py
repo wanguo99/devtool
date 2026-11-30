@@ -338,3 +338,11 @@ class TransferHistoryTests(unittest.TestCase):
             self.assertEqual(self.run_plan(plan)[0], 0)
         self.assertNotIn(secret, self.journal.read_text())
         self.assertEqual(self.entries()[0]["sources"], ["[REDACTED]"])
+
+
+    def test_configured_rsync_step_module_label(self):
+        plan = self.plan({"tasks": {"sync": {"steps": [
+            {"command": ["rsync", "-a", "src/", "dev@example.invalid:/stage/"],
+             "transfer_module": "component"}
+        ]}}})
+        self.assertEqual(plan.steps[0].transfer_info["module"], "component")
