@@ -63,7 +63,7 @@ def parse_tasks(data, defaults, parameters, targets):
         if key in tasks:
             raise DevtoolError(f"duplicate task {key!r} in commands and tasks")
         identifier(key, "task name")
-        spec = fields(value, {"description", "dependencies", "commands", "cwd", "env", "secret_env", "resources", "timeout", "artifacts", "target", "transfers", "requires", "verify_manifests", "manifest", "images", "tools", "steps", "when", "on_failure", "cleanup"}, f"task {key}")
+        spec = fields(value, {"description", "dependencies", "commands", "cwd", "env", "secret_env", "resources", "timeout", "artifacts", "target", "transfers", "requires", "verify_manifests", "manifest", "images", "tools", "steps", "when", "on_failure", "cleanup", "forward_args"}, f"task {key}")
         description = spec.get("description", "")
         if not isinstance(description, str):
             raise DevtoolError(f"description for {key} must be a string")
@@ -74,6 +74,9 @@ def parse_tasks(data, defaults, parameters, targets):
         raw_steps=spec.get("steps",[])
         if not isinstance(raw_steps,list) or (commands and raw_steps):
             raise DevtoolError(f"task {key} must choose command list or step tables")
+        forward_args = spec.get("forward_args", False)
+        if type(forward_args) is not bool or (forward_args and len(commands or raw_steps) != 1):
+            raise DevtoolError(f"task {key}.forward_args requires a boolean and exactly one configured command when enabled")
         command_steps=[]
         for i, raw in enumerate(raw_steps,1):
             label=f"{key}.steps[{i}]"
@@ -127,5 +130,5 @@ def parse_tasks(data, defaults, parameters, targets):
                           env=dict(env), secret_env=dict(secret_env), resources=resources, timeout=timeout,
                           artifacts=artifacts, target=target, transfers=tuple(transfers), requires=requires,
                           verify_manifests=manifests, manifest=manifest, images=images, tools=tools, steps=tuple(command_steps), when=conditions(spec.get("when",{}),key,parameters),
-                          on_failure=recovery, cleanup=cleanup)
+                          on_failure=recovery, cleanup=cleanup, forward_args=forward_args)
     return (tasks, global_env)

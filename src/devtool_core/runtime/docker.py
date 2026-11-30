@@ -9,6 +9,14 @@ from . import run_checked
 from .targets import remote
 
 IMAGE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/-]*:[A-Za-z0-9_][A-Za-z0-9_.-]*\Z")
+DIGEST_IMAGE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/-]*@sha256:[0-9a-f]{64}\Z")
+PLATFORM = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)?\Z")
+
+
+def pull_image_ref(value):
+    if not isinstance(value, str) or not (IMAGE.fullmatch(value) or DIGEST_IMAGE.fullmatch(value)):
+        raise DevtoolError("Docker source requires an explicit image tag or sha256 digest")
+    return value
 
 
 def image_ref(value):

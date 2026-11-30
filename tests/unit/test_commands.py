@@ -248,6 +248,11 @@ env={MODE="override"}
             code, out, err = self.call('plan', operation, 'module-demo')
             self.assertEqual(code, 0, err)
             self.assertTrue(json.loads(out)['steps'])
+        code, out, err = self.call('plan', 'download', 'builder-demo')
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(out)['steps'][0]['argv'],
+                         ['docker', 'pull', '--platform', 'linux/amd64',
+                          'registry.example.invalid/team/builder:1'])
         self.assertFalse((self.root / 'source').exists())
 
         # Enable all commented TOML declarations, without enabling prose.

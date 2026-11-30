@@ -52,9 +52,10 @@
 
 # MODULE TASKS — one table per independently managed source/build/deploy module.
 # All values here are illustrative except where a default is noted. Omit url
-# for a local component; when url is provided, the default path is source/<name>.
+# for a local component; for Git urls, the default path is source/<name>.
 # Operation commands run from the source path (cwd="." selects project root).
-# download/clone and update use native Git; build, clean and deploy are separate.
+# source.type defaults to git; docker pulls an explicitly tagged/digest image.
+# download/clone and update are separate from build, clean and deploy.
 # [tasks.module-demo]
 # source = { url = "https://example.invalid/team/module-demo.git", path = "source/module-demo", branch = "main", groups = ["modules-demo"] }
 # default = true                # default: included in all
@@ -63,6 +64,11 @@
 # deploy_commands = [["docker", "compose", "up", "-d"]]
 # Optional: sources = ["component"] uses other declared sources in this file.
 # Optional: [tasks.module-demo.deploy] uses ordinary full task fields.
+# Optional: forward_args = true passes business flags to single-command recipes.
+# Optional Git aliases in source = { ... } preserve alternate checkout paths.
+# [tasks.builder-demo]
+# source = { type = "docker", url = "registry.example.invalid/team/builder:1", platform = "linux/amd64", default = false }
+# Docker sources have no checkout path; platform defaults to Docker's selection.
 
 # BACKEND — optional alternative for actions already implemented by a project CLI.
 # The engine forwards the action and its arguments directly, without [options].
@@ -74,6 +80,7 @@
 # SOURCES — optional. Generates clone.all/update.all and named source tasks.
 # Delegating clone/update in [backend] suppresses the respective native tasks.
 # [sources.component]
+# type = "git"                   # default: git
 # url = "https://example.invalid/team/component.git"  # required example
 # path = "source/component"      # default: source/<source-name>
 # branch = ""                    # default: remote default branch; e.g. "main"

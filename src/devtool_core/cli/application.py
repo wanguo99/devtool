@@ -145,6 +145,22 @@ def main(argv=None):
                              forwarded=(*backend, *forwarded))
             return finish_plan(plan, display=planned or controls.dry_run,
                                check=controls.check, json_output=controls.json)
+        if preloaded and any(task.forward_args for task in preloaded.tasks.values()) and action not in CORE_COMMANDS:
+            outer_index = command_index(argv)
+            planned = argv[outer_index] == "plan"
+            controls, business = backend_arguments(argv[outer_index + 1 + int(planned):])
+            # Engine controls can precede the selection. Business flags are
+            # opaque; an explicit module (if any) precedes those flags.
+            selected = business[0] if business and not business[0].startswith("-") else None
+            try:
+                requested = action_task(preloaded, action, selected)
+            except DevtoolError:
+                requested = None
+            if requested and preloaded.tasks[requested].forward_args:
+                plan = make_plan(preloaded, requested, overrides(controls.overrides),
+                                 forwarded=(*business[int(selected is not None):], *forwarded))
+                return finish_plan(plan, display=planned or controls.dry_run,
+                                   check=controls.check, json_output=controls.json)
         args=parser(extra,preloaded.options if preloaded else {}).parse_args(argv)
         if forwarded and action in {"init", "list", "validate", "history", "show"}:
             raise DevtoolError("arguments after -- are only for project tasks or exec")

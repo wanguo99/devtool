@@ -16,7 +16,7 @@ src/devtool_core/
   runtime/                      System-command environment, SSH/Docker adapters
   artifacts/                    Identities, manifests, archives, fetch and ELF strip
   delivery/                     Transfer plans, rsync, registry, OCI and image bundles
-  sources/                      Source group expansion and Git checkout operations
+  sources/                      Source group expansion, Git checkout and Docker pull recipes
   transport.py, manifest.py     Source-mode helper compatibility entry points
 tests/
   unit/                         Fast offline unit and local CLI regression tests
@@ -42,7 +42,7 @@ dist/                           Generated wheel/executables (not source-controll
 | `runtime/` | Source/frozen helper commands, subprocess environment, SSH and Docker command adapters | Task graph, record lifecycle, archive formats |
 | `artifacts/` | File/tree identities, portable directory archives, verified manifests, pinned cache files, ELF stripping | Remote transport, service activation |
 | `delivery/` | Translate transfer declarations into helper argv; stage and verify rsync files or registry/OCI/offline images | Activation, application migrations or rollback policy |
-| `sources/` | Expand Git source groups into ordinary tasks; validate checkout paths; clone/fetch and initialize missing submodules | Resetting existing user checkouts or running application code |
+| `sources/` | Expand Git/Docker source groups into ordinary tasks; validate checkout paths and image references; clone/fetch and initialize missing submodules; Docker pull | Resetting existing user checkouts or running application code |
 | `cli/` | Parse arguments, choose a project/task, invoke planning/execution or explicit helper commands, present output | Domain implementation details |
 
 The normal flow is:
@@ -76,7 +76,7 @@ The optional transfer history settings travel through the shared project/plan co
 
 Local-only projects do not load the remote delivery, Docker, SSH or Git execution modules to produce a plan. Optional features are imported at their explicit boundaries. The architecture regression tests check this in a fresh process and reject upward package dependencies. `[backend]` expands each delegated action into a normal `Task`; the CLI consumes only engine controls and supplies the remaining argv to the existing planner. Delegation does not introduce a second executor or an application-specific adapter inside the engine.
 
-Module-oriented `[tasks.NAME]` declarations (inline `source` and per-operation `*_commands`) are expanded in `config/modules.py` into the existing source catalog and ordinary `action.module` / `action.group` tasks. Native Git generation, dependency ordering, preflight, transfer accounting and execution stay shared; no project-specific backend is needed and no new task executor is introduced.
+Module-oriented `[tasks.NAME]` declarations (inline `source` and per-operation `*_commands`) are expanded in `config/modules.py` into the existing source catalog and ordinary `action.module` / `action.group` tasks. Type-specific source task generation (Git helper or Docker pull), dependency ordering, preflight, transfer accounting and execution stay shared; no project-specific backend is needed and no new task executor is introduced.
 
 ## Extending the engine
 

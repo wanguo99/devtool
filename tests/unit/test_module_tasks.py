@@ -222,8 +222,66 @@ dependencies=["build.two","build.one"]
         self.assertEqual([s.task for s in make_plan(project, "build.all").steps],
                          ["build.two", "build.one"])
         self.assertEqual(project.backend_actions, ("clone", "update"))
-        self.assertNotIn("download.one", project.aliases)
+        self.assertEqual(self.cli_plan("download", "one")["tasks"], ["source.download.one", "download.one"])
         self.assertEqual(self.cli_plan("clone", "one")["steps"][0]["argv"], ["echo", "legacy", "clone", "one"])
+
+    def test_configured_single_command_can_own_business_arguments(self):
+        self.load('''
+[tasks.open5gs]
+source={path="core", groups=["core"]}
+cwd="."
+forward_args=true
+build_commands=[["echo","build","core"]]
+deploy_commands=[["echo","deploy","core"]]
+[tasks.gnb]
+source={path="ran", groups=["radio"]}
+forward_args=true
+build_commands=[["echo","build","ran"]]
+[tasks."build.all"]
+commands=[["echo","build","all"]]
+forward_args=true
+''')
+        for invocation, expected in (
+            (("build", "core", "--platform", "phytium", "--jobs", "8"),
+             ["echo", "build", "core", "--platform", "phytium", "--jobs", "8"]),
+            (("build", "--json", "gnb", "--tag", "with space"),
+             ["echo", "build", "ran", "--tag", "with space"]),
+            (("build", "--platform", "phytium"), ["echo", "build", "all", "--platform", "phytium"]),
+            (("deploy", "core", "--host", "dev@example.invalid", "--", "--check"),
+             ["echo", "deploy", "core", "--host", "dev@example.invalid", "--check"]),
+        ):
+            self.assertEqual(self.cli_plan(*invocation)["steps"][0]["argv"], expected)
+        with self.assertRaises(SystemExit):
+            self.call("plan", "build", "misspelled", "--platform", "phytium")
+
+    def test_docker_source_uses_explicit_pull_recipe(self):
+        digest = "sha256:" + "a" * 64
+        self.load(f'''
+[tasks.builder]
+source = {{type="docker", url="registry.example.invalid/tool/builder@{digest}", platform="linux/amd64", groups=["deps"], default=false}}
+build_commands = [["echo","builder ready"]]
+[tasks.runtime]
+source = {{type="docker", url="registry.example.invalid/app/runtime:1", platform="linux/arm64", groups=["deps"]}}
+[tasks.library]
+source = {{type="git", url="https://example.invalid/library.git", groups=["deps"]}}
+''')
+        plan = self.cli_plan("download", "builder")
+        self.assertEqual(plan["steps"][0]["argv"],
+                         ["docker", "pull", "--platform", "linux/amd64", f"registry.example.invalid/tool/builder@{digest}"])
+        self.assertEqual(self.cli_plan("build", "builder")["steps"][0]["cwd"], str(self.root))
+        self.assertEqual(self.cli_plan("download", "all")["tasks"],
+                         ["source.clone.runtime", "source.clone.library", "clone.all"])
+        self.assertEqual(self.cli_plan("update", "runtime")["steps"][0]["argv"],
+                         ["docker", "pull", "--platform", "linux/arm64", "registry.example.invalid/app/runtime:1"])
+        fake = self.base / "bin"
+        fake.mkdir()
+        docker = fake / "docker"
+        docker.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > pulled.txt\n')
+        docker.chmod(0o700)
+        with patch.dict(os.environ, {"PATH": str(fake) + os.pathsep + os.environ["PATH"]}):
+            self.run_task("download", "builder")
+        self.assertIn("pull\n--platform\nlinux/amd64\n", (self.root / "pulled.txt").read_text())
+        self.assertFalse((self.root / "source/builder").exists())
 
     def test_validation_rejects_ambiguous_or_invalid_module_declarations(self):
         invalid = [
@@ -243,6 +301,12 @@ dependencies=["build.two","build.one"]
             '[tasks.x]\nsource={url="https://example.invalid/x"}\n[aliases]\n"download.x"="clone.x"',
             '[tasks.x]\nsource={url="https://example.invalid/x"}\n[sources.x]\nurl="https://example.invalid/x"',
             '[tasks.x]\nbuild_commands=[["true"]]\ngroups=["y"]\n[tasks.y]\nbuild_commands=[["true"]]',
+            '[tasks.x]\nsource={type="docker",url="ubuntu"}',
+            '[tasks.x]\nsource={type="docker",url="ubuntu:22.04",branch="main"}',
+            '[tasks.x]\nsource={type="docker",url="ubuntu:22.04",path="source/x"}',
+            '[tasks.x]\nsource={type="docker",url="ubuntu:22.04",platform="bad"}',
+            '[tasks.x]\nsource={type="unknown",url="example.invalid"}',
+            '[tasks.x]\nforward_args=true\nbuild_commands=[["true"],["true"]]',
         ]
         for config in invalid:
             with self.subTest(config=config), self.assertRaises(DevtoolError):

@@ -9,7 +9,7 @@ from .tasks import environment
 
 
 OPERATIONS = ("build", "clean", "deploy", "test", "start", "stop", "status", "logs")
-SOURCE_FIELDS = {"url", "path", "branch", "revision", "submodules", "groups", "default"}
+SOURCE_FIELDS = {"type", "url", "path", "branch", "revision", "submodules", "groups", "default", "aliases", "platform"}
 OPERATION_FIELDS = {*OPERATIONS, *(operation + "_commands" for operation in OPERATIONS)}
 MODULE_FIELDS = {"source", "sources", "groups", "default", *OPERATION_FIELDS}
 
@@ -39,9 +39,10 @@ def expand_module_tasks(data: dict) -> tuple[dict, bool]:
         if name in commands:
             raise DevtoolError(f"module task {name!r} conflicts with an explicit command")
         label = f"tasks.{name}"
-        spec = fields(raw, {"cwd", "env", *MODULE_FIELDS}, label)
+        spec = fields(raw, {"cwd", "env", "forward_args", *MODULE_FIELDS}, label)
         source = fields(spec.get("source", {}), SOURCE_FIELDS, f"{label}.source")
-        path = text(source.get("path", "source/" + name if "url" in source else "."),
+        kind = source.get("type", "git")
+        path = text(source.get("path", "source/" + name if "url" in source and kind == "git" else "."),
                     f"{label}.source.path")
         relative = Path(path)
         if relative.is_absolute() or ".." in relative.parts or ".git" in relative.parts or "{{" in path:
@@ -57,6 +58,9 @@ def expand_module_tasks(data: dict) -> tuple[dict, bool]:
             if group == "all" or (group in modules and group != name):
                 raise DevtoolError(f"module group {group!r} conflicts with a module or reserved name")
         env = environment(spec.get("env", {}), f"{label}.env")
+        forward_args = spec.get("forward_args", False)
+        if type(forward_args) is not bool:
+            raise DevtoolError(f"{label}.forward_args must be boolean")
         cwd = text(spec.get("cwd", path), f"{label}.cwd")
         refs = strings(spec.get("sources", []), f"{label}.sources")
         if len(set(refs)) != len(refs):
@@ -64,10 +68,12 @@ def expand_module_tasks(data: dict) -> tuple[dict, bool]:
         if "url" in source:
             if name in sources or name in refs:
                 raise DevtoolError(f"{label}.source conflicts with source {name!r}; reference it instead")
-            sources[name] = {**source, "path": path, "default": included}
+            sources[name] = {**source, "default": included}
+            if kind == "git":
+                sources[name]["path"] = path
             refs = (name, *refs)
-        elif any(key in source for key in ("branch", "revision", "submodules")):
-            raise DevtoolError(f"{label}.source requires url for branch, revision or submodules")
+        elif any(key in source for key in ("type", "branch", "revision", "submodules", "aliases", "platform")):
+            raise DevtoolError(f"{label}.source requires url for Git/Docker options")
         references.append((name, included, groups, refs))
 
         configured = False
@@ -88,6 +94,7 @@ def expand_module_tasks(data: dict) -> tuple[dict, bool]:
                     raise DevtoolError(f"{label}.{command_key} conflicts with {operation} commands")
                 task["commands"] = spec[command_key]
             task.setdefault("cwd", cwd if task.get("target", "local") == "local" else ".")
+            task.setdefault("forward_args", forward_args)
             task["env"] = {**env, **environment(task.get("env", {}), f"{label}.{operation}.env")}
             task.setdefault("description", f"{operation} module {name}")
             tasks[key] = task
@@ -115,11 +122,17 @@ def expand_module_tasks(data: dict) -> tuple[dict, bool]:
                 source["default"] = True
             sources[ref] = source
 
+    aliases = dict(mapping(data.get("aliases", {}), "aliases"))
     for key, dependencies in aggregates.items():
         if key not in explicit:
-            tasks[key] = {"description": f"run module group {key}", "dependencies": dependencies}
+            if len(dependencies) == 1 and tasks[dependencies[0]].get("forward_args") is True:
+                if key in aliases:
+                    raise DevtoolError(f"module group {key!r} conflicts with an explicit alias")
+                aliases[key] = dependencies[0]
+            else:
+                tasks[key] = {"description": f"run module group {key}", "dependencies": dependencies}
 
-    expanded = {**data, "tasks": tasks}
+    expanded = {**data, "tasks": tasks, "aliases": aliases}
     if sources or "sources" in data:
         expanded["sources"] = sources
     return expanded, True

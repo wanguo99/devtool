@@ -78,8 +78,17 @@ deploy_commands = [["docker", "compose", "up", "-d"]]
 
 The commands above are illustrative recipes; substitute the project's actual Git URLs and build/deploy tools. Each command runs in its module's source directory by default. For a module already in the project, omit the URL and use `source = { path = "frontend" }`.
 
+Source downloaders are selected by `source.type`: omitted or `"git"` uses Git; `"docker"` pulls an explicitly tagged or digest-pinned image into the local Docker engine. Docker sources do not create a checkout directory, and their commands default to the project root.
+
+```toml
+[tasks.build-image]
+source = { type = "docker", url = "registry.example.invalid/team/builder:1", platform = "linux/amd64", default = false }
+```
+
+`./devtool download build-image` runs `docker pull --platform linux/amd64 registry.example.invalid/team/builder:1`. A Git source may declare `aliases = ["source/legacy-name"]` to preserve an existing alternate checkout location. For a project-specific submodule mirror or other special preparation, define a separate named module with its own `build_commands`. Use `forward_args = true` for a single-command recipe that parses its own business options.
+
 ```sh
-./devtool download frontend     # native Git clone, also available as clone
+./devtool download frontend     # native source download (Git by default)
 ./devtool update frontend       # fetch, without merging or resetting
 ./devtool build frontend        # only the configured frontend build commands
 ./devtool clean frontend        # run only the explicit clean commands

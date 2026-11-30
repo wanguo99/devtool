@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -9,7 +10,7 @@ import tempfile
 
 from ..model import DevtoolError
 from ..runtime import external_environment
-from .paths import SHA, source_path
+from .paths import SHA, source_layout, source_path
 
 
 def git(*args, cwd=None, capture=False, raw=False):
@@ -48,7 +49,20 @@ def initialize_missing_submodules(path: Path):
         initialize_missing_submodules(child)
 
 
-def prepare_source(action, root: Path, path: str, url: str, branch="", revision="", submodules=False):
+def publish_aliases(root, path, aliases, destination):
+    locations, actual = source_layout(root, path, aliases)
+    if actual != destination:
+        raise DevtoolError("source checkout location changed")
+    for location in locations:
+        if location == destination or location.is_symlink():
+            continue
+        if location.exists():
+            raise DevtoolError(f"source alias already exists: {location}")
+        location.parent.mkdir(parents=True, exist_ok=True)
+        location.symlink_to(os.path.relpath(destination, location.parent), target_is_directory=True)
+
+
+def prepare_source(action, root: Path, path: str, url: str, branch="", revision="", submodules=False, aliases=()):
     if url.startswith("-") or any(ch in url for ch in ("\n", "\r", "\0")):
         raise DevtoolError("invalid source URL")
     # Commands are deliberately not allowed to carry embedded HTTP credentials.
@@ -58,13 +72,14 @@ def prepare_source(action, root: Path, path: str, url: str, branch="", revision=
         raise DevtoolError("invalid source branch")
     if revision and (branch or not SHA.fullmatch(revision)):
         raise DevtoolError("source revision must be a full commit SHA")
-    destination = source_path(root,path)
+    _, destination = source_layout(root, path, aliases)
     if destination.exists():
         checked_repository(destination,url)
         if action == "update":
             git("fetch","--no-tags","origin",cwd=destination)
         if submodules:
             initialize_missing_submodules(destination)
+        publish_aliases(root, path, aliases, destination)
         print(json.dumps({"source":str(destination),"action":"fetched" if action=="update" else "existing"}),flush=True)
         return
     destination.parent.mkdir(parents=True,exist_ok=True)
@@ -87,4 +102,5 @@ def prepare_source(action, root: Path, path: str, url: str, branch="", revision=
         if destination.exists() or destination.is_symlink():
             raise DevtoolError("source destination appeared during clone")
         checkout.rename(destination)
+    publish_aliases(root, path, aliases, destination)
     print(json.dumps({"source":str(destination),"action":"cloned"}),flush=True)

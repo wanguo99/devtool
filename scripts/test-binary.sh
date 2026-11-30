@@ -58,6 +58,12 @@ deploy_commands = [["sh", "-c", "cp build.out deployed.out"]]
 [tasks.optional]
 source = {url="https://example.invalid/module.git", default=false}
 build_commands = [["echo", "not a default module"]]
+[tasks.builder]
+source = {type="docker", url="registry.example.invalid/builder:1", platform="linux/arm64", default=false}
+[tasks.recipe]
+default = false
+forward_args = true
+build_commands = [["sh", "backend.sh", "build"]]
 TOML
 docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp -e DEVTOOL_STATE_HOME=/tmp/state \
     --mount "type=bind,source=$scratch,target=/project" --workdir /project debian:bullseye-slim sh -eu -c '
@@ -101,6 +107,12 @@ docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp -e DEVTOO
     grep -q '"'"'"total_bytes":1276'"'"' transfers/history.jsonl
     ./devtool --project modules.toml validate >/tmp/modules-config.json
     ./devtool --project modules.toml plan download optional >/tmp/module-download.json
+    ./devtool --project modules.toml plan download builder >/tmp/image-download.json
+    grep -q "registry.example.invalid/builder:1" /tmp/image-download.json
+    grep -q "linux/arm64" /tmp/image-download.json
+    ./devtool --project modules.toml build recipe --platform arm64
+    printf "%s\n" build --platform arm64 > expected.txt
+    cmp received.txt expected.txt
     ./devtool --project modules.toml plan build apps >/tmp/module-build.json
     test ! -e source/optional
     test ! -e data/build.out

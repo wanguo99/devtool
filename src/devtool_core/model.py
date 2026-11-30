@@ -103,6 +103,7 @@ class Task:
     when: dict[str, tuple[str | int | bool, ...]] = field(default_factory=dict)
     on_failure: tuple[tuple[str, ...], ...] = ()
     cleanup: tuple[tuple[str, ...], ...] = ()
+    forward_args: bool = False
 
 
 @dataclass(frozen=True)

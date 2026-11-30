@@ -52,13 +52,15 @@ def read_project(config: Path, *, allow_providers=False) -> Project:
     download_aliases = {}
     if "sources" in data:
         from ..sources.groups import source_tasks
-        generated = source_tasks(data["sources"], config.parent,
-                                 actions=tuple(a for a in ("clone", "update") if a not in backend_actions))
+        source_actions = tuple(a for a in ("clone", "update") if a not in backend_actions)
+        if module_tasks and "clone" in backend_actions and "download" not in backend_actions:
+            source_actions += ("download",)
+        generated = source_tasks(data["sources"], config.parent, actions=source_actions)
         duplicates = set(tasks) & set(generated)
         if duplicates:
             raise DevtoolError("source-generated tasks conflict with explicit tasks: " + ", ".join(sorted(duplicates)))
         tasks.update({key:replace(task,env={**global_env,**task.env}) for key,task in generated.items()})
-        if module_tasks:
+        if module_tasks and "download" not in backend_actions:
             download_aliases = {"download." + key.removeprefix("clone."): key
                                 for key in generated if key.startswith("clone.")}
     if not tasks:

@@ -12,3 +12,7 @@ build_commands = [["make", "-j8"]]
 clean_commands = [["make", "clean"]]
 test_commands = [["make", "test"]]
 deploy_commands = [["docker", "compose", "up", "-d"]]
+
+# Optional image dependency; explicitly download with devtool download builder.
+[tasks.builder]
+source = { type = "docker", url = "registry.example.invalid/team/builder:1", platform = "linux/amd64", default = false }
