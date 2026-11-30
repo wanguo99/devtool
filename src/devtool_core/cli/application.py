@@ -41,10 +41,10 @@ test = ["python3", "-c", "print('devtool ready')"]
     print(destination)
 
 
-def project_context(args, allow_adhoc=False):
+def project_context(args, allow_adhoc=False, direct=False):
     try:
         config = find_config(args.project)
-        return read_identity(config) if allow_adhoc else read_project(config, allow_providers=args.allow_providers)
+        return read_identity(config, include_transfer_history=direct) if allow_adhoc else read_project(config, allow_providers=args.allow_providers)
     except ConfigNotFound:
         if not allow_adhoc:
             raise
@@ -62,8 +62,14 @@ def direct_plan(project, args):
         raise DevtoolError("exec requires -- COMMAND [ARG ...]")
     if args.timeout is not None and args.timeout < 1:
         raise DevtoolError("exec timeout must be positive")
-    step = Step("exec", 1, tuple(argv), project.root, timeout=args.timeout)
-    return Plan(project.name, project.root, "exec", ("exec",), (step,), {}, ("project",))
+    info = {}
+    if project.transfer_history.enabled:
+        from ..runtime.rsync import prepare_rsync
+        argv, info = prepare_rsync(tuple(argv))
+    step = Step("exec", 1, tuple(argv), project.root, env={"LC_ALL": "C"} if info else {},
+                timeout=args.timeout, transfer_info=info)
+    return Plan(project.name, project.root, "exec", ("exec",), (step,), {}, ("project",),
+                transfer_history=project.transfer_history)
 
 
 def finish_plan(plan, *, display=False, check=False, json_output=False):
@@ -146,7 +152,7 @@ def main(argv=None):
             init_project(args.project, args.name)
             return 0
         action = args.planned if args.command == "plan" else args.command
-        project = preloaded or project_context(args, allow_adhoc=action in ("exec","history","show"))
+        project = preloaded or project_context(args, allow_adhoc=action in ("exec","history","show"), direct=action=="exec")
         if args.command in ("history", "show"):
             store = StateStore(state_directory(project.name, project.root))
             data = store.history(args.limit) if args.command == "history" else store.read(args.operation)

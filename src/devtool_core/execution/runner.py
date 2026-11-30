@@ -33,19 +33,43 @@ def execute(plan: Plan, *, state_root: Path | None = None, log_limit=LOG_LIMIT, 
         print(f"[devtool] operation {record['id']}", file=sys.stderr, flush=True)
         code = 0
         current = None
+        capture = None
+        current_step = None
+        def save_transfer():
+            if capture is None:
+                return
+            from .transfer_history import append_records, records_for_step
+            try:
+                entries = records_for_step(plan, current_step, record["id"], current, capture)
+                if entries:
+                    append_records(plan.transfer_history.path, plan.transfer_history.max_records,
+                                   redactor.data(entries))
+            except (OSError, ValueError, OverflowError, RecursionError) as exc:
+                # Accounting must not turn a completed deployment into a failed
+                # operation that the caller might accidentally run again.
+                current["transfer_history_error"] = redactor.text(str(exc))
+                print("[devtool] transfer history: " + current["transfer_history_error"],
+                      file=sys.stderr, flush=True)
         steps_by_task = {}
         for step in plan.steps:
             steps_by_task.setdefault(step.task, []).append(step)
         def logged(step,phase="command"):
-            nonlocal current
+            nonlocal current, capture, current_step
             label=f"{len(record['steps'])+1:03d}-{step.task}-{phase}-{step.index}.log"
             current={"task":step.task,"index":step.index,"phase":phase,"status":"RUNNING","started_at":now(),"log":label}
+            current_step = step
+            capture = None
+            if plan.transfer_history.enabled:
+                from .transfer_history import RsyncReports
+                capture = RsyncReports(plan.transfer_history.max_records, step.transfer_info)
             record["steps"].append(current);store.save(record)
             print(redactor.text(f"[{step.task}:{phase}:{step.index}] {shlex.join(step.argv)}"),file=sys.stderr,flush=True)
             fd=os.open(directory/label,os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600)
             with os.fdopen(fd,"w",encoding="utf-8") as stream:
-                result,truncated=run_step(step,stream,redactor,log_limit,sys.stderr if json_output else None)
+                result,truncated=run_step(step,stream,redactor,log_limit,sys.stderr if json_output else None,
+                                          observer=capture.line if capture is not None else None)
             current.update(status="SUCCEEDED" if result==0 else "FAILED",exit_code=result,finished_at=now(),log_truncated=truncated)
+            save_transfer()
             store.save(record);current=None
             if step.target_kind=="ssh" and result==255:
                 raise UnknownOutcome("SSH connection failed or was lost; inspect the target before retrying")
@@ -112,6 +136,7 @@ def execute(plan: Plan, *, state_root: Path | None = None, log_limit=LOG_LIMIT, 
         finally:
             if current and current["status"] == "RUNNING":
                 current.update(status=record["status"], exit_code=code, finished_at=now())
+                save_transfer()
             record.update(exit_code=code, finished_at=now())
             store.save(record)
         if code:

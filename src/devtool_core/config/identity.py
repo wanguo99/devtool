@@ -7,6 +7,7 @@ from pathlib import Path
 
 from ..model import DevtoolError, Project, identifier
 from .schema import fields
+from .transfer_history import parse_transfer_history
 
 CONFIG = "devtool.toml"
 
@@ -46,9 +47,13 @@ def configuration_name(data: dict, config: Path) -> str:
     return identifier(info.get("name", project_name(config.parent)), "project name")
 
 
-def read_identity(config: Path) -> Project:
+def read_identity(config: Path, *, include_transfer_history=False) -> Project:
     """Read only the project identity; history and direct commands need no providers."""
     config = config.resolve()
     with config.open("rb") as stream:
         data = tomllib.load(stream)
-    return Project(configuration_name(data, config), config.parent, {}, {}, {})
+    project = Project(configuration_name(data, config), config.parent, {}, {}, {})
+    if include_transfer_history:
+        from dataclasses import replace
+        project = replace(project, transfer_history=parse_transfer_history(data, config.parent))
+    return project

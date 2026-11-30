@@ -38,7 +38,7 @@ dist/                           Generated wheel/executables (not source-controll
 | `model.py` | Configuration/plan data contracts, shared validation primitives | IO, CLI, external processes |
 | `config/` | Find TOML; validate identity, parameters, targets, commands, tasks; enable reviewed providers; assemble the task graph | Running commands or preparing releases |
 | `planning/` | Topological ordering, per-plan parameter resolution and template rendering, argument vectors, artifact paths, conditional steps | Command execution; SSH connections |
-| `execution/` | Preflight, task sequence, process groups, bounded redacted logs, resource locks, recovery and persisted outcomes | Project deployment policy and transfer protocol implementations |
+| `execution/` | Preflight, task sequence, process groups, bounded redacted logs, resource locks, recovery, persisted outcomes and optional transfer-history journal | Project deployment policy and transfer protocol implementations |
 | `runtime/` | Source/frozen helper commands, subprocess environment, SSH and Docker command adapters | Task graph, record lifecycle, archive formats |
 | `artifacts/` | File/tree identities, portable directory archives, verified manifests, pinned cache files, ELF stripping | Remote transport, service activation |
 | `delivery/` | Translate transfer declarations into helper argv; stage and verify rsync files or registry/OCI/offline images | Activation, application migrations or rollback policy |
@@ -71,6 +71,8 @@ flowchart TD
 ```
 
 Arrows represent implementation dependencies or explicit calls, not automatic deployment steps. The runtime has no dependency on the configuration, planning or execution layers. Directory identity and archive validation no longer import the staging transport. Docker image identity is shared at the runtime boundary instead of being implemented by the registry adapter. OCI archive validation/reconstruction is separate from Docker save/load and SSH transfer. Source declarations are distinct from Git execution.
+
+The optional transfer history settings travel through the shared project/plan contracts. Planning annotates explicitly configured transfers and uses the runtime's rsync command adapter for direct client arguments. The execution layer observes rsync reports from the normal process output independently of the bounded log, redacts record metadata, and owns JSON Lines retention, locking and atomic publication. Transport helpers do not depend on the journal or configuration loader; ordinary local-only plans remain independent of delivery adapters.
 
 Local-only projects do not load the remote delivery, Docker, SSH or Git execution modules to produce a plan. Optional features are imported at their explicit boundaries. The architecture regression tests check this in a fresh process and reject upward package dependencies. `[backend]` expands each delegated action into a normal `Task`; the CLI consumes only engine controls and supplies the remaining argv to the existing planner. Delegation does not introduce a second executor or an application-specific adapter inside the engine.
 

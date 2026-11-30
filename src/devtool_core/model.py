@@ -118,6 +118,16 @@ class Target:
 
 
 @dataclass(frozen=True)
+class TransferHistory:
+    enabled: bool = False
+    path: Path = Path(".devtool/transfer-history.jsonl")
+    max_records: int = 1000
+
+    def public(self):
+        return {"enabled": self.enabled, "path": str(self.path), "max_records": self.max_records}
+
+
+@dataclass(frozen=True)
 class Project:
     name: str
     root: Path
@@ -128,6 +138,7 @@ class Project:
     targets: dict[str, Target] = field(default_factory=dict)
     options: dict[str, Option] = field(default_factory=dict)
     backend_actions: tuple[str, ...] = ()
+    transfer_history: TransferHistory = field(default_factory=TransferHistory)
 
 
 @dataclass(frozen=True)
@@ -142,11 +153,15 @@ class Step:
     target: str = "local"
     target_kind: str = "local"
     tools: tuple[str, ...] = ()
+    transfer_info: dict[str, Any] = field(default_factory=dict)
 
     def public(self):
-        return {"task": self.task, "index": self.index, "argv": list(self.argv),
+        value = {"task": self.task, "index": self.index, "argv": list(self.argv),
                 "cwd": str(self.cwd), "env": self.env, "secret_env": self.secret_env,
                 "timeout": self.timeout, "target": self.target, "target_kind": self.target_kind, "tools": list(self.tools)}
+        if self.transfer_info:
+            value["transfer_info"] = self.transfer_info
+        return value
 
 
 @dataclass(frozen=True)
@@ -166,6 +181,7 @@ class Plan:
     required_tools: dict[str, tuple[str, ...]] = field(default_factory=dict)
     recovery_steps: dict[str, tuple[Step, ...]] = field(default_factory=dict)
     cleanup_steps: dict[str, tuple[Step, ...]] = field(default_factory=dict)
+    transfer_history: TransferHistory = field(default_factory=TransferHistory)
 
     def all_steps(self):
         return (*self.steps, *(step for steps in self.recovery_steps.values() for step in steps),
@@ -184,5 +200,7 @@ class Plan:
                 "required_tools": {task: list(tools) for task,tools in self.required_tools.items()},
                 "on_failure": {task: [step.public() for step in steps] for task,steps in self.recovery_steps.items()},
                 "cleanup": {task: [step.public() for step in steps] for task,steps in self.cleanup_steps.items()}}
+        if self.transfer_history.enabled:
+            value["transfer_history"] = self.transfer_history.public()
         value["digest"] = hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
         return value

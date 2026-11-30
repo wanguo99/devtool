@@ -31,6 +31,8 @@ def make_plan(project: Project, requested: str, overrides: dict[str,str] | None=
         raise DevtoolError(f"requested task {requested!r} is disabled by its condition")
     ordered=graph.order((requested,),enabled=lambda task: condition(task.when))
     steps=[];resources=set();artifacts={};required_paths={};verify_manifests={};manifest_outputs={};images={};required_tools={};recovery_steps={};cleanup_steps={}
+    deploy_aliases = {target for alias, target in project.aliases.items()
+                      if alias.split(".", 1)[0] == "deploy"} if project.transfer_history.enabled else set()
 
     def local_output(text):
         relative=Path(render(text));dest=(project.root/relative).resolve()
@@ -47,15 +49,24 @@ def make_plan(project: Project, requested: str, overrides: dict[str,str] | None=
         timeout=spec.timeout or task.timeout
         argv=tuple(render(item) for item in spec.argv)+tuple(extra)
         if not argv[0]: raise DevtoolError(f"empty executable in {task.name}")
+        transfer_info = {}
+        if project.transfer_history.enabled:
+            from ..runtime.rsync import prepare_rsync
+            argv, transfer_info = prepare_rsync(argv)
+            if transfer_info:
+                env["LC_ALL"] = "C"
+            elif target_name == "local" and (task.name.split(".", 1)[0] == "deploy"
+                                           or task.name in deploy_aliases):
+                transfer_info = {"kind": "deployment"}
         if target_name!="local":
             if secrets: raise DevtoolError(f"remote step in {task.name} requires target-side credentials")
             from ..runtime.targets import resolve_target,target_command
             target=resolve_target(project.targets[target_name],render,project.root)
-            return Step(task.name,index,target_command(target,argv,folder,env),project.root,{}, {},timeout,target.name,target.kind,task.tools)
+            return Step(task.name,index,target_command(target,argv,folder,env),project.root,{}, {},timeout,target.name,target.kind,task.tools,transfer_info)
         relative=Path(folder);cwd=(project.root/relative).resolve()
         if relative.is_absolute() or not cwd.is_relative_to(project.root):
             raise DevtoolError(f"task {task.name} cwd escapes the project")
-        return Step(task.name,index,argv,cwd,env,secrets,timeout,tools=task.tools)
+        return Step(task.name,index,argv,cwd,env,secrets,timeout,tools=task.tools,transfer_info=transfer_info)
 
     for task in ordered:
         resources.update(task.resources);index=0
@@ -66,7 +77,18 @@ def make_plan(project: Project, requested: str, overrides: dict[str,str] | None=
             remote_target=resolve_target(project.targets[transfer["target"]],render,project.root) if "target" in transfer else None
             args=transfer_command(transfer,remote_target,render,project.root)
             tools={"rsync":("ssh","rsync"),"registry":("ssh","docker"),"oci-delta":("ssh","rsync","docker")}.get(transfer["kind"],())
-            steps.append(Step(task.name,index,args,project.root,{}, {},task.timeout,remote_target.name if remote_target else "local","transfer",tuple(dict.fromkeys((*tools,*task.tools)))))
+            env={};transfer_info={}
+            if project.transfer_history.enabled and remote_target:
+                kind=transfer["kind"]
+                transfer_info={"kind":kind,"direction":"send" if kind!="registry" else "push-pull"}
+                if "source" in transfer:
+                    transfer_info["sources"] = [render(transfer["source"])]
+                for key in ("destination", "image", "remote_image"):
+                    if key in transfer:
+                        transfer_info[key] = render(transfer[key])
+                if kind in ("rsync","oci-delta"):
+                    env["LC_ALL"]="C"
+            steps.append(Step(task.name,index,args,project.root,env, {},task.timeout,remote_target.name if remote_target else "local","transfer",tuple(dict.fromkeys((*tools,*task.tools))),transfer_info))
         active=[spec for spec in (task.steps or tuple(CommandStep(argv) for argv in task.commands)) if condition(spec.when)]
         extra=forwarded if task.name==requested else ()
         if extra and (len(active)!=1 or any(not isinstance(item,str) or "\0" in item for item in extra)):
@@ -87,4 +109,4 @@ def make_plan(project: Project, requested: str, overrides: dict[str,str] | None=
     return Plan(project.name,project.root,requested,tuple(task.name for task in ordered),tuple(steps),parameters.used,
                 tuple(sorted(resources)),artifacts,required_paths=required_paths,verify_manifests=verify_manifests,
                 manifest_outputs=manifest_outputs,images=images,required_tools=required_tools,
-                recovery_steps=recovery_steps,cleanup_steps=cleanup_steps)
+                recovery_steps=recovery_steps,cleanup_steps=cleanup_steps,transfer_history=project.transfer_history)

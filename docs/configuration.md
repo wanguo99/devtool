@@ -58,6 +58,47 @@ dependencies = ["build.web", "build.server"]
 
 `devtool build web` resolves `build.web`. If no module is supplied, `devtool build` looks for `build.all` (or the configured default module) and then `build`. `devtool task NAME` selects the exact task or alias; `devtool NAME` is the usual shorthand for arbitrary custom operations. Tool-owned commands `init`, `list`, `validate`, `plan`, `task`, `exec`, `history`, `show` and `artifact` take precedence; use `devtool task NAME` if a configured name overlaps one of them.
 
+## Transfer history
+
+```toml
+[transfer_history]
+enabled = true
+path = ".devtool/transfer-history.jsonl"
+max_records = 1000
+```
+
+| Field | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `enabled` | boolean | `false` | Enable the independent transfer journal. |
+| `path` | string | `.devtool/transfer-history.jsonl` | Local file; relative to the configuration directory or an absolute path. |
+| `max_records` | positive integer | `1000` | Keep the newest records, evicting the oldest on each write. |
+
+Only execution creates the journal and its parent directory; `validate`, `plan` and `--check` never write it. The enabled plan shows the settings and known transfer metadata. Existing configurations and plans are unchanged when the feature is disabled. Disabling it stops future writes without deleting the existing file. A smaller retention limit takes effect on the next recorded transfer. Pick a path outside any synchronized/staged tree if you do not want the journal to be copied to a target.
+
+### What is recorded
+
+- A direct rsync client command gets `--stats` and `--no-human-readable` with `LC_ALL=C` for exact counts, including direct commands run using `devtool exec` with a project configuration. With normal rsync syntax, source/destination operands and send/receive/local direction are recorded. These are the requested file or directory names, not a list of every changed file; an unfamiliar option syntax may omit path labels. A local copy is marked `direction: "local"`.
+- Native `rsync` staging and `oci-delta` image staging report their source directory or image, named target, destination and rsync counters. An already-present OCI candidate is marked `measurement: "skipped"` with zero rsync bytes; SSH identity checks are not counted.
+- Any configured command or delegated backend can contribute rsync reports through its normal stdout/stderr. To get exact counters, forward the output of `LC_ALL=C rsync --stats --no-human-readable ...` unchanged. The journal uses the task name (for example `deploy.api`) as the module label when it cannot see the script's inner paths. A complete report with exact `sent ... bytes received ... bytes` counts also works without `--stats`. Quiet/suppressed, localized, abbreviated or missing statistics may be unavailable. Multiple reports in one step create separate entries.
+- Named SSH commands, direct SSH/scp/sftp and Docker push/pull commands, native Registry transfers and tasks named or aliased as `deploy` or `deploy.*` are also recorded if no rsync report is available. Their byte fields are `null` rather than guessed. Devtool cannot measure arbitrary script subprocesses, Docker registry traffic or SSH connection overhead from their exit codes.
+
+Each line is a JSON object. The common fields are `schema` (currently 1), `project`, `operation_id` (links to `devtool show`), `requested`, `task`, `step`, `phase`, `target`, `target_kind`, `kind`, UTC `started_at` / `finished_at`, `status` and `exit_code`. For a measured rsync report, `measurement = "rsync"`, `report_index`, `sent_bytes`, `received_bytes`, `total_bytes` and `dry_run` identify the report. `sources`, `destination`, `direction`, `image` and `remote_image` appear when known. Full statistics can also provide `files_transferred`, `transferred_file_bytes`, `literal_bytes` and `matched_bytes`.
+
+**Byte semantics:** sent/received counters are exact rsync protocol bytes from the perspective of the rsync client (a named remote host for a command run there), including rsync metadata and negotiation, after any rsync compression. They exclude SSH/TCP/IP overhead and other commands' traffic, so they are not a cloud provider's precise billed network usage. An unchanged incremental sync can still exchange protocol bytes. File-size and literal/matched-data statistics are separate measures of logical uncompressed content; never add them to protocol bytes. Rsync dry runs may exchange negotiation bytes without copying files; filter `dry_run == true` when analyzing actual file transfers. When exact counters are unavailable, `measurement = "unavailable"` and missing counters/total are JSON `null`. A failed or timed-out operation may still have observed counters, and a completed rsync report does not imply that subsequent deployment activation succeeded.
+
+The file is written with private permissions using an atomic replacement and a stable sibling `.lock` file so concurrent Devtool writers sharing the path do not lose entries. It retains records in write/completion order. Known secret values are redacted, and command options and environment contents are not copied to this journal. A write error is reported on stderr and in the ordinary operation's step record as `transfer_history_error`; it does not change the command's exit code or trigger a deployment retry. An unexpected existing file is not overwritten.
+
+For example, use jq (an optional analysis tool, not a Devtool dependency) to group measured non-dry-run rsync bytes by module:
+
+```sh
+jq -s 'map(select(.measurement == "rsync" and .dry_run == false))
+       | group_by(.task)
+       | map({task: .[0].task, sent_bytes: (map(.sent_bytes) | add),
+              received_bytes: (map(.received_bytes) | add)})' .devtool/transfer-history.jsonl
+```
+
+The retention window limits this analysis to records still present.
+
 ## Full task settings
 
 Use `[tasks.NAME]` only when a shorthand command is insufficient. Do not define the same name in both `[tasks]` and `[commands]`.

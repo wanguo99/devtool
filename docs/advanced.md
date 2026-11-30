@@ -27,6 +27,8 @@ Plans include a canonical SHA-256 digest. `devtool plan build --check` or `devto
 
 The runner creates private per-operation records and bounded step logs under `${XDG_STATE_HOME:-$HOME/.local/state}/devtool/<project>-<checkout-id>/` (or `DEVTOOL_STATE_HOME` as an absolute base directory). These are not build outputs. Use `devtool history --limit 10` or `devtool show <operation-id>` to inspect the recorded result. A RUNNING record whose owner disappeared is presented as `INTERRUPTED_UNKNOWN`: inspect the actual target before retrying. Linux/POSIX is the initial supported execution platform; the core assumes process groups and advisory file locks.
 
+For deployment and rsync traffic analysis, optionally enable the separate [transfer history journal](configuration.md#transfer-history). It keeps a configurable number of recent JSON Lines records containing rsync counters, task and transfer labels and outcomes. It does not turn artifact sizes into network usage or require all deployments to use a native adapter.
+
 ## Execution targets and staged transfer
 
 Commands are local by default. A task may explicitly choose a named SSH target or an existing Docker container. Target workdirs are absolute, task `cwd` is relative to that workdir. For example:

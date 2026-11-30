@@ -23,7 +23,7 @@ class Timeout(DevtoolError):
 
 
 class BoundedOutput:
-    def __init__(self, stream, redactor: Redactor, limit=LOG_LIMIT, console=None):
+    def __init__(self, stream, redactor: Redactor, limit=LOG_LIMIT, console=None, observer=None):
         self.stream = stream
         self.redactor = redactor
         self.limit = limit
@@ -32,8 +32,11 @@ class BoundedOutput:
         self.truncated = False
         self.pending = bytearray()
         self.discard_line = False
+        self.observer = observer
 
     def line(self, value: str):
+        if self.observer is not None:
+            self.observer(value)
         safe = self.redactor.text(value)
         print(safe, end="", file=self.console, flush=True)
         raw = safe.encode("utf-8", errors="replace")
@@ -95,7 +98,7 @@ def stop_process(process):
         pass
 
 
-def run_step(step: Step, stream, redactor, log_limit, console=None):
+def run_step(step: Step, stream, redactor, log_limit, console=None, observer=None):
     env = resolve_environment(step)
     if not step.cwd.is_dir():
         raise DevtoolError(f"working directory does not exist: {step.cwd}")
@@ -106,7 +109,7 @@ def run_step(step: Step, stream, redactor, log_limit, console=None):
         raise DevtoolError("missing transport tools: " + ", ".join(missing_tools))
     process = subprocess.Popen(step.argv, cwd=step.cwd, env=external_environment(env, executable=step.argv[0]), stdout=subprocess.PIPE,
                                stderr=subprocess.STDOUT, start_new_session=True)
-    output = BoundedOutput(stream, redactor, log_limit, console)
+    output = BoundedOutput(stream, redactor, log_limit, console, observer)
     started = time.monotonic()
     exited = None
     try:

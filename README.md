@@ -101,6 +101,35 @@ A single command can receive additional arguments after `--`, without declaring 
 
 Additional arguments go only to the requested single-command task, not to its dependency tasks. Complex argument workflows can instead use declared parameters. Commands are run from the project root by default.
 
+### Keep a bounded transfer history
+
+Enable an optional journal in the project configuration to analyze deployment and file-transfer activity:
+
+```toml
+[transfer_history]
+enabled = true
+path = ".devtool/transfer-history.jsonl"
+max_records = 1000
+```
+
+| Setting | Default | Purpose |
+| --- | --- | --- |
+| `enabled` | `false` | Enable transfer records without changing ordinary operation history. |
+| `path` | `.devtool/transfer-history.jsonl` | Local journal path, absolute or relative to the project configuration directory. |
+| `max_records` | `1000` | Positive record limit; retain only the newest entries on each write. |
+
+Devtool records the task/module, source or image, destination, target, timestamps, outcome and actual rsync sent/received bytes when available. The journal uses JSON Lines (one JSON object per line), with private permissions and concurrent-writer-safe retention. Disabling it preserves previous entries. `validate`, `plan` and `--check` never write the file.
+
+Direct rsync commands (including `devtool exec -- rsync ...`) and native rsync/OCI transfers are measured automatically. Existing scripts and delegated backends can forward their own exact statistics by running `LC_ALL=C rsync --stats --no-human-readable ...` and passing its output through to Devtool. SSH or deployment operations without observable counters are recorded with unknown byte counts, not inferred from artifact sizes.
+
+The `sent_bytes`, `received_bytes` and `total_bytes` fields measure rsync protocol traffic, including negotiation and metadata, but not SSH/TCP/IP overhead. A no-change incremental sync still exchanges some bytes; dry runs are marked separately. Inspect recent entries with:
+
+```sh
+tail -n 10 .devtool/transfer-history.jsonl
+```
+
+See [transfer history](docs/configuration.md#transfer-history) for the complete record schema, retention behavior and examples for aggregating usage by module.
+
 ## 5. Combine commands into workflows when needed
 
 A command may use a shell-like string, an explicit argument array, or multiple argument arrays. Strings are split into words, **not** evaluated by a shell. For pipelines or redirections, use a project script or explicitly specify `['sh', '-c', '...']` as an argument array.
@@ -140,7 +169,7 @@ Then use `devtool build frontend`, `devtool build backend`, or `devtool build`. 
 | Configuration, command arguments and task dependencies | Named SSH or Docker execution targets |
 | Read-only execution plans and preflight checks | Registry, rsync, OCI and archive transfers |
 | Process execution, output, timeout and exit codes | Python providers for dynamic task definitions |
-| Logs, operation history, resource locks and artifact identities | Declarative Git source groups, verified candidate manifests and ELF strip preparation |
+| Logs, operation history, resource locks and artifact identities | Bounded transfer history, declarative Git source groups, verified candidate manifests and ELF strip preparation |
 
 The core runs independently of the optional targets and transfers. Ordinary project configurations simply call their existing build/deploy scripts, including scripts that already use Docker or SSH. The tool does not own database migrations, release compatibility, application rollback or production policy. [Advanced features](docs/advanced.md) are available for projects that actually need them.
 

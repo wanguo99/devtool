@@ -215,6 +215,19 @@ env={MODE="override"}
         self.assertEqual(project.name, 'demo-project')
         self.assertEqual(make_plan(project, 'doctor').steps[0].argv, ('uname', '-m'))
 
+        selected = selected.replace('# [transfer_history]\n', '[transfer_history]\n').replace(
+            '# enabled = false', 'enabled = true').replace(
+            '# path = ".devtool/transfer-history.jsonl"', 'path = ".devtool/transfer-history.jsonl"').replace(
+            '# max_records = 1000', 'max_records = 1000')
+        self.config.write_text(selected)
+        self.assertEqual(self.call('validate')[0], 0)
+        code, out, err = self.call('plan', 'doctor')
+        self.assertEqual(code, 0, err)
+        history = json.loads(out)['transfer_history']
+        self.assertEqual(history, {'enabled': True, 'path': str(self.root / '.devtool/transfer-history.jsonl'),
+                                   'max_records': 1000})
+        self.assertFalse((self.root / '.devtool').exists())
+
         delegated = content.replace('# [backend]\n', '[backend]\n').replace(
             '# command = ["./scripts/project.sh"]', 'command = ["./scripts/project.sh"]').replace(
             '# actions = ["configure"]', 'actions = ["configure"]')

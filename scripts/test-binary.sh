@@ -36,6 +36,18 @@ TOML
 cat > "$scratch/backend.sh" <<'SH'
 printf '%s\n' "$@" > received.txt
 SH
+cat > "$scratch/transfer.toml" <<'TOML'
+[transfer_history]
+enabled = true
+path = "transfers/history.jsonl"
+max_records = 1
+[commands]
+"deploy.fixture" = ["sh", "transfer.sh"]
+TOML
+cat > "$scratch/transfer.sh" <<'SH'
+printf '%s\n' 'Number of files: 1' 'Total bytes sent: 1234' 'Total bytes received: 42' \
+    'sent 1234 bytes  received 42 bytes  100.00 bytes/sec' 'total size is 1000  speedup is 0.78'
+SH
 docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp -e DEVTOOL_STATE_HOME=/tmp/state \
     --mount "type=bind,source=$scratch,target=/project" --workdir /project debian:bullseye-slim sh -eu -c '
     if command -v python3 >/dev/null; then echo "Test image unexpectedly contains Python" >&2; exit 1; fi
@@ -65,5 +77,15 @@ docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp -e DEVTOO
     ./devtool --project delegated.toml build ran --platform arm64 --jobs 8 --path "with spaces"
     printf "%s\n" build ran --platform arm64 --jobs 8 --path "with spaces" > expected.txt
     cmp received.txt expected.txt
-    echo "No-Python executable, delegated options and internal archive helper: PASS"
+    ./devtool --project transfer.toml validate >/tmp/transfer-config.json
+    ./devtool --project transfer.toml plan deploy fixture >/tmp/transfer-plan.json
+    test ! -e transfers
+    ./devtool --project transfer.toml deploy fixture
+    ./devtool --project transfer.toml deploy fixture
+    test "$(wc -l < transfers/history.jsonl)" -eq 1
+    grep -q '"'"'"task":"deploy.fixture"'"'"' transfers/history.jsonl
+    grep -q '"'"'"sent_bytes":1234'"'"' transfers/history.jsonl
+    grep -q '"'"'"received_bytes":42'"'"' transfers/history.jsonl
+    grep -q '"'"'"total_bytes":1276'"'"' transfers/history.jsonl
+    echo "No-Python executable, delegated options, transfer history and internal archive helper: PASS"
 '

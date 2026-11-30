@@ -1,0 +1,187 @@
+"""Observe rsync reports and keep a bounded, private JSON Lines journal."""
+from __future__ import annotations
+
+from collections import deque
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import tempfile
+
+from ..model import DevtoolError
+
+
+SUMMARY = re.compile(r"sent (\S+) bytes\s+received (\S+) bytes\s+\S+ bytes/sec")
+NUMBER = re.compile(r"(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)")
+FIELDS = {
+    "Total bytes sent": "sent_bytes",
+    "Total bytes received": "received_bytes",
+    "Number of regular files transferred": "files_transferred",
+    "Number of files transferred": "files_transferred",
+    "Total transferred file size": "transferred_file_bytes",
+    "Literal data": "literal_bytes",
+    "Matched data": "matched_bytes",
+}
+
+
+def exact_number(value):
+    # Never pretend that human-rounded K/M/G values are exact byte counts.
+    value = value.removesuffix(" bytes")
+    digits = value.replace(",", "")
+    return int(digits) if len(digits) <= 20 and NUMBER.fullmatch(value) else None
+
+
+class RsyncReports:
+    """Collect complete reports independent of the ordinary log byte limit."""
+    def __init__(self, limit, info):
+        self.reports = deque(maxlen=limit)
+        self.info = info
+        self.stats = None
+        self.summary = False
+        self.already_present = False
+        self.count = 0
+
+    def commit(self, dry_run=None):
+        if self.stats is not None and (self.summary or
+                {"sent_bytes", "received_bytes"} <= self.stats.keys()):
+            totals = self.stats
+            sent, received = totals.get("sent_bytes"), totals.get("received_bytes")
+            exact = sent is not None and received is not None
+            self.count += 1
+            self.reports.append({
+                **totals, "sent_bytes": sent, "received_bytes": received,
+                "total_bytes": sent + received if exact else None,
+                "measurement": "rsync" if exact else "unavailable",
+                "report_index": self.count,
+                "dry_run": self.info.get("dry_run") if dry_run is None else dry_run,
+            })
+        self.stats = None
+        self.summary = False
+
+    def line(self, line):
+        line = line.strip()
+        if self.summary:
+            if line.startswith("total size is "):
+                self.commit("(DRY RUN)" in line or self.info.get("dry_run") is True)
+                return
+            self.commit()
+        if line.startswith("Number of files: "):
+            self.commit()
+            self.stats = {}
+        elif self.stats is not None:
+            key, _, value = line.partition(": ")
+            if key in FIELDS:
+                self.stats[FIELDS[key]] = exact_number(value)
+        match = SUMMARY.fullmatch(line)
+        if match:
+            if self.stats is None:
+                self.stats = {}
+            for key, value in zip(("sent_bytes", "received_bytes"), match.groups()):
+                if self.stats.get(key) is None:
+                    self.stats[key] = exact_number(value)
+            self.summary = True
+        if self.info.get("kind") == "oci-delta" and line.startswith("{"):
+            try:
+                report = json.loads(line)
+            except (ValueError, RecursionError):
+                return
+            if (isinstance(report, dict) and report.get("transport") == "oci-delta"
+                    and report.get("already_present") is True
+                    and report.get("image") == self.info.get("image")):
+                self.already_present = True
+
+    def finish(self):
+        self.commit()
+        return self.reports
+
+
+def relevant(step):
+    # No business arguments are parsed for project scripts or delegated actions.
+    action = step.task.split(".", 1)[0]
+    command = Path(step.argv[0]).name
+    return (bool(step.transfer_info) or step.target_kind == "ssh"
+            or command in ("ssh", "scp", "sftp")
+            or (command == "docker" and len(step.argv) > 1 and step.argv[1] in ("push", "pull"))
+            or (action == "deploy" and step.target_kind != "transfer"))
+
+
+def records_for_step(plan, step, operation, current, capture):
+    reports = capture.finish()
+    if not reports and not relevant(step):
+        return []
+    command = Path(step.argv[0]).name
+    default_kind = ("ssh" if step.target_kind == "ssh" else
+                    command if command in ("ssh", "scp", "sftp") else "command")
+    kind = step.transfer_info.get("kind", default_kind)
+    if reports:
+        if kind in ("command", "deployment", "ssh"):
+            kind = "rsync"
+    else:
+        skipped = capture.already_present and current["status"] == "SUCCEEDED"
+        reports = [{
+            "measurement": "skipped" if skipped else "unavailable",
+            "sent_bytes": 0 if skipped else None,
+            "received_bytes": 0 if skipped else None,
+            "total_bytes": 0 if skipped else None,
+            "dry_run": step.transfer_info.get("dry_run"),
+        }]
+    status = current["status"]
+    if step.target_kind == "ssh" and current["exit_code"] == 255:
+        status = "INTERRUPTED_UNKNOWN"
+    return [{
+        "schema": 1, "project": plan.project, "operation_id": operation,
+        "requested": plan.requested, "task": step.task, "step": step.index,
+        "phase": current["phase"], "target": step.target, "target_kind": step.target_kind,
+        "started_at": current["started_at"], "finished_at": current["finished_at"],
+        "status": status, "exit_code": current["exit_code"],
+        **step.transfer_info, "kind": kind,
+        **report,
+    } for report in reports]
+
+
+def open_owned(path, flags):
+    fd = os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid():
+            raise DevtoolError("transfer history and lock must be owned regular files")
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def append_records(path, limit, records):
+    """Serialize writers on a stable sidecar; publish only complete journals."""
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    lock = path.with_name(path.name + ".lock")
+    with os.fdopen(open_owned(lock, os.O_RDWR | os.O_CREAT), "a+") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        recent = deque(maxlen=limit)
+        try:
+            fd = open_owned(path, os.O_RDONLY)
+        except FileNotFoundError:
+            pass
+        else:
+            with os.fdopen(fd, encoding="utf-8") as stream:
+                for line in stream:
+                    item = json.loads(line)
+                    if (not isinstance(item, dict) or item.get("schema") != 1
+                            or not isinstance(item.get("operation_id"), str)
+                            or not isinstance(item.get("measurement"), str)):
+                        raise DevtoolError("not a transfer history record; existing file left unchanged")
+                    recent.append(item)
+        recent.extend(records)
+        fd, temporary = tempfile.mkstemp(prefix=".transfer-history-", dir=path.parent)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                for item in recent:
+                    stream.write(json.dumps(item, ensure_ascii=False, separators=(",", ":")) + "\n")
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary, path)
+        finally:
+            if os.path.exists(temporary):
+                os.unlink(temporary)

@@ -20,6 +20,17 @@
 # module = "all"                 # default: all
 # env = {}                       # default: empty; non-secret environment
 
+# TRANSFER HISTORY — optional local JSON Lines journal for analysis.
+# The latest max_records entries are retained; choose a file outside any tree
+# you synchronize. Relative paths are resolved from the project directory.
+# [transfer_history]
+# enabled = false                # default: false (no journal)
+# path = ".devtool/transfer-history.jsonl" # default path
+# max_records = 1000              # default: 1000; positive integer
+# Enable the switch to record rsync protocol byte counts and remote operations.
+# Deployment scripts/backends should forward exact rsync statistics:
+# Example shell command: LC_ALL=C rsync --stats --no-human-readable ...
+
 # COMMANDS — no default project actions. Uncomment the table header once and
 # only the individual actions you need; edit the illustrative script paths.
 # Commands are argv arrays (or shell-like strings), not implicit shell code.
