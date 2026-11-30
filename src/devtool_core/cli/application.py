@@ -8,14 +8,13 @@ from pathlib import Path
 import sys
 
 from ..config import CONFIG, ConfigNotFound, find_config, read_project, read_identity, project_name
-from ..config.document import read_document
 from ..model import DevtoolError, Project, Plan, Step, identifier, ID
 from ..planning.planner import action_task, make_plan
 from ..execution.runner import execute
 from ..execution.preflight import inspect_plan
 from ..execution.state import StateStore, state_directory
 from ..execution.secrets import secret_values
-from .arguments import ACTIONS, CORE_COMMANDS, command_index, selected_action, parser, overrides, backend_arguments
+from .arguments import ACTIONS, CORE_COMMANDS, command_index, selected_action, parser, overrides, forwarded_arguments
 
 
 def init_project(path: str | None, name: str | None):
@@ -115,33 +114,10 @@ def main(argv=None):
             prefix=prefix_parser.parse_args(argv[:command_index(argv)])
             if "--help" not in argv and "-h" not in argv:
                 preloaded=project_context(prefix)
-            elif action != "task":
-                # Ordinary help must work without a project or provider execution.
-                # A configured backend owns its own action-specific help.
-                try:
-                    config = find_config(prefix.project)
-                    raw = read_document(config)
-                    backend = raw.get("backend", {})
-                    actions = backend.get("actions", []) if isinstance(backend, dict) else []
-                    if isinstance(actions, list) and action in actions and not raw.get("providers"):
-                        preloaded = read_project(config)
-                except (ConfigNotFound, json.JSONDecodeError):
-                    pass
-        if preloaded and action in preloaded.backend_actions:
-            outer_index = command_index(argv)
-            planned = argv[outer_index] == "plan"
-            controls, backend = backend_arguments(argv[outer_index + 1 + int(planned):])
-            arguments = (*backend, *forwarded)
-            if arguments and arguments[0] in preloaded.disabled_tasks:
-                raise DevtoolError(f"task {arguments[0]!r} is disabled")
-            plan = make_plan(preloaded, action, overrides(controls.overrides),
-                             forwarded=arguments)
-            return finish_plan(plan, display=planned or controls.dry_run,
-                               check=controls.check, json_output=controls.json)
         if preloaded and any(task.forward_args for task in preloaded.tasks.values()) and action not in CORE_COMMANDS:
             outer_index = command_index(argv)
             planned = argv[outer_index] == "plan"
-            controls, business = backend_arguments(argv[outer_index + 1 + int(planned):])
+            controls, business = forwarded_arguments(argv[outer_index + 1 + int(planned):])
             # Engine controls can precede the selection. Business flags are
             # opaque; an explicit module (if any) precedes those flags.
             selected = business[0] if business and not business[0].startswith("-") else None

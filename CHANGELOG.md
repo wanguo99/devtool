@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Remove alternate source checkout aliases, legacy backend delegation, and the generated clone compatibility entry. Native source tasks are download/update only, with exactly one canonical checkout path per Git source. Ordinary scripted recipes and explicitly defined task shortcuts remain available.
+
+- Clarify the minimal integration boundary: direct commands for simple operations and independent project-owned scripts for complex operations; no project-wide dispatcher or exhaustive declarative workflow required. Cover mixed direct make/clean and scripted deployment in the native module regression tests.
+
 - Add generic declarative file-presence, fallback, value-map and shell-word defaults, excluded-value conditions and a per-step rsync module label. Configured workflows can select platform/parameter variants without a project task dispatcher; command argv remain explicit and plans read-only. Remove application-specific compatibility examples and integration harnesses from the shared tool; generic fixtures remain.
 
 - Unify Git and Docker source declarations in named `tasks` objects and remove the top-level source catalog. Add task-level `status` for disabled/active selection, listing and dependency validation; `source_dependencies` references other enabled downloadable tasks transitively. Keep intentionally opt-in tasks distinct from disabled tasks.

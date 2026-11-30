@@ -7,7 +7,7 @@ from .. import __version__
 from ..model import DevtoolError
 
 
-ACTIONS = ("download", "clone", "update", "doctor", "build", "clean", "test", "deploy", "start", "run", "stop",
+ACTIONS = ("download", "update", "doctor", "build", "clean", "test", "deploy", "start", "run", "stop",
            "status", "logs", "rollback", "export", "import")
 
 
@@ -100,7 +100,7 @@ def overrides(items: list[str]):
     return values
 
 
-def backend_arguments(argv):
+def forwarded_arguments(argv):
     """Consume only engine controls; leave application arguments in their order."""
     controls = argparse.ArgumentParser(prog="devtool", add_help=False, allow_abbrev=False)
     task_arguments(controls)

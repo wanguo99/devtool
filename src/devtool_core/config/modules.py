@@ -9,7 +9,7 @@ from .tasks import environment
 
 
 OPERATIONS = ("build", "clean", "deploy", "test", "start", "stop", "status", "logs")
-SOURCE_FIELDS = {"type", "url", "path", "branch", "revision", "submodules", "groups", "default", "aliases", "platform"}
+SOURCE_FIELDS = {"type", "url", "path", "branch", "revision", "submodules", "groups", "default", "platform"}
 OPERATION_FIELDS = {*OPERATIONS, *(operation + "_commands" for operation in OPERATIONS)}
 MODULE_FIELDS = {"source", "source_dependencies", "groups", "default", *OPERATION_FIELDS}
 
@@ -42,8 +42,8 @@ def expand_module_tasks(data: dict) -> tuple[dict, dict, tuple[str, ...]]:
     commands = mapping(data.get("commands", {}), "commands")
     explicit = set(tasks) | set(commands)
     reserved = {key for name in disabled for key in
-                (name, *(f"{operation}.{name}" for operation in (*OPERATIONS, "download", "clone", "update")),
-                 *(f"source.{operation}.{name}" for operation in ("download", "clone", "update")))}
+                (name, *(f"{operation}.{name}" for operation in (*OPERATIONS, "download", "update")),
+                 *(f"source.{operation}.{name}" for operation in ("download", "update")))}
     if reserved & (explicit | set(mapping(data.get("aliases", {}), "aliases"))):
         raise DevtoolError("explicit task/alias conflicts with a disabled task")
     aggregates = {}
@@ -92,7 +92,7 @@ def expand_module_tasks(data: dict) -> tuple[dict, dict, tuple[str, ...]]:
             if kind == "git":
                 sources[name]["path"] = path
             refs = (name, *refs)
-        elif any(key in source for key in ("type", "branch", "revision", "submodules", "aliases", "platform")):
+        elif any(key in source for key in ("type", "branch", "revision", "submodules", "platform")):
             raise DevtoolError(f"{label}.source requires url for Git/Docker options")
         references.append((name, included, groups, refs))
 

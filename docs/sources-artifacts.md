@@ -35,9 +35,9 @@ These built-in operations are available in the same executable. They are optiona
 }
 ```
 
-`devtool clone` clones missing default sources. `devtool clone web` selects a group, and `devtool clone legacy` explicitly selects the omitted component. Each source name is also a selection group. Existing repos must match their configured origin; clone skips them, update fetches origin without changing HEAD or merging. A new clone is prepared in a temporary sibling directory and published only after successful preparation. An explicitly pinned commit uses a detached checkout on the **new clone**; an existing checkout is never automatically moved to that revision. Submodule initialization is opt-in and fills only missing submodules; initialized submodule checkouts and edits are preserved. No implicit upstream remote, push, reset, or cleanup is performed. Paths must be fixed, non-overlapping project-relative locations; URLs may not embed HTTP credentials. Supply access through normal Git credential helpers or SSH configuration. Use project-specific scripts for unusual repository layouts or strict mirror remapping policies.
+`devtool download` clones missing default sources. `devtool download web` selects a group, and `devtool download legacy` explicitly selects the omitted component. Each source name is also a selection group. Existing repos must match their configured origin; clone skips them, update fetches origin without changing HEAD or merging. A new clone is prepared in a temporary sibling directory and published only after successful preparation. An explicitly pinned commit uses a detached checkout on the **new clone**; an existing checkout is never automatically moved to that revision. Submodule initialization is opt-in and fills only missing submodules; initialized submodule checkouts and edits are preserved. No implicit upstream remote, push, reset, or cleanup is performed. Paths must be fixed, non-overlapping project-relative locations; URLs may not embed HTTP credentials. Supply access through normal Git credential helpers or SSH configuration. Use project-specific scripts for unusual repository layouts or strict mirror remapping policies.
 
-The default downloader type is `git`, which can also be specified explicitly. Optional `aliases = ["source/legacy-name"]` declares alternative checkout locations; an existing physical checkout at any declared location stays in place, and missing aliases are created as relative symbolic links. Multiple physical locations, unlisted link targets, overlapping paths and symlinked parents are rejected. Plans never create links.
+The default downloader type is `git`, which can also be specified explicitly. Each source has exactly one checkout path. Symlinks and overlapping source paths are rejected; plans do not create directories or links.
 
 For container image dependencies use the Docker downloader:
 
@@ -57,11 +57,9 @@ For container image dependencies use the Docker downloader:
 }
 ```
 
-The Docker type requires an explicit tag or `@sha256:<digest>` and does not accept Git-only fields. Both clone/download and update execute `docker pull [--platform PLATFORM] IMAGE`; Docker manages image caching and authentication. No checkout path, container startup or image build is inferred. Git and Docker can share a group. A module-oriented configuration exposes the same catalog through `download`.
+The Docker type requires an explicit tag or `@sha256:<digest>` and does not accept Git-only fields. Both download and update execute `docker pull [--platform PLATFORM] IMAGE`; Docker manages image caching and authentication. No checkout path, container startup or image build is inferred. Git and Docker can share a group. A module-oriented configuration exposes the same catalog through `download`.
 
-The task source objects generate `clone.<group>`/`update.<group>` and per-source internal tasks, which participate in ordinary task dependencies and plans. Do not define competing task names for the same groups. Git and Docker are required only for their respective source tasks, not to run Devtool itself.
-
-Alternatively, if `[backend].actions` includes `clone` or `update`, the engine validates the catalog but leaves that action to the project backend. This enables a single configuration file for projects with additional source preparation policies. Module-oriented configurations can still use native download when clone is delegated. Without delegation, a simple `url` and optional `branch` are sufficient; `revision` is not required.
+The task source objects generate `download.<group>`/`update.<group>` and per-source internal tasks, which participate in ordinary task dependencies and plans. Do not define competing task names for the same groups. Git and Docker are required only for their respective source tasks, not to run Devtool itself.
 
 ## Input and artifact contracts
 

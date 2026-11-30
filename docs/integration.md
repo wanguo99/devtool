@@ -30,7 +30,7 @@ Run the common tool, not the legacy repository-local launcher:
 /path/to/common/devtool --project . check-build
 ```
 
-For a platform-dependent old CLI, simply pass through options, for example `/path/to/common/devtool --project . build -- --platform arm64`. If the project needs defaults and validation for common flags, it can declare parameters instead. Keep each project's actual semantics: fetching source (`update` in some projects) and updating running services (`update` in others) are not interchangeable. If desired, map the old action name to a canonical task through `[aliases]`.
+For a platform-dependent old CLI, simply pass through options, for example `/path/to/common/devtool --project . build -- --platform arm64`. If the project needs defaults and validation for common flags, it can declare parameters instead. Keep each project's actual semantics: fetching source (`update` in some projects) and updating running services (`update` in others) are not interchangeable.
 
 ## 2. Choose task/transport boundaries
 
@@ -58,14 +58,3 @@ exec /path/to/common/devtool --project "$root" "$@"
 Before switching, replace any task that calls `./devtool` with the retained legacy package/script or concrete build command. Keep the original CLI/flag contracts where useful. Pin the shared tool to a tested version in the project or CI environment; update independently from product releases.
 
 ## Read-only bridge example
-
-This repository contains `examples/bridge/devtool.json` for checking an existing CLI without changing its source tree:
-
-```sh
-./devtool --project examples/bridge doctor compat --set project_dir=/absolute/project
-./devtool --project examples/bridge task preview-build --set project_dir=/absolute/project
-./devtool --project examples/bridge task preview-cross-build \
-    --set project_dir=/absolute/project --set platform=arm64
-```
-
-The second and third commands require the legacy tool to support its own read-only `plan` action and the chosen platform argument. They run no build/deployment commands. This repository's implementation has been validated against three existing local CLI entry points and two existing CLI plan implementations; the platform-sensitive plan requires an explicit supported platform. Their tracked and untracked checkout status was unchanged. No legacy application code or private host configuration is included here, and operational migration/production deployment remains a separate project acceptance activity.

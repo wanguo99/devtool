@@ -14,19 +14,50 @@
     "max_records": 1000
   },
   "commands": {
-    "doctor": ["uname", "-m"],
-    "clone": ["./scripts/sources.sh", "clone"],
-    "update": ["./scripts/sources.sh", "update"],
-    "build": ["./scripts/build.sh"],
-    "test": ["./scripts/test.sh"],
-    "deploy": ["./scripts/deploy.sh"],
-    "start": ["./scripts/service.sh", "start"],
-    "stop": ["./scripts/service.sh", "stop"],
-    "status": ["./scripts/service.sh", "status"],
-    "logs": ["./scripts/service.sh", "logs"],
-    "build.web": ["pnpm", "build"],
-    "test.web": ["pnpm", "check"],
-    "backup": ["./scripts/backup.sh"]
+    "doctor": [
+      "uname",
+      "-m"
+    ],
+    "update": [
+      "./scripts/sources.sh",
+      "update"
+    ],
+    "build": [
+      "./scripts/build.sh"
+    ],
+    "test": [
+      "./scripts/test.sh"
+    ],
+    "deploy": [
+      "./scripts/deploy.sh"
+    ],
+    "start": [
+      "./scripts/service.sh",
+      "start"
+    ],
+    "stop": [
+      "./scripts/service.sh",
+      "stop"
+    ],
+    "status": [
+      "./scripts/service.sh",
+      "status"
+    ],
+    "logs": [
+      "./scripts/service.sh",
+      "logs"
+    ],
+    "build.web": [
+      "pnpm",
+      "build"
+    ],
+    "test.web": [
+      "pnpm",
+      "check"
+    ],
+    "backup": [
+      "./scripts/backup.sh"
+    ]
   },
   "tasks": {
     "module-demo": {
@@ -34,17 +65,30 @@
         "url": "https://example.invalid/team/module-demo.git",
         "path": "source/module-demo",
         "branch": "main",
-        "groups": ["modules-demo"]
+        "groups": [
+          "modules-demo"
+        ]
       },
       "default": true,
       "build_commands": [
-        ["make", "-j8"]
+        [
+          "make",
+          "-j8"
+        ]
       ],
       "clean_commands": [
-        ["make", "clean"]
+        [
+          "make",
+          "clean"
+        ]
       ],
       "deploy_commands": [
-        ["docker", "compose", "up", "-d"]
+        [
+          "docker",
+          "compose",
+          "up",
+          "-d"
+        ]
       ]
     },
     "builder-demo": {
@@ -59,17 +103,27 @@
       "description": "Build an application candidate",
       "dependencies": [],
       "commands": [
-        ["./scripts/build.sh", "--profile", "{{profile}}", "--jobs", "{{jobs}}"]
+        [
+          "./scripts/build.sh",
+          "--profile",
+          "{{profile}}",
+          "--jobs",
+          "{{jobs}}"
+        ]
       ],
       "cwd": ".",
       "target": "local",
       "env": {},
       "secret_env": {},
       "timeout": 3600,
-      "resources": ["project"],
+      "resources": [
+        "project"
+      ],
       "requires": [],
       "tools": [],
-      "artifacts": ["dist/app"],
+      "artifacts": [
+        "dist/app"
+      ],
       "images": [],
       "manifest": "dist/manifests/app.json",
       "verify_manifests": [],
@@ -79,7 +133,9 @@
       "cleanup": []
     },
     "build.all": {
-      "dependencies": ["build.app"]
+      "dependencies": [
+        "build.app"
+      ]
     },
     "stage.files": {
       "transfers": [
@@ -92,30 +148,48 @@
       ]
     },
     "deploy.remote": {
-      "dependencies": ["stage.files"],
+      "dependencies": [
+        "stage.files"
+      ],
       "target": "lab",
       "commands": [
-        ["./scripts/deploy.sh", "staging/app"]
+        [
+          "./scripts/deploy.sh",
+          "staging/app"
+        ]
       ]
     },
     "status.remote": {
       "target": "lab",
       "commands": [
-        ["docker", "compose", "ps"]
+        [
+          "docker",
+          "compose",
+          "ps"
+        ]
       ],
       "resources": []
     },
     "logs.remote": {
       "target": "lab",
       "commands": [
-        ["docker", "compose", "logs", "--tail", "100"]
+        [
+          "docker",
+          "compose",
+          "logs",
+          "--tail",
+          "100"
+        ]
       ],
       "resources": []
     },
     "status.container": {
       "target": "builder",
       "commands": [
-        ["uname", "-m"]
+        [
+          "uname",
+          "-m"
+        ]
       ],
       "resources": []
     },
@@ -157,7 +231,10 @@
       ]
     },
     "candidate": {
-      "dependencies": ["test", "build.all"]
+      "dependencies": [
+        "test",
+        "build.all"
+      ]
     },
     "component": {
       "source": {
@@ -165,7 +242,9 @@
         "url": "https://example.invalid/team/component.git",
         "path": "source/component",
         "branch": "",
-        "groups": ["dependencies"],
+        "groups": [
+          "dependencies"
+        ],
         "default": true,
         "submodules": false
       }
@@ -177,15 +256,14 @@
       }
     }
   },
-  "backend": {
-    "command": ["./scripts/project.sh"],
-    "actions": ["configure"]
-  },
   "parameters": {
     "profile": {
       "type": "string",
       "default": "release",
-      "choices": ["release", "debug"]
+      "choices": [
+        "release",
+        "debug"
+      ]
     },
     "jobs": {
       "type": "integer",

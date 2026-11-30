@@ -6,11 +6,12 @@ import re
 
 from ..model import DevtoolError, Task, identifier, strings, text
 from ..runtime import helper_command
-from .paths import SHA, source_layout
+from .paths import SHA, source_path
 
 
-def source_tasks(raw, root: Path, *, actions=("clone", "update")):
+def source_tasks(raw, root: Path):
     """Translate source declarations into ordinary engine tasks, not a second runner."""
+    actions = ("download", "update")
     if not isinstance(raw, dict):
         raise DevtoolError("sources must be a table")
     generated = {}
@@ -27,17 +28,15 @@ def source_tasks(raw, root: Path, *, actions=("clone", "update")):
         if type(included) is not bool:
             raise DevtoolError(f"source {name} default must be boolean")
         if kind == "git":
-            if set(item) - (common | {"path", "branch", "revision", "submodules", "aliases"}):
+            if set(item) - (common | {"path", "branch", "revision", "submodules"}):
                 raise DevtoolError(f"invalid Git source {name}")
             path = text(item.get("path", "source/" + name), f"sources.{name}.path")
-            aliases = strings(item.get("aliases", []), f"sources.{name}.aliases")
-            if any("{{" in location for location in (path, *aliases)):
+            if "{{" in path:
                 raise DevtoolError("source checkout paths must be fixed to prevent overlapping destinations")
-            locations, _ = source_layout(root, path, aliases, check_layout=bool(actions))
-            for destination in locations:
-                if any(destination == previous or destination.is_relative_to(previous) or previous.is_relative_to(destination) for previous in paths):
-                    raise DevtoolError("source checkout paths overlap")
-                paths.add(destination)
+            destination = source_path(root, path)
+            if any(destination == previous or destination.is_relative_to(previous) or previous.is_relative_to(destination) for previous in paths):
+                raise DevtoolError("source checkout paths overlap")
+            paths.add(destination)
             if re.match(r"https?://[^/]+@",url,re.I):
                 raise DevtoolError("do not embed credentials in source URLs")
             branch, revision = item.get("branch", ""), item.get("revision", "")
@@ -81,8 +80,6 @@ def source_tasks(raw, root: Path, *, actions=("clone", "update")):
                     command += ["--revision", revision]
                 if submodules:
                     command.append("--submodules")
-                for alias in aliases:
-                    command += ["--alias", alias]
             else:
                 command = ["docker", "pull"]
                 if platform:

@@ -3,6 +3,7 @@ import contextlib
 import io
 import json
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -84,6 +85,34 @@ class ModuleTasks(unittest.TestCase):
         self.assertFalse((self.root / "web").exists())
         self.assertEqual(self.call("validate")[0], 0)
 
+    @unittest.skipUnless(shutil.which("make") and shutil.which("bash"), "make and bash required")
+    def test_direct_make_and_independent_deployment_script(self):
+        component = self.root / "service"
+        component.mkdir()
+        (component / "Makefile").write_text("all:\n\t@touch built\nclean:\n\t@rm -f built\n")
+        scripts = component / "scripts"
+        scripts.mkdir()
+        (scripts / "deploy.sh").write_text('#!/bin/bash\nprintf "%s" "$1" > deployed\n')
+        self.load({"tasks": {"service": {
+            "source": {"path": "service"},
+            "build_commands": [["make"]],
+            "clean_commands": [["make", "clean"]],
+            "deploy_commands": [["bash", "scripts/deploy.sh"]],
+            "forward_args": True,
+        }}})
+        plan = self.cli_plan("deploy", "service", "candidate with spaces")
+        self.assertEqual(plan["steps"][0]["argv"],
+                         ["bash", "scripts/deploy.sh", "candidate with spaces"])
+        self.assertFalse((component / "deployed").exists())
+        self.run_task("deploy", "service", "candidate with spaces")
+        self.assertEqual((component / "deployed").read_text(), "candidate with spaces")
+        self.assertFalse((component / "built").exists())
+        self.run_task("build", "service")
+        self.assertTrue((component / "built").exists())
+        self.run_task("clean", "service")
+        self.assertFalse((component / "built").exists())
+        self.assertTrue((component / "deployed").exists())
+
     def test_user_style_task_table_defaults_to_source_name(self):
         self.load({'tasks': {'open5gs': {'source': {'url': 'ssh://git@example.invalid/team/open5gs.git',
                                               'branch': 'main',
@@ -92,7 +121,7 @@ class ModuleTasks(unittest.TestCase):
                                    'clean_commands': [['python3', 'clean.py']],
                                    'deploy_commands': [['python3', 'deploy.py']]}}})
         self.assertEqual(self.cli_plan("download", "core")["tasks"],
-                         ["source.clone.open5gs", "clone.core"])
+                         ["source.download.open5gs", "download.core"])
         for operation in ("build", "clean", "deploy"):
             plan = self.cli_plan(operation, "core")
             self.assertEqual(plan["steps"][0]["task"], f"{operation}.open5gs")
@@ -131,7 +160,7 @@ class ModuleTasks(unittest.TestCase):
             }
         })
         plan = self.cli_plan("download", "all")
-        self.assertEqual(plan["requested"], "clone.all")
+        self.assertEqual(plan["requested"], "download.all")
         self.assertEqual(len(plan["steps"]), 3)
         self.assertFalse((self.root / "source").exists())
         self.run_task("download", "core")
@@ -182,17 +211,14 @@ class ModuleTasks(unittest.TestCase):
         self.assertIn("cd /srv/demo ", plan["steps"][1]["argv"][-1])
         self.assertFalse((self.base / "state").exists())
 
-    def test_explicit_group_override_and_backend_coexistence(self):
-        project = self.load({'backend': {'command': 'echo legacy', 'actions': ['clone', 'update']},
-             'tasks': {'one': {'source': {'url': 'https://example.invalid/one.git'},
+    def test_explicit_group_override_and_native_download(self):
+        project = self.load({'tasks': {'one': {'source': {'url': 'https://example.invalid/one.git'},
                                'build_commands': [['echo', 'one']]},
                        'two': {'source': {'path': 'two'}, 'build_commands': [['echo', 'two']]},
                        'all': {'build': {'dependencies': ['build.two', 'build.one']}}}})
         self.assertEqual([s.task for s in make_plan(project, "build.all").steps],
                          ["build.two", "build.one"])
-        self.assertEqual(project.backend_actions, ("clone", "update"))
         self.assertEqual(self.cli_plan("download", "one")["tasks"], ["source.download.one", "download.one"])
-        self.assertEqual(self.cli_plan("clone", "one")["steps"][0]["argv"], ["echo", "legacy", "clone", "one"])
 
     def test_configured_single_command_can_own_business_arguments(self):
         self.load({'tasks': {'open5gs': {'source': {'path': 'core', 'groups': ['core']},
@@ -232,7 +258,7 @@ class ModuleTasks(unittest.TestCase):
                          ["docker", "pull", "--platform", "linux/amd64", f"registry.example.invalid/tool/builder@{digest}"])
         self.assertEqual(self.cli_plan("build", "builder")["steps"][0]["cwd"], str(self.root))
         self.assertEqual(self.cli_plan("download", "all")["tasks"],
-                         ["source.clone.runtime", "source.clone.library", "clone.all"])
+                         ["source.download.runtime", "source.download.library", "download.all"])
         self.assertEqual(self.cli_plan("update", "runtime")["steps"][0]["argv"],
                          ["docker", "pull", "--platform", "linux/arm64", "registry.example.invalid/app/runtime:1"])
         fake = self.base / "bin"
@@ -262,7 +288,7 @@ class ModuleTasks(unittest.TestCase):
             {'tasks': {'x': {'build_commands': [['true']]}},
              'backend': {'command': 'echo', 'actions': ['build']}},
             {'tasks': {'x': {'source': {'url': 'https://example.invalid/x'}}},
-             'aliases': {'download.x': 'clone.x'}},
+             'aliases': {'download.x': 'download.x'}},
             {'tasks': {'x': {'source': {'url': 'https://example.invalid/x'}}},
              'sources': {'x': {'url': 'https://example.invalid/x'}}},
             {'tasks': {'x': {'build_commands': [['true']], 'groups': ['y']},
@@ -321,14 +347,13 @@ class ModuleTasks(unittest.TestCase):
             self.assertEqual(len(self.cli_plan("download", selection)["steps"]), 3)
         self.assertEqual(len(self.cli_plan("download", "lib")["steps"]), 2)
 
-    def test_disabled_task_blocks_delegated_module_selection(self):
-        self.load({"backend": {"command": ["echo"], "actions": ["clone"]},
-                   "tasks": {"old": {"status": "disabled", "source": {"url": "https://example.invalid/old"}},
+    def test_disabled_task_blocks_native_module_selection(self):
+        self.load({"tasks": {"old": {"status": "disabled", "source": {"url": "https://example.invalid/old"}},
                              "new": {"source": {"url": "https://example.invalid/new"}}}})
-        code, _, error = self.call("plan", "clone", "old")
+        code, _, error = self.call("plan", "download", "old")
         self.assertNotEqual(code, 0)
         self.assertIn("disabled", error)
-        self.assertEqual(self.cli_plan("clone", "new")["steps"][0]["argv"], ["echo", "clone", "new"])
+        self.assertEqual(self.cli_plan("download", "new")["tasks"], ["source.download.new", "download.new"])
         project = self.load({"tasks": {"old": {"status": "disabled", "build_commands": [["false"]]}}})
         self.assertEqual(project.tasks, {})
         self.assertEqual(self.call("validate")[0], 0)

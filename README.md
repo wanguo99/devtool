@@ -112,6 +112,24 @@ For a project with several independently downloadable, buildable and deployable 
 
 The commands above are illustrative recipes; substitute the project's actual Git URLs and build/deploy tools. Each command runs in its module's source directory by default. For a module already in the project, omit the URL and use `"source": {"path": "frontend"}`.
 
+**Keep recipes as simple as the operation allows.** A plain `make` or `make clean` belongs directly in JSON. If deployment needs substantial platform-specific logic, use an ordinary project script (shell, Python, compiled executable, or another language) for that operation, rather than recreating its logic as JSON parameters or conditional steps:
+
+```json
+{
+  "tasks": {
+    "service": {
+      "source": {"path": "service"},
+      "build_commands": [["make"]],
+      "clean_commands": [["make", "clean"]],
+      "deploy_commands": [["bash", "scripts/deploy.sh"]],
+      "forward_args": true
+    }
+  }
+}
+```
+
+Here `scripts/deploy.sh` is relative to the service directory. Devtool selects the module and action, runs the configured command and records its outcome. The script implements only that deployment, including any project-specific arguments, validation and rollback. It does not need to implement a second task dispatcher. Use `cwd` to change the command's working directory when appropriate. `devtool plan deploy service` shows the script invocation; it does not inspect or run the script.
+
 Source downloaders are selected by `source.type`: omitted or `"git"` uses Git; `"docker"` pulls an explicitly tagged or digest-pinned image into the local Docker engine. Docker sources do not create a checkout directory, and their commands default to the project root.
 
 ```json
@@ -129,7 +147,7 @@ Source downloaders are selected by `source.type`: omitted or `"git"` uses Git; `
 }
 ```
 
-`./devtool download build-image` runs `docker pull --platform linux/amd64 registry.example.invalid/team/builder:1`. A Git source may declare `"aliases": ["source/legacy-name"]` to preserve an existing alternate checkout location. For a project-specific submodule mirror or other special preparation, define a separate named module with its own `build_commands`. Use `"forward_args": true` for a single-command recipe that parses its own business options.
+`./devtool download build-image` runs `docker pull --platform linux/amd64 registry.example.invalid/team/builder:1`. Each Git source uses one canonical, non-symlink checkout path. For a project-specific submodule mirror or other special preparation, define a separate named module with its own `build_commands`. Use `"forward_args": true` for a single-command recipe that parses its own business options.
 
 ```sh
 ./devtool download frontend     # native source download (Git by default)
@@ -161,30 +179,11 @@ Download-only dependencies are also ordinary task objects. Reference their task 
 }
 ```
 
-Disabled tasks do not generate executable operations or source downloads; they appear in `list` and `validate`. Declaring an enabled task's source dependency as disabled is an error. For a delegated backend, its business-specific selection flags must also honor the task status.
+Disabled tasks do not generate executable operations or source downloads; they appear in `list` and `validate`. Declaring an enabled task's source dependency as disabled is an error.
 
 Download, build, clean and deployment are separate phases, not implicit dependencies. Tasks can share source entries and use the existing dependency, target, artifact and transfer controls. See [module-oriented tasks](docs/configuration.md#module-oriented-tasks) for the complete fields and [example](examples/modules/devtool.json).
 
-If the project already has a command-line backend that parses its own actions and options, delegate those actions in two declarations instead of repeating every flag and module:
-
-```json
-{
-  "backend": {
-    "command": ["python3", "-m", "my_project"],
-    "actions": ["clone", "update", "build", "deploy", "test"]
-  },
-  "tasks": {
-    "component": {
-      "source": {
-        "url": "https://example.invalid/component.git",
-        "branch": "main"
-      }
-    }
-  }
-}
-```
-
-`devtool build server --jobs 8` invokes `python3 -m my_project build server --jobs 8`. Devtool still handles planning, local preflight, execution, locks and operation history. The backend owns its business arguments and can read source objects directly in `tasks` from the same file. Use this only when an existing backend already implements those operations; otherwise module-oriented `tasks` and ordinary `commands` are sufficient. See [backend delegation](docs/configuration.md#delegate-an-existing-project-backend).
+Projects do not need a project-wide action parser, task planner, or executor.
 
 ## 4. Run the commands
 
@@ -238,7 +237,7 @@ Enable an optional journal in the project configuration to analyze deployment an
 
 Devtool records the task/module, source or image, destination, target, timestamps, outcome and actual rsync sent/received bytes when available. The journal uses JSON Lines (one JSON object per line), with private permissions and concurrent-writer-safe retention. Disabling it preserves previous entries. `validate`, `plan` and `--check` never write the file.
 
-Direct rsync commands (including `devtool exec -- rsync ...`) and native rsync/OCI transfers are measured automatically. Existing scripts and delegated backends can forward their own exact statistics by running `LC_ALL=C rsync --stats --no-human-readable ...` and passing its output through to Devtool. A backend performing several module transfers can emit a `DEVTOOL_TRANSFER` JSON label before each rsync invocation to associate its module, endpoints and direction with the observed counters. SSH or deployment operations without observable counters are recorded with unknown byte counts, not inferred from artifact sizes.
+Direct rsync commands (including `devtool exec -- rsync ...`) and native rsync/OCI transfers are measured automatically. Project scripts can forward their own exact statistics by running `LC_ALL=C rsync --stats --no-human-readable ...` and passing its output through to Devtool. A script performing several module transfers can emit a `DEVTOOL_TRANSFER` JSON label before each rsync invocation to associate its module, endpoints and direction with the observed counters. SSH or deployment operations without observable counters are recorded with unknown byte counts, not inferred from artifact sizes.
 
 The `sent_bytes`, `received_bytes` and `total_bytes` fields measure rsync protocol traffic, including negotiation and metadata, but not SSH/TCP/IP overhead. A no-change incremental sync still exchanges some bytes; dry runs are marked separately. Inspect recent entries with:
 

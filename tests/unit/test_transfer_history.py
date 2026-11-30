@@ -160,7 +160,7 @@ class TransferHistoryTests(unittest.TestCase):
         self.assertIsNone(missing["total_bytes"])
         self.assertEqual(missing["status"], "SUCCEEDED")
 
-    def test_delegated_transfer_labels_correlate_reports(self):
+    def test_scripted_transfer_labels_correlate_reports(self):
         ran = {"module": "ran", "sources": ["payloads/ran/"],
                "destination": "dev@example.invalid:/stage/ran/", "direction": "send",
                "target": "dev@example.invalid"}
@@ -169,7 +169,7 @@ class TransferHistoryTests(unittest.TestCase):
                   "print(" + repr(STATS) + "); "
                   "print('DEVTOOL_TRANSFER '+" + repr(json.dumps(core)) + "); "
                   "raise SystemExit(7)")
-        body = {"backend": {"command": [sys.executable, "-c", script], "actions": ["deploy"]}}
+        body = {"commands": {"deploy": [sys.executable, "-c", script]}}
         self.assertEqual(self.run_plan(self.plan(body, "deploy"))[0], 7)
         first, second = self.entries()
         self.assertEqual(first["module"], "ran")

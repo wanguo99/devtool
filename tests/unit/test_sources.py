@@ -36,10 +36,10 @@ class SourceTests(unittest.TestCase):
             "old": {"source": {"url": "https://example.invalid/old.git", "groups": ["ran"]}, "status": "disabled"}
         }}))
         project=read_project(cfg)
-        self.assertEqual(make_plan(project,action_task(project,'clone')).tasks,('source.clone.radio','clone.all'))
-        self.assertEqual(make_plan(project,action_task(project,'clone','extra')).tasks,('source.clone.optional','clone.extra'))
+        self.assertEqual(make_plan(project,action_task(project,'download')).tasks,('source.download.radio','download.all'))
+        self.assertEqual(make_plan(project,action_task(project,'download','extra')).tasks,('source.download.optional','download.extra'))
         self.assertFalse((self.root/'source').exists())
-        self.assertIn('sources',make_plan(project,'clone.all').steps[0].argv[2])
+        self.assertIn('sources',make_plan(project,'download.all').steps[0].argv[2])
 
     def test_real_clone_fetch_preserves_dirty_head(self):
         dest=self.root/'source/app';url=str(self.origin)
@@ -65,31 +65,20 @@ class SourceTests(unittest.TestCase):
         for path in ('../other','/tmp/bad','.git'):
             with self.assertRaises(DevtoolError): prepare_source('clone',self.root,path,str(self.origin))
 
-    def test_declared_source_alias_preserves_physical_checkout(self):
+    def test_source_aliases_and_symlinks_rejected(self):
         physical = self.root / 'source/app'
         prepare_source('clone', self.root, 'source/app', str(self.origin), branch='main')
-        head = git(physical, 'rev-parse', 'HEAD')
-        (physical/'app').write_text('local work')
-        path = 'source/core/app'
-        aliases = ('source/app', 'source/compat/app')
-        generated = source_tasks({'app':{'url':str(self.origin),'path':path,'aliases':list(aliases)}},self.root)
-        self.assertFalse((self.root/path).exists())
-        self.assertIn('--alias',generated['source.clone.app'].commands[0])
-        prepare_source('clone',self.root,path,str(self.origin),aliases=aliases)
-        self.assertTrue((self.root/path).is_symlink())
-        self.assertTrue((self.root/'source/compat/app').is_symlink())
-        self.assertEqual((self.root/path).resolve(),physical)
-        self.assertEqual(git(physical,'rev-parse','HEAD'),head)
-        self.assertEqual((physical/'app').read_text(),'local work')
-        prepare_source('clone',self.root,'source/new/other',str(self.origin),aliases=('source/other',))
-        self.assertTrue((self.root/'source/other').is_symlink())
-        foreign = self.root/'foreign'; foreign.mkdir()
-        (self.root/'foreign-link').symlink_to(foreign)
-        with self.assertRaisesRegex(DevtoolError,'outside its declared locations'):
-            prepare_source('clone',self.root,'foreign-link',str(self.origin),aliases=('source/third',))
-        (self.root/'duplicate').mkdir()
-        with self.assertRaisesRegex(DevtoolError,'multiple physical'):
-            prepare_source('clone',self.root,'source/app',str(self.origin),aliases=('duplicate',))
+        path = self.root / 'source/core/app'
+        path.parent.mkdir()
+        path.symlink_to(physical)
+        with self.assertRaisesRegex(DevtoolError, 'symlink'):
+            source_tasks({'app': {'url': str(self.origin), 'path': 'source/core/app'}}, self.root)
+        with self.assertRaisesRegex(DevtoolError, 'invalid Git source'):
+            source_tasks({'app': {'url': str(self.origin), 'aliases': ['source/old']}}, self.root)
+        with self.assertRaisesRegex(DevtoolError, 'symlink'):
+            prepare_source('clone', self.root, 'source/core/app', str(self.origin))
+        self.assertTrue(path.is_symlink())
+        self.assertTrue((physical / '.git').is_dir())
 
     def test_submodules_initialize_missing_without_resetting_existing(self):
         child=self.base/'child';child.mkdir();git(child,'init','--initial-branch=main')

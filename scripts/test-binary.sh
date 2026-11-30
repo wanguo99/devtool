@@ -69,30 +69,20 @@ cat > "$scratch/devtool.json" <<'JSON'
   }
 }
 JSON
-cat > "$scratch/delegated.json" <<'JSON'
+cat > "$scratch/scripted.json" <<'JSON'
 {
-  "backend": {
-    "command": [
-      "sh",
-      "backend.sh"
-    ],
-    "actions": [
-      "clone",
-      "update",
-      "build"
-    ]
-  },
   "tasks": {
     "fixture": {
-      "source": {
-        "url": "https://example.invalid/fixture.git",
-        "branch": "main"
-      }
+      "source": {"url": "https://example.invalid/fixture.git", "branch": "main"}
+    },
+    "ran": {
+      "build_commands": [["sh", "recipe.sh"]],
+      "forward_args": true
     }
   }
 }
 JSON
-cat > "$scratch/backend.sh" <<'SH'
+cat > "$scratch/recipe.sh" <<'SH'
 printf '%s\n' "$@" > received.txt
 SH
 cat > "$scratch/transfer.json" <<'JSON'
@@ -178,7 +168,7 @@ cat > "$scratch/modules.json" <<'JSON'
       "build_commands": [
         [
           "sh",
-          "backend.sh",
+          "recipe.sh",
           "build"
         ]
       ]
@@ -192,7 +182,7 @@ docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp -e DEVTOO
     ./devtool --version
     ./devtool status
     ./devtool inspect --debug
-    ./devtool plan clone >/tmp/source-plan.json
+    ./devtool plan download >/tmp/source-plan.json
     ./devtool _internal sources --help >/tmp/source-help.txt
     ./devtool _internal transport --help >/tmp/transport-help.txt
     ./devtool _internal manifest --help >/tmp/artifact-help.txt
@@ -209,11 +199,11 @@ docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp -e DEVTOO
     ./devtool artifact fetch --url file:///project/data/text --output cached.txt --sha256 "$digest"
     cmp data/text cached.txt
     ./devtool history --limit 1 >/tmp/history.json
-    ./devtool --project delegated.json validate >/tmp/delegated-config.json
-    ./devtool --project delegated.json plan clone fixture --list >/tmp/delegated-plan.json
+    ./devtool --project scripted.json validate >/tmp/scripted-config.json
+    ./devtool --project scripted.json plan download fixture >/tmp/scripted-plan.json
     test ! -e received.txt
-    ./devtool --project delegated.json build ran --platform arm64 --jobs 8 --path "with spaces"
-    printf "%s\n" build ran --platform arm64 --jobs 8 --path "with spaces" > expected.txt
+    ./devtool --project scripted.json build ran --platform arm64 --jobs 8 --path "with spaces"
+    printf "%s\n" --platform arm64 --jobs 8 --path "with spaces" > expected.txt
     cmp received.txt expected.txt
     ./devtool --project transfer.json validate >/tmp/transfer-config.json
     ./devtool --project transfer.json plan deploy fixture >/tmp/transfer-plan.json
@@ -247,5 +237,5 @@ docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp -e DEVTOO
     ./devtool --project modules.json clean local
     test ! -e data/build.out
     test -e data/deployed.out
-    echo "No-Python executable, module tasks, delegated options, transfer history and internal archive helper: PASS"
+    echo "No-Python executable, module tasks, script argument forwarding, transfer history and internal archive helper: PASS"
 '

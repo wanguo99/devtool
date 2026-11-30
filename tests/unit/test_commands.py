@@ -55,54 +55,10 @@ class Commands(unittest.TestCase):
         code,out,_=self.call('plan','inspect','db','--','--check')
         self.assertEqual(code,0);self.assertEqual(json.loads(out)['steps'][0]['argv'],['echo','DB','--check'])
 
-    def test_backend_delegates_native_arguments_and_engine_controls(self):
-        script = self.root / 'backend.py'
-        script.write_text('import json,sys\nfrom pathlib import Path\nPath("received.json").write_text(json.dumps(sys.argv[1:]))\nprint(sys.argv[1:])\n')
-        project = self.load({"backend": {"command": [sys.executable, "backend.py"],
-                                         "actions": ["clone", "build", "deploy", "custom"]},
-                             "commands": {"doctor": "echo ready"}})
-        self.assertEqual(set(project.tasks), {'clone', 'build', 'deploy', 'custom', 'doctor'})
-        args = ['ran', '--platform', 'arm64', '--jobs=8', '--path', 'with spaces; literal', '--only', 'a', 'b']
-        expected = [sys.executable, 'backend.py', 'build', *args]
-        for invocation in (('plan', 'build', *args), ('build', *args, '--dry-run'), ('build', *args, '--check')):
-            code, out, err = self.call(*invocation)
-            self.assertEqual(code, 0, err)
-            self.assertEqual(json.loads(out)['steps'][0]['argv'], expected)
-            self.assertFalse((self.root / 'received.json').exists())
-        code, out, err = self.call('build', *args, '--json', '--', '--check', '--json')
-        self.assertEqual(code, 0, err)
-        record = json.loads(out)
-        self.assertEqual(record['plan']['steps'][0]['argv'], [*expected, '--check', '--json'])
-        self.assertEqual(json.loads((self.root / 'received.json').read_text()), ['build', *args, '--check', '--json'])
-        code, _, err = self.call('custom', '--help')
-        self.assertEqual(code, 0, err)
-        self.assertEqual(json.loads((self.root / 'received.json').read_text()), ['custom', '--help'])
-
-    def test_backend_and_native_download_share_task_sources(self):
-        source = self.root / 'source'
-        source.mkdir()
-        actual = source / 'real'
-        actual.mkdir()
-        (source / 'component').symlink_to(actual, target_is_directory=True)
-        data = {'backend': {'command': 'echo backend', 'actions': ['clone', 'update']},
-                'tasks': {'component': {'source': {'url': 'https://example.invalid/component.git',
-                                                  'branch': 'main', 'groups': ['core'],
-                                                  'aliases': ['source/real']}}}}
-        project = self.load(data)
-        self.assertIn('clone', project.tasks)
-        self.assertIn('download.core', project.tasks)
-        code, out, err = self.call('plan', 'clone', 'core', '--list')
-        self.assertEqual(code, 0, err)
-        self.assertEqual(json.loads(out)['steps'][0]['argv'], ['echo', 'backend', 'clone', 'core', '--list'])
-        data['tasks']['component']['source'].pop('aliases')
-        with self.assertRaisesRegex(DevtoolError, 'symlink'):
-            self.load(data)
-
-    def test_backend_conflicts_fail_early(self):
-        for actions, extra in ((["plan"], {}), ([], {}), (["clone", "clone"], {}),
-                               (["build"], {"commands": {"build.ran": "make"}})):
-            with self.subTest(actions=actions), self.assertRaises(DevtoolError):
-                self.load({"backend": {"command": "echo backend", "actions": actions}, **extra})
+    def test_removed_backend_is_rejected(self):
+        with self.assertRaisesRegex(DevtoolError, "backend"):
+            self.load({"backend": {"command": ["echo"], "actions": ["build"]},
+                       "commands": {"doctor": "echo ready"}})
 
     def test_shorthand_sequences_and_full_task_dependencies(self):
         project=self.load({'commands': {'check': [['echo', 'one'], ['echo', 'two']], 'build': 'echo "a b"'},

@@ -146,7 +146,6 @@ class Project:
     default_module: str = "all"
     targets: dict[str, Target] = field(default_factory=dict)
     options: dict[str, Option] = field(default_factory=dict)
-    backend_actions: tuple[str, ...] = ()
     transfer_history: TransferHistory = field(default_factory=TransferHistory)
     disabled_tasks: tuple[str, ...] = ()
 
