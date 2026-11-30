@@ -14,6 +14,7 @@ from .targets import parse_targets
 from .tasks import parse_tasks
 from .providers import extend_config
 from .transfer_history import parse_transfer_history
+from .modules import expand_module_tasks
 
 
 def read_project(config: Path, *, allow_providers=False) -> Project:
@@ -26,6 +27,7 @@ def read_project(config: Path, *, allow_providers=False) -> Project:
     defaults = fields(data.get("defaults", {}), {"module", "env"}, "defaults")
     module = identifier(defaults.get("module", "all"), "default module")
     data = extend_config(data, config, allow_providers, name)
+    data, module_tasks = expand_module_tasks(data)
     parameters = parse_parameters(data)
     options = parse_options(data, parameters)
     targets = parse_targets(data)
@@ -47,6 +49,7 @@ def read_project(config: Path, *, allow_providers=False) -> Project:
                 raise DevtoolError(f"backend action {action!r} conflicts with an explicit task")
             tasks[action] = Task(action, f"delegate {action} to the project backend",
                                  commands=((*command, action),), env=dict(global_env))
+    download_aliases = {}
     if "sources" in data:
         from ..sources.groups import source_tasks
         generated = source_tasks(data["sources"], config.parent,
@@ -55,10 +58,17 @@ def read_project(config: Path, *, allow_providers=False) -> Project:
         if duplicates:
             raise DevtoolError("source-generated tasks conflict with explicit tasks: " + ", ".join(sorted(duplicates)))
         tasks.update({key:replace(task,env={**global_env,**task.env}) for key,task in generated.items()})
+        if module_tasks:
+            download_aliases = {"download." + key.removeprefix("clone."): key
+                                for key in generated if key.startswith("clone.")}
     if not tasks:
         raise DevtoolError("project defines no tasks")
     TaskGraph(tasks)
-    aliases = mapping(data.get("aliases", {}), "aliases")
+    aliases = dict(mapping(data.get("aliases", {}), "aliases"))
+    duplicates = aliases.keys() & download_aliases.keys()
+    if duplicates:
+        raise DevtoolError("module download aliases conflict with explicit aliases: " + ", ".join(sorted(duplicates)))
+    aliases.update(download_aliases)
     for key, target in aliases.items():
         identifier(key, "alias")
         if (key in tasks or any(key.startswith(a + ".") for a in backend_actions)

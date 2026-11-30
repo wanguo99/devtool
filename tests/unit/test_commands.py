@@ -237,8 +237,20 @@ env={MODE="override"}
         self.assertEqual(make_plan(project, 'configure', forwarded=('--mode', 'demo')).steps[0].argv,
                          ('./scripts/project.sh', 'configure', '--mode', 'demo'))
 
-        # Enable all commented TOML declarations, without enabling prose.
+        # A module-only configuration expands into the ordinary task graph.
         declaration = re.compile(r'^# (?=\[|[A-Za-z_][A-Za-z0-9_-]*\s*=|"[^"]+"\s*=)')
+        block = content.split('# MODULE TASKS', 1)[1].split('# BACKEND', 1)[0]
+        module_config = '\n'.join(declaration.sub('', line) for line in block.splitlines()
+                                  if declaration.match(line))
+        self.config.write_text(module_config + '\n')
+        self.assertEqual(self.call('validate')[0], 0)
+        for operation in ('download', 'build', 'clean', 'deploy'):
+            code, out, err = self.call('plan', operation, 'module-demo')
+            self.assertEqual(code, 0, err)
+            self.assertTrue(json.loads(out)['steps'])
+        self.assertFalse((self.root / 'source').exists())
+
+        # Enable all commented TOML declarations, without enabling prose.
         enabled = '\n'.join(declaration.sub('', line) for line in content.splitlines())
         self.config.write_text(enabled + '\n')
         project = read_project(self.config)
@@ -246,7 +258,8 @@ env={MODE="override"}
                      'start', 'stop', 'status', 'logs',
                      'clone.all', 'update.all', 'build.all', 'stage.files',
                      'deploy.remote', 'stage.oci', 'stage.registry',
-                     'status.container', 'export.bundle', 'import.bundle', 'candidate'):
+                     'status.container', 'export.bundle', 'import.bundle', 'candidate',
+                     'build.module-demo', 'clean.module-demo', 'deploy.module-demo'):
             self.assertIn(task, project.tasks)
         for task in project.tasks:
             make_plan(project, task)

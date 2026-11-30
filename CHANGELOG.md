@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Add module-oriented `[tasks.NAME]` tables declaring a Git or local source and separate build, clean, deploy and optional lifecycle command lists in one file. Generate native module, group and default operations, including `download` aliases for clone groups, by expanding into the existing source/task graph. Support shared source references and ordinary per-operation task options without requiring a project backend or changing existing task schemas.
 - Add optional `[transfer_history]` settings for a bounded JSON Lines journal of transfers and remote deployment steps. Record exact rsync sent/received protocol bytes, logical transfer statistics, task/source/image labels, targets and outcomes for direct rsync commands, native rsync/OCI staging and forwarded reports from project scripts. Unknown byte counts remain null; concurrent writers use private atomic records and retention without changing deployment exit codes.
 - Accept optional `DEVTOOL_TRANSFER` labels from delegated scripts to correlate separate module and endpoint names with the next measured rsync report, including labeled attempts for which counters are unavailable.
 

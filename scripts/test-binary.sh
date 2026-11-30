@@ -49,6 +49,16 @@ printf '%s\n' 'DEVTOOL_TRANSFER {"module":"fixture","sources":["data/"],"directi
 printf '%s\n' 'Number of files: 1' 'Total bytes sent: 1234' 'Total bytes received: 42' \
     'sent 1234 bytes  received 42 bytes  100.00 bytes/sec' 'total size is 1000  speedup is 0.78'
 SH
+cat > "$scratch/modules.toml" <<'TOML'
+[tasks.local]
+source = {path="data", groups=["apps"]}
+build_commands = [["sh", "-c", "printf module-build > build.out"]]
+clean_commands = [["rm", "--", "build.out"]]
+deploy_commands = [["sh", "-c", "cp build.out deployed.out"]]
+[tasks.optional]
+source = {url="https://example.invalid/module.git", default=false}
+build_commands = [["echo", "not a default module"]]
+TOML
 docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp -e DEVTOOL_STATE_HOME=/tmp/state \
     --mount "type=bind,source=$scratch,target=/project" --workdir /project debian:bullseye-slim sh -eu -c '
     if command -v python3 >/dev/null; then echo "Test image unexpectedly contains Python" >&2; exit 1; fi
@@ -89,5 +99,17 @@ docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp -e DEVTOO
     grep -q '"'"'"sent_bytes":1234'"'"' transfers/history.jsonl
     grep -q '"'"'"received_bytes":42'"'"' transfers/history.jsonl
     grep -q '"'"'"total_bytes":1276'"'"' transfers/history.jsonl
-    echo "No-Python executable, delegated options, transfer history and internal archive helper: PASS"
+    ./devtool --project modules.toml validate >/tmp/modules-config.json
+    ./devtool --project modules.toml plan download optional >/tmp/module-download.json
+    ./devtool --project modules.toml plan build apps >/tmp/module-build.json
+    test ! -e source/optional
+    test ! -e data/build.out
+    ./devtool --project modules.toml build
+    test "$(cat data/build.out)" = module-build
+    ./devtool --project modules.toml deploy local
+    cmp data/build.out data/deployed.out
+    ./devtool --project modules.toml clean local
+    test ! -e data/build.out
+    test -e data/deployed.out
+    echo "No-Python executable, module tasks, delegated options, transfer history and internal archive helper: PASS"
 '

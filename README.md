@@ -58,6 +58,37 @@ backup = "./scripts/backup.sh"
 
 These are example commands; replace them with the commands your project already uses. No `[project]` table, plugin, backend, or additional file is required. `devtool init` can generate a starter config without overwriting an existing file.
 
+### Describe each module in one table
+
+For a project with several independently downloadable, buildable and deployable modules, keep their source and action recipes together in the same `devtool.toml`. No per-module configuration file, Python backend or plugin is needed:
+
+```toml
+[tasks.frontend]
+source = { url = "https://example.invalid/frontend.git", path = "source/frontend", branch = "main", groups = ["apps"] }
+build_commands = [["pnpm", "install", "--frozen-lockfile"], ["pnpm", "build"]]
+clean_commands = [["pnpm", "clean"]]
+deploy_commands = [["rsync", "-az", "dist/", "dev@example.invalid:/srv/web/"]]
+
+[tasks.backend]
+source = { url = "https://example.invalid/backend.git", path = "source/backend", branch = "main", groups = ["apps"] }
+build_commands = [["make", "-j8"]]
+clean_commands = [["make", "clean"]]
+deploy_commands = [["docker", "compose", "up", "-d"]]
+```
+
+The commands above are illustrative recipes; substitute the project's actual Git URLs and build/deploy tools. Each command runs in its module's source directory by default. For a module already in the project, omit the URL and use `source = { path = "frontend" }`.
+
+```sh
+./devtool download frontend     # native Git clone, also available as clone
+./devtool update frontend       # fetch, without merging or resetting
+./devtool build frontend        # only the configured frontend build commands
+./devtool clean frontend        # run only the explicit clean commands
+./devtool plan deploy apps      # read-only plan for the group
+./devtool build all             # all default modules, in configuration order
+```
+
+Download, build, clean and deployment are separate phases, not implicit dependencies. Tasks can share source entries and use the existing dependency, target, artifact and transfer controls. See [module-oriented tasks](docs/configuration.md#module-oriented-tasks) for the complete fields and [example](examples/modules/devtool.toml).
+
 If the project already has a command-line backend that parses its own actions and options, delegate those actions in two declarations instead of repeating every flag and module:
 
 ```toml
@@ -69,7 +100,7 @@ actions = ["clone", "update", "build", "deploy", "test"]
 component = { url = "https://example.invalid/component.git", branch = "main" }
 ```
 
-`devtool build server --jobs 8` invokes `python3 -m my_project build server --jobs 8`. Devtool still handles planning, local preflight, execution, locks and operation history. The backend owns its business arguments and can read `[sources]` from the same file. Use this only when an existing backend already implements those operations; otherwise ordinary `[commands]` and native `[sources]` are sufficient. See [backend delegation](docs/configuration.md#delegate-an-existing-project-backend).
+`devtool build server --jobs 8` invokes `python3 -m my_project build server --jobs 8`. Devtool still handles planning, local preflight, execution, locks and operation history. The backend owns its business arguments and can read `[sources]` from the same file. Use this only when an existing backend already implements those operations; otherwise module-oriented `[tasks]`, ordinary `[commands]` and native `[sources]` are sufficient. See [backend delegation](docs/configuration.md#delegate-an-existing-project-backend).
 
 ## 4. Run the commands
 

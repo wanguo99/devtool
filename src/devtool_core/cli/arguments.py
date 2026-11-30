@@ -7,7 +7,7 @@ from .. import __version__
 from ..model import DevtoolError
 
 
-ACTIONS = ("clone", "update", "doctor", "build", "test", "deploy", "start", "run", "stop",
+ACTIONS = ("download", "clone", "update", "doctor", "build", "clean", "test", "deploy", "start", "run", "stop",
            "status", "logs", "rollback", "export", "import")
 
 

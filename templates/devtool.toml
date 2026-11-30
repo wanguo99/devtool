@@ -50,6 +50,20 @@
 # "test.web" = ["pnpm", "check"]
 # backup = ["./scripts/backup.sh"]
 
+# MODULE TASKS — one table per independently managed source/build/deploy module.
+# All values here are illustrative except where a default is noted. Omit url
+# for a local component; when url is provided, the default path is source/<name>.
+# Operation commands run from the source path (cwd="." selects project root).
+# download/clone and update use native Git; build, clean and deploy are separate.
+# [tasks.module-demo]
+# source = { url = "https://example.invalid/team/module-demo.git", path = "source/module-demo", branch = "main", groups = ["modules-demo"] }
+# default = true                # default: included in all
+# build_commands = [["make", "-j8"]]
+# clean_commands = [["make", "clean"]]
+# deploy_commands = [["docker", "compose", "up", "-d"]]
+# Optional: sources = ["component"] uses other declared sources in this file.
+# Optional: [tasks.module-demo.deploy] uses ordinary full task fields.
+
 # BACKEND — optional alternative for actions already implemented by a project CLI.
 # The engine forwards the action and its arguments directly, without [options].
 # Do not list actions also defined as explicit commands/tasks above.

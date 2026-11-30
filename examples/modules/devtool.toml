@@ -1,0 +1,14 @@
+# Illustrative one-file module catalog. Replace the placeholder repositories
+# and recipes before executing downloads, builds or deployments.
+[tasks.frontend]
+source = { url = "https://example.invalid/frontend.git", path = "source/frontend", branch = "main", groups = ["apps"] }
+build_commands = [["pnpm", "install", "--frozen-lockfile"], ["pnpm", "build"]]
+clean_commands = [["pnpm", "clean"]]
+deploy_commands = [["rsync", "-az", "dist/", "dev@example.invalid:/srv/web/"]]
+
+[tasks.backend]
+source = { url = "https://example.invalid/backend.git", path = "source/backend", branch = "main", groups = ["apps"] }
+build_commands = [["make", "-j8"]]
+clean_commands = [["make", "clean"]]
+test_commands = [["make", "test"]]
+deploy_commands = [["docker", "compose", "up", "-d"]]
