@@ -159,6 +159,42 @@ class TransferHistoryTests(unittest.TestCase):
         self.assertIsNone(missing["total_bytes"])
         self.assertEqual(missing["status"], "SUCCEEDED")
 
+    def test_delegated_transfer_labels_correlate_reports(self):
+        ran = {"module": "ran", "sources": ["payloads/ran/"],
+               "destination": "dev@example.invalid:/stage/ran/", "direction": "send",
+               "target": "dev@example.invalid"}
+        core = {"module": "core", "sources": ["payloads/core/"]}
+        script = ("print('DEVTOOL_TRANSFER '+" + repr(json.dumps(ran)) + "); "
+                  "print(" + repr(STATS) + "); "
+                  "print('DEVTOOL_TRANSFER '+" + repr(json.dumps(core)) + "); "
+                  "raise SystemExit(7)")
+        body = '[backend]\ncommand=' + json.dumps([sys.executable, "-c", script]) + '\nactions=["deploy"]\n'
+        self.assertEqual(self.run_plan(self.plan(body, "deploy"))[0], 7)
+        first, second = self.entries()
+        self.assertEqual(first["module"], "ran")
+        self.assertEqual(first["target"], "dev@example.invalid")
+        self.assertEqual(first["sources"], ["payloads/ran/"])
+        self.assertEqual(first["total_bytes"], 1066)
+        self.assertEqual(second["module"], "core")
+        self.assertIsNone(second["total_bytes"])
+        self.assertEqual(second["measurement"], "unavailable")
+        self.assertEqual(second["status"], "FAILED")
+
+    def test_invalid_labels_cannot_replace_measured_counters(self):
+        reports = RsyncReports(5, {})
+        reports.line('DEVTOOL_TRANSFER {"module":"first","sent_bytes":999}')
+        reports.line('DEVTOOL_TRANSFER {"sources":"not-an-array"}')
+        for line in STATS.splitlines():
+            reports.line(line)
+        reports.line('DEVTOOL_TRANSFER {"module":"second","direction":"receive"}')
+        for line in STATS.splitlines():
+            reports.line(line)
+        a, b = reports.finish()
+        self.assertNotIn("module", a)
+        self.assertEqual(a["sent_bytes"], 1024)
+        self.assertEqual(b["module"], "second")
+        self.assertEqual(b["sent_bytes"], 1024)
+
     @unittest.skipUnless(shutil.which("rsync"), "rsync not installed")
     def test_actual_upload_and_download_via_local_remote_shell_fixture(self):
         # Exercise rsync's client/server protocol in both directions without

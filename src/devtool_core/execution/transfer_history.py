@@ -15,6 +15,8 @@ from ..model import DevtoolError
 
 SUMMARY = re.compile(r"sent (\S+) bytes\s+received (\S+) bytes\s+\S+ bytes/sec")
 NUMBER = re.compile(r"(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)")
+LABEL_PREFIX = "DEVTOOL_TRANSFER "
+LABEL_FIELDS = {"module", "sources", "destination", "direction", "target"}
 FIELDS = {
     "Total bytes sent": "sent_bytes",
     "Total bytes received": "received_bytes",
@@ -33,6 +35,34 @@ def exact_number(value):
     return int(digits) if len(digits) <= 20 and NUMBER.fullmatch(value) else None
 
 
+def transfer_labels(line):
+    """Accept only descriptive metadata, never counters, commands or status."""
+    try:
+        labels = json.loads(line.removeprefix(LABEL_PREFIX))
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(labels, dict) or not labels or set(labels) - LABEL_FIELDS:
+        return None
+
+    def valid_text(value):
+        return isinstance(value, str) and bool(value) and not any(c in value for c in "\0\r\n")
+
+    for key, value in labels.items():
+        if key == "sources":
+            if not isinstance(value, list) or not value or not all(valid_text(item) for item in value):
+                return None
+        elif not valid_text(value):
+            return None
+        elif key == "direction" and value not in ("send", "receive", "local"):
+            return None
+    from ..runtime.rsync import endpoint
+    if "sources" in labels:
+        labels["sources"] = [endpoint(path) for path in labels["sources"]]
+    if "destination" in labels:
+        labels["destination"] = endpoint(labels["destination"])
+    return labels
+
+
 class RsyncReports:
     """Collect complete reports independent of the ordinary log byte limit."""
     def __init__(self, limit, info):
@@ -42,21 +72,24 @@ class RsyncReports:
         self.summary = False
         self.already_present = False
         self.count = 0
+        self.labels = {}
 
-    def commit(self, dry_run=None):
-        if self.stats is not None and (self.summary or
-                {"sent_bytes", "received_bytes"} <= self.stats.keys()):
-            totals = self.stats
+    def commit(self, dry_run=None, *, flush_unreported=False):
+        complete = self.stats is not None and (
+            self.summary or {"sent_bytes", "received_bytes"} <= self.stats.keys())
+        if complete or (flush_unreported and self.labels):
+            totals = self.stats or {}
             sent, received = totals.get("sent_bytes"), totals.get("received_bytes")
             exact = sent is not None and received is not None
             self.count += 1
             self.reports.append({
-                **totals, "sent_bytes": sent, "received_bytes": received,
+                **self.labels, **totals, "sent_bytes": sent, "received_bytes": received,
                 "total_bytes": sent + received if exact else None,
                 "measurement": "rsync" if exact else "unavailable",
                 "report_index": self.count,
                 "dry_run": self.info.get("dry_run") if dry_run is None else dry_run,
             })
+            self.labels = {}
         self.stats = None
         self.summary = False
 
@@ -67,6 +100,12 @@ class RsyncReports:
                 self.commit("(DRY RUN)" in line or self.info.get("dry_run") is True)
                 return
             self.commit()
+        # Scripts can label the upcoming invocation without inventing a byte
+        # count or changing the existing deployment step's exit status.
+        if line.startswith(LABEL_PREFIX) and self.info.get("kind") in (None, "deployment"):
+            self.commit(flush_unreported=True)
+            self.labels = transfer_labels(line) or {}
+            return
         if line.startswith("Number of files: "):
             self.commit()
             self.stats = {}
@@ -93,7 +132,7 @@ class RsyncReports:
                 self.already_present = True
 
     def finish(self):
-        self.commit()
+        self.commit(flush_unreported=True)
         return self.reports
 
 

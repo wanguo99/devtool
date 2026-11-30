@@ -45,6 +45,7 @@ max_records = 1
 "deploy.fixture" = ["sh", "transfer.sh"]
 TOML
 cat > "$scratch/transfer.sh" <<'SH'
+printf '%s\n' 'DEVTOOL_TRANSFER {"module":"fixture","sources":["data/"],"direction":"send"}'
 printf '%s\n' 'Number of files: 1' 'Total bytes sent: 1234' 'Total bytes received: 42' \
     'sent 1234 bytes  received 42 bytes  100.00 bytes/sec' 'total size is 1000  speedup is 0.78'
 SH
@@ -84,6 +85,7 @@ docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp -e DEVTOO
     ./devtool --project transfer.toml deploy fixture
     test "$(wc -l < transfers/history.jsonl)" -eq 1
     grep -q '"'"'"task":"deploy.fixture"'"'"' transfers/history.jsonl
+    grep -q '"'"'"module":"fixture"'"'"' transfers/history.jsonl
     grep -q '"'"'"sent_bytes":1234'"'"' transfers/history.jsonl
     grep -q '"'"'"received_bytes":42'"'"' transfers/history.jsonl
     grep -q '"'"'"total_bytes":1276'"'"' transfers/history.jsonl

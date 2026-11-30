@@ -120,7 +120,7 @@ max_records = 1000
 
 Devtool records the task/module, source or image, destination, target, timestamps, outcome and actual rsync sent/received bytes when available. The journal uses JSON Lines (one JSON object per line), with private permissions and concurrent-writer-safe retention. Disabling it preserves previous entries. `validate`, `plan` and `--check` never write the file.
 
-Direct rsync commands (including `devtool exec -- rsync ...`) and native rsync/OCI transfers are measured automatically. Existing scripts and delegated backends can forward their own exact statistics by running `LC_ALL=C rsync --stats --no-human-readable ...` and passing its output through to Devtool. SSH or deployment operations without observable counters are recorded with unknown byte counts, not inferred from artifact sizes.
+Direct rsync commands (including `devtool exec -- rsync ...`) and native rsync/OCI transfers are measured automatically. Existing scripts and delegated backends can forward their own exact statistics by running `LC_ALL=C rsync --stats --no-human-readable ...` and passing its output through to Devtool. A backend performing several module transfers can emit a `DEVTOOL_TRANSFER` JSON label before each rsync invocation to associate its module, endpoints and direction with the observed counters. SSH or deployment operations without observable counters are recorded with unknown byte counts, not inferred from artifact sizes.
 
 The `sent_bytes`, `received_bytes` and `total_bytes` fields measure rsync protocol traffic, including negotiation and metadata, but not SSH/TCP/IP overhead. A no-change incremental sync still exchanges some bytes; dry runs are marked separately. Inspect recent entries with:
 

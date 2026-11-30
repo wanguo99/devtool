@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Add optional `[transfer_history]` settings for a bounded JSON Lines journal of transfers and remote deployment steps. Record exact rsync sent/received protocol bytes, logical transfer statistics, task/source/image labels, targets and outcomes for direct rsync commands, native rsync/OCI staging and forwarded reports from project scripts. Unknown byte counts remain null; concurrent writers use private atomic records and retention without changing deployment exit codes.
+- Accept optional `DEVTOOL_TRANSFER` labels from delegated scripts to correlate separate module and endpoint names with the next measured rsync report, including labeled attempts for which counters are unavailable.
 
 ## 0.12.0 — Minimal backend delegation
 
