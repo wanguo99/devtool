@@ -6,24 +6,30 @@ These built-in operations are available in the same executable. They are optiona
 
 ```json
 {
-  "sources": {
+  "tasks": {
     "frontend": {
-      "url": "https://example.invalid/frontend.git",
-      "path": "source/frontend",
-      "branch": "main",
-      "groups": ["web"]
+      "source": {
+        "url": "https://example.invalid/frontend.git",
+        "path": "source/frontend",
+        "branch": "main",
+        "groups": ["web"]
+      }
     },
     "library": {
-      "url": "https://example.invalid/library.git",
-      "path": "source/library",
-      "revision": "0123456789012345678901234567890123456789",
-      "groups": ["web", "backend"],
-      "submodules": true
+      "source": {
+        "url": "https://example.invalid/library.git",
+        "path": "source/library",
+        "revision": "0123456789012345678901234567890123456789",
+        "groups": ["web", "backend"],
+        "submodules": true
+      }
     },
     "legacy": {
-      "url": "https://example.invalid/legacy.git",
-      "default": false,
-      "groups": ["legacy"]
+      "source": {
+        "url": "https://example.invalid/legacy.git",
+        "default": false,
+        "groups": ["legacy"]
+      }
     }
   }
 }
@@ -37,13 +43,15 @@ For container image dependencies use the Docker downloader:
 
 ```json
 {
-  "sources": {
+  "tasks": {
     "builder": {
-      "type": "docker",
-      "url": "registry.example.invalid/team/builder:1",
-      "platform": "linux/arm64",
-      "groups": ["images"],
-      "default": false
+      "source": {
+        "type": "docker",
+        "url": "registry.example.invalid/team/builder:1",
+        "platform": "linux/arm64",
+        "groups": ["images"],
+        "default": false
+      }
     }
   }
 }
@@ -51,7 +59,7 @@ For container image dependencies use the Docker downloader:
 
 The Docker type requires an explicit tag or `@sha256:<digest>` and does not accept Git-only fields. Both clone/download and update execute `docker pull [--platform PLATFORM] IMAGE`; Docker manages image caching and authentication. No checkout path, container startup or image build is inferred. Git and Docker can share a group. A module-oriented configuration exposes the same catalog through `download`.
 
-The catalog generates `clone.<group>`/`update.<group>` and per-source internal tasks, which participate in ordinary task dependencies and plans. Do not define competing task names for the same groups. Git and Docker are required only for their respective source tasks, not to run Devtool itself.
+The task source objects generate `clone.<group>`/`update.<group>` and per-source internal tasks, which participate in ordinary task dependencies and plans. Do not define competing task names for the same groups. Git and Docker are required only for their respective source tasks, not to run Devtool itself.
 
 Alternatively, if `[backend].actions` includes `clone` or `update`, the engine validates the catalog but leaves that action to the project backend. This enables a single configuration file for projects with additional source preparation policies. Module-oriented configurations can still use native download when clone is delegated. Without delegation, a simple `url` and optional `branch` are sufficient; `revision` is not required.
 

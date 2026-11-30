@@ -16,7 +16,8 @@
       ],
       "deploy_commands": [
         ["rsync", "-az", "dist/", "dev@example.invalid:/srv/web/"]
-      ]
+      ],
+      "source_dependencies": ["builder"]
     },
     "backend": {
       "source": {
@@ -44,6 +45,12 @@
         "url": "registry.example.invalid/team/builder:1",
         "platform": "linux/amd64",
         "default": false
+      }
+    },
+    "obsolete": {
+      "status": "disabled",
+      "source": {
+        "url": "https://example.invalid/retired.git"
       }
     }
   }

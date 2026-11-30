@@ -22,11 +22,6 @@ cat > "$scratch/devtool.json" <<'JSON'
       "value": "debug"
     }
   },
-  "sources": {
-    "fixture": {
-      "url": "https://example.invalid/fixture.git"
-    }
-  },
   "commands": {
     "inspect": [
       "sh",
@@ -65,6 +60,11 @@ cat > "$scratch/devtool.json" <<'JSON'
           "destination": "restored"
         }
       ]
+    },
+    "fixture": {
+      "source": {
+        "url": "https://example.invalid/fixture.git"
+      }
     }
   }
 }
@@ -82,10 +82,12 @@ cat > "$scratch/delegated.json" <<'JSON'
       "build"
     ]
   },
-  "sources": {
+  "tasks": {
     "fixture": {
-      "url": "https://example.invalid/fixture.git",
-      "branch": "main"
+      "source": {
+        "url": "https://example.invalid/fixture.git",
+        "branch": "main"
+      }
     }
   }
 }
@@ -165,6 +167,11 @@ cat > "$scratch/modules.json" <<'JSON'
         "default": false
       }
     },
+    "retired": {
+      "status": "disabled",
+      "source": {"url": "https://example.invalid/retired.git"},
+      "build_commands": [["false"]]
+    },
     "recipe": {
       "default": false,
       "forward_args": true,
@@ -220,6 +227,9 @@ docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp -e DEVTOO
     grep -q '"'"'"received_bytes":42'"'"' transfers/history.jsonl
     grep -q '"'"'"total_bytes":1276'"'"' transfers/history.jsonl
     ./devtool --project modules.json validate >/tmp/modules-config.json
+    grep -q "disabled_tasks" /tmp/modules-config.json
+    if ./devtool --project modules.json plan download retired; then exit 1; fi
+    if ./devtool --project modules.json plan build retired; then exit 1; fi
     ./devtool --project modules.json plan download optional >/tmp/module-download.json
     ./devtool --project modules.json plan download builder >/tmp/image-download.json
     grep -q "registry.example.invalid/builder:1" /tmp/image-download.json

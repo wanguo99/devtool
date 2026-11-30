@@ -76,7 +76,7 @@ The optional transfer history settings travel through the shared project/plan co
 
 Local-only projects do not load the remote delivery, Docker, SSH or Git execution modules to produce a plan. Optional features are imported at their explicit boundaries. The architecture regression tests check this in a fresh process and reject upward package dependencies. `[backend]` expands each delegated action into a normal `Task`; the CLI consumes only engine controls and supplies the remaining argv to the existing planner. Delegation does not introduce a second executor or an application-specific adapter inside the engine.
 
-Module objects nested under `tasks` (inline `source` and per-operation `*_commands`) are expanded in `config/modules.py` into the existing source catalog and ordinary `action.module` / `action.group` tasks. Type-specific source task generation (Git helper or Docker pull), dependency ordering, preflight, transfer accounting and execution stay shared; no project-specific backend is needed and no new task executor is introduced.
+Module objects nested under `tasks` (the only source catalog) (inline `source` and per-operation `*_commands`) are expanded in `config/modules.py` into the existing source catalog and ordinary `action.module` / `action.group` tasks. Type-specific source task generation (Git helper or Docker pull), dependency ordering, preflight, transfer accounting and execution stay shared; no project-specific backend is needed and no new task executor is introduced.
 
 ## Extending the engine
 

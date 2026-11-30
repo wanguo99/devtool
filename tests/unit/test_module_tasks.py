@@ -119,13 +119,13 @@ class ModuleTasks(unittest.TestCase):
         deploy = [sys.executable, "-c", "from pathlib import Path; Path('deployed.out').write_text(Path('build.out').read_text())"]
         clean = [sys.executable, "-c", "from pathlib import Path; Path('build.out').unlink()"]
         self.load({
-            "sources": {"common": {"url": shared.as_uri(), "path": "source/common", "default": False}},
             "tasks": {
+                "common": {"source": {"url": shared.as_uri(), "path": "source/common"}, "default": False},
                 "gnb": {"source": {"url": gnb.as_uri(), "path": "source/ran/gnb", "branch": "main", "groups": ["radio"]},
-                        "sources": ["common"], "build_commands": [build], "clean_commands": [clean],
+                        "source_dependencies": ["common"], "build_commands": [build], "clean_commands": [clean],
                         "deploy_commands": [deploy]},
                 "open5gs": {"source": {"url": core.as_uri(), "path": "source/core/open5gs", "branch": "main", "groups": ["core"]},
-                            "sources": ["common"], "build_commands": [build], "deploy_commands": [deploy]},
+                            "source_dependencies": ["common"], "build_commands": [build], "deploy_commands": [deploy]},
                 "experimental": {"source": {"url": optional.as_uri(), "default": False, "groups": ["radio"]},
                                  "build_commands": [["echo", "experimental"]]}
             }
@@ -252,7 +252,7 @@ class ModuleTasks(unittest.TestCase):
             {'tasks': {'x': {'source': {'path': '/outside'}, 'build_commands': [['true']]}}},
             {'tasks': {'x': {'source': {'path': 'a', 'branch': 'main'}, 'build_commands': [['true']]}}},
             {'tasks': {'x': {'source': {'url': 'https://user:password@example.invalid/x'}}}},
-            {'tasks': {'x': {'sources': ['missing'], 'build_commands': [['true']]}}},
+            {'tasks': {'x': {'source_dependencies': ['missing'], 'build_commands': [['true']]}}},
             {'tasks': {'x': {'source': {'path': 'x'}}}},
             {'tasks': {'x': {'build_commands': [['true']], 'default': 1}}},
             {'tasks': {'x': {'build_commands': [['true']], 'groups': ['all']}}},
@@ -273,7 +273,62 @@ class ModuleTasks(unittest.TestCase):
             {'tasks': {'x': {'source': {'type': 'docker', 'url': 'ubuntu:22.04', 'platform': 'bad'}}}},
             {'tasks': {'x': {'source': {'type': 'unknown', 'url': 'example.invalid'}}}},
             {'tasks': {'x': {'forward_args': True, 'build_commands': [['true'], ['true']]}}},
+            {'tasks': {'x': {'status': 'inactive', 'source': {'url': 'https://example.invalid/x'}}}},
+            {'tasks': {'x': {'status': False, 'build_commands': [['true']]}}},
+            {'tasks': {'x': {'source_dependencies': ['old'], 'build_commands': [['true']]},
+                       'old': {'status': 'disabled', 'source': {'url': 'https://example.invalid/old'}}}},
+            {'tasks': {'x': {'source': {'url': 'https://example.invalid/x'}, 'source_dependencies': ['y']},
+                       'y': {'source': {'url': 'https://example.invalid/y'}, 'source_dependencies': ['x']}}},
         ]
         for config in invalid:
             with self.subTest(config=config), self.assertRaises(DevtoolError):
                 self.load(config)
+
+    def test_disabled_tasks_are_not_executable_or_selected(self):
+        self.load({"tasks": {
+            "active": {"source": {"url": "https://example.invalid/active", "path": "src", "groups": ["core"]},
+                       "status": "enabled", "build_commands": [["echo", "active"]],
+                       "status_commands": [["echo", "healthy"]]},
+            "old": {"source": {"url": "https://example.invalid/old", "path": "src", "groups": ["core"]},
+                    "status": "disabled", "build_commands": [["echo", "old"]],
+                    "deploy_commands": [["echo", "old-deploy"]]},
+            "optional": {"source": {"type": "docker", "url": "example.invalid/builder:1"},
+                         "default": False},
+            "retired-command": {"status": "disabled", "commands": [["echo", "retired"]]}
+        }})
+        self.assertEqual(len(self.cli_plan("download", "core")["steps"]), 1)
+        self.assertEqual(len(self.cli_plan("download", "all")["steps"]), 1)
+        self.assertEqual(self.cli_plan("build", "all")["steps"][0]["argv"], ["echo", "active"])
+        self.assertEqual(self.cli_plan("status", "active")["steps"][0]["argv"], ["echo", "healthy"])
+        self.assertEqual(self.cli_plan("download", "optional")["steps"][0]["argv"][0], "docker")
+        for args in (("plan", "download", "old"), ("build", "old"), ("deploy", "old"),
+                     ("task", "build.old"), ("task", "retired-command")):
+            code, _, error = self.call(*args)
+            self.assertNotEqual(code, 0, error)
+        code, out, error = self.call("validate")
+        self.assertEqual(code, 0, error)
+        self.assertEqual(json.loads(out)["disabled_tasks"], ["old", "retired-command"])
+        self.assertFalse((self.base / "state").exists())
+        self.assertFalse((self.root / "src").exists())
+
+    def test_transitive_source_dependencies_across_tasks(self):
+        self.load({"tasks": {
+            "app": {"source": {"url": "https://example.invalid/app"}, "source_dependencies": ["lib"]},
+            "lib": {"source": {"url": "https://example.invalid/lib"}, "source_dependencies": ["builder"], "default": False},
+            "builder": {"source": {"type": "docker", "url": "example.invalid/builder:1"}, "default": False}
+        }})
+        for selection in ("app", "all"):
+            self.assertEqual(len(self.cli_plan("download", selection)["steps"]), 3)
+        self.assertEqual(len(self.cli_plan("download", "lib")["steps"]), 2)
+
+    def test_disabled_task_blocks_delegated_module_selection(self):
+        self.load({"backend": {"command": ["echo"], "actions": ["clone"]},
+                   "tasks": {"old": {"status": "disabled", "source": {"url": "https://example.invalid/old"}},
+                             "new": {"source": {"url": "https://example.invalid/new"}}}})
+        code, _, error = self.call("plan", "clone", "old")
+        self.assertNotEqual(code, 0)
+        self.assertIn("disabled", error)
+        self.assertEqual(self.cli_plan("clone", "new")["steps"][0]["argv"], ["echo", "clone", "new"])
+        project = self.load({"tasks": {"old": {"status": "disabled", "build_commands": [["false"]]}}})
+        self.assertEqual(project.tasks, {})
+        self.assertEqual(self.call("validate")[0], 0)

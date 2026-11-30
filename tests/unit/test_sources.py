@@ -29,15 +29,15 @@ class SourceTests(unittest.TestCase):
         env=patch.dict(os.environ,{'GIT_ALLOW_PROTOCOL':'file'});env.start();self.addCleanup(env.stop)
 
     def test_declarative_source_group_default_exclusion(self):
-        cfg=self.root/'devtool.json';cfg.write_text(json.dumps({'sources': {'radio': {'url': 'https://example.invalid/radio.git',
-                                   'groups': ['ran'],
-                                   'branch': 'main'},
-                         'old': {'url': 'https://example.invalid/old.git',
-                                 'groups': ['legacy'],
-                                 'default': False}}}))
+        cfg = self.root / 'devtool.json'
+        cfg.write_text(json.dumps({"tasks": {
+            "radio": {"source": {"url": "https://example.invalid/radio.git", "groups": ["ran"], "branch": "main"}},
+            "optional": {"source": {"url": "https://example.invalid/optional.git", "groups": ["extra"]}, "default": False},
+            "old": {"source": {"url": "https://example.invalid/old.git", "groups": ["ran"]}, "status": "disabled"}
+        }}))
         project=read_project(cfg)
         self.assertEqual(make_plan(project,action_task(project,'clone')).tasks,('source.clone.radio','clone.all'))
-        self.assertEqual(make_plan(project,action_task(project,'clone','legacy')).tasks,('source.clone.old','clone.legacy'))
+        self.assertEqual(make_plan(project,action_task(project,'clone','extra')).tasks,('source.clone.optional','clone.extra'))
         self.assertFalse((self.root/'source').exists())
         self.assertIn('sources',make_plan(project,'clone.all').steps[0].argv[2])
 

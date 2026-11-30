@@ -140,6 +140,7 @@ class Project:
     options: dict[str, Option] = field(default_factory=dict)
     backend_actions: tuple[str, ...] = ()
     transfer_history: TransferHistory = field(default_factory=TransferHistory)
+    disabled_tasks: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

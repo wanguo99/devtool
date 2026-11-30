@@ -11,6 +11,8 @@ def action_task(project: Project, action: str, module: str | None = None) -> str
     identifier(action, "action")
     if module is not None:
         identifier(module, "module")
+    if (module or project.default_module) in project.disabled_tasks:
+        raise DevtoolError(f"task {module or project.default_module!r} is disabled")
     candidates = ([f"{action}.{module}"] if module is not None
                   else [f"{action}.{project.default_module}", action])
     for name in candidates:
@@ -23,6 +25,8 @@ def make_plan(project: Project, requested: str, overrides: dict[str,str] | None=
     requested=project.aliases.get(requested,requested)
     graph=TaskGraph(project.tasks)
     if requested not in project.tasks:
+        if requested in project.disabled_tasks:
+            raise DevtoolError(f"task {requested!r} is disabled")
         raise DevtoolError(f"unknown task {requested!r}")
     parameters = ParameterResolver(project, overrides)
     render, condition = parameters.render, parameters.condition

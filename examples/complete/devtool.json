@@ -158,22 +158,28 @@
     },
     "candidate": {
       "dependencies": ["test", "build.all"]
+    },
+    "component": {
+      "source": {
+        "type": "git",
+        "url": "https://example.invalid/team/component.git",
+        "path": "source/component",
+        "branch": "",
+        "groups": ["dependencies"],
+        "default": true,
+        "submodules": false
+      }
+    },
+    "disabled-component": {
+      "status": "disabled",
+      "source": {
+        "url": "https://example.invalid/retired.git"
+      }
     }
   },
   "backend": {
     "command": ["./scripts/project.sh"],
     "actions": ["configure"]
-  },
-  "sources": {
-    "component": {
-      "type": "git",
-      "url": "https://example.invalid/team/component.git",
-      "path": "source/component",
-      "branch": "",
-      "groups": ["dependencies"],
-      "default": true,
-      "submodules": false
-    }
   },
   "parameters": {
     "profile": {

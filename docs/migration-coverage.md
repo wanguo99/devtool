@@ -6,7 +6,7 @@ The shared executable consolidates reusable engineering mechanisms; individual p
 | --- | --- | --- |
 | Task registration, dependency ordering, module build/test, parameter validation | `[commands]`, `[tasks]`, `[options]`, conditions, derived defaults, steps | Concrete compiler, package manager and script argv |
 | Logs, operation state, cancellation, locks, timeouts, recovery | Common runner, history, phases, explicit cleanup | Application recovery/ownership behavior |
-| Git repository preparation and update | `[sources]`, grouped clone/fetch, optional fixed revision and missing submodules | Repository URLs, fixed revisions and any specialized submodule mirror policy |
+| Git repository preparation and update | source objects in `tasks`, grouped clone/fetch, optional fixed revision and missing submodules | Repository URLs, fixed revisions and any specialized submodule mirror policy |
 | Build inputs and toolchain package caches | Required tools/paths, SHA-256-pinned fetch and immutable manifests | Toolchain versions, sysroot, architecture flags, existing build scripts |
 | Runtime debug strip | `artifact strip`, verified ELF load bytes | Selected host or cross `strip` tool and runtime package location |
 | Local containers, SSH, deployment plans | Configured target execution, explicit remote workdirs | Project Compose files, service names, runtime policy |

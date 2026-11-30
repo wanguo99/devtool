@@ -78,23 +78,24 @@ class Commands(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertEqual(json.loads((self.root / 'received.json').read_text()), ['custom', '--help'])
 
-    def test_backend_owns_sources_when_clone_and_update_delegated(self):
+    def test_backend_and_native_download_share_task_sources(self):
         source = self.root / 'source'
         source.mkdir()
         actual = source / 'real'
         actual.mkdir()
         (source / 'component').symlink_to(actual, target_is_directory=True)
-        project = self.load({'backend': {'command': 'echo backend', 'actions': ['clone', 'update']},
-             'sources': {'component': {'url': 'https://example.invalid/component.git',
-                                       'branch': 'main',
-                                       'groups': ['core']}}})
-        self.assertEqual(set(project.tasks), {'clone', 'update'})
+        data = {'backend': {'command': 'echo backend', 'actions': ['clone', 'update']},
+                'tasks': {'component': {'source': {'url': 'https://example.invalid/component.git',
+                                                  'branch': 'main', 'groups': ['core'],
+                                                  'aliases': ['source/real']}}}}
+        project = self.load(data)
+        self.assertIn('clone', project.tasks)
+        self.assertIn('download.core', project.tasks)
         code, out, err = self.call('plan', 'clone', 'core', '--list')
         self.assertEqual(code, 0, err)
         self.assertEqual(json.loads(out)['steps'][0]['argv'], ['echo', 'backend', 'clone', 'core', '--list'])
+        data['tasks']['component']['source'].pop('aliases')
         with self.assertRaisesRegex(DevtoolError, 'symlink'):
-            data = json.loads(self.config.read_text())
-            data['backend']['actions'] = ['clone']
             self.load(data)
 
     def test_backend_conflicts_fail_early(self):

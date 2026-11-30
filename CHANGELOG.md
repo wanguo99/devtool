@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Unify Git and Docker source declarations in named `tasks` objects and remove the top-level source catalog. Add task-level `status` for disabled/active selection, listing and dependency validation; `source_dependencies` references other enabled downloadable tasks transitively. Keep intentionally opt-in tasks distinct from disabled tasks.
+
 - Replace TOML project configuration with strict JSON in `devtool.json`, including discovery, init, identity, help, examples and tests. Reject duplicate keys and invalid JSON; no TOML parser or fallback. Use nested objects in `tasks`, with an optional `all` object for coordinated default operation recipes. Preserve execution/task identifiers, fields, plans and the Git/Docker downloaders.
 
 - Add module-oriented `[tasks.NAME]` tables declaring a Git or local source and separate build, clean, deploy and optional lifecycle command lists in one file. Generate native module, group and default operations, including `download` aliases for clone groups, by expanding into the existing source/task graph. Support shared source references and ordinary per-operation task options without requiring a project backend or changing existing task schemas.

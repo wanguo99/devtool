@@ -131,8 +131,11 @@ def main(argv=None):
             outer_index = command_index(argv)
             planned = argv[outer_index] == "plan"
             controls, backend = backend_arguments(argv[outer_index + 1 + int(planned):])
+            arguments = (*backend, *forwarded)
+            if arguments and arguments[0] in preloaded.disabled_tasks:
+                raise DevtoolError(f"task {arguments[0]!r} is disabled")
             plan = make_plan(preloaded, action, overrides(controls.overrides),
-                             forwarded=(*backend, *forwarded))
+                             forwarded=arguments)
             return finish_plan(plan, display=planned or controls.dry_run,
                                check=controls.check, json_output=controls.json)
         if preloaded and any(task.forward_args for task in preloaded.tasks.values()) and action not in CORE_COMMANDS:
@@ -169,12 +172,15 @@ def main(argv=None):
                 print(json.dumps({"schema":1,"project":project.name,"root":str(project.root),
                                   "tasks":[{"name":name,"description":task.description,"dependencies":list(task.dependencies)} for name,task in sorted(project.tasks.items())],
                                   "aliases":project.aliases,
+                                  **({"disabled_tasks": list(project.disabled_tasks)} if project.disabled_tasks else {}),
                                   "options":{name:{"parameter":option.parameter,"value":option.value} for name,option in project.options.items()}},ensure_ascii=False,indent=2))
                 return 0
             for key, task in sorted(project.tasks.items()):
                 print(f"{key}\t{task.description}")
             for key, target in sorted(project.aliases.items()):
                 print(f"{key}\t(alias for {target})")
+            for key in sorted(project.disabled_tasks):
+                print(f"{key}\t(disabled)")
             return 0
         if action == "exec":
             plan = direct_plan(project,args)

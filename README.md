@@ -66,7 +66,7 @@ These are example commands; replace them with the commands your project already 
 
 ### Describe each module in one JSON object
 
-For a project with several independently downloadable, buildable and deployable modules, keep their source and action recipes together in the same `devtool.json`. No per-module configuration file, Python backend or plugin is needed:
+For a project with several independently downloadable, buildable and deployable modules, keep their source and action recipes together in the same `devtool.json`. Every downloadable source, including a dependency or an image with no build command, is a named object in `tasks`. There is no separate top-level source catalog. No per-module file, Python backend or plugin is needed:
 
 ```json
 {
@@ -140,6 +140,29 @@ Source downloaders are selected by `source.type`: omitted or `"git"` uses Git; `
 ./devtool build all             # all default modules, in configuration order
 ```
 
+Download-only dependencies are also ordinary task objects. Reference their task names in `source_dependencies`; use `"status": "disabled"` to turn off obsolete or temporarily unused tasks, or `"default": false` to keep a valid task available for explicit selection without including it in the default operation.
+
+```json
+{
+  "tasks": {
+    "app": {
+      "source": {"url": "https://example.invalid/app.git"},
+      "source_dependencies": ["library"],
+      "build_commands": [["make"]]
+    },
+    "library": {
+      "source": {"url": "https://example.invalid/library.git"}
+    },
+    "old-app": {
+      "status": "disabled",
+      "source": {"url": "https://example.invalid/old.git"}
+    }
+  }
+}
+```
+
+Disabled tasks do not generate executable operations or source downloads; they appear in `list` and `validate`. Declaring an enabled task's source dependency as disabled is an error. For a delegated backend, its business-specific selection flags must also honor the task status.
+
 Download, build, clean and deployment are separate phases, not implicit dependencies. Tasks can share source entries and use the existing dependency, target, artifact and transfer controls. See [module-oriented tasks](docs/configuration.md#module-oriented-tasks) for the complete fields and [example](examples/modules/devtool.json).
 
 If the project already has a command-line backend that parses its own actions and options, delegate those actions in two declarations instead of repeating every flag and module:
@@ -150,16 +173,18 @@ If the project already has a command-line backend that parses its own actions an
     "command": ["python3", "-m", "my_project"],
     "actions": ["clone", "update", "build", "deploy", "test"]
   },
-  "sources": {
+  "tasks": {
     "component": {
-      "url": "https://example.invalid/component.git",
-      "branch": "main"
+      "source": {
+        "url": "https://example.invalid/component.git",
+        "branch": "main"
+      }
     }
   }
 }
 ```
 
-`devtool build server --jobs 8` invokes `python3 -m my_project build server --jobs 8`. Devtool still handles planning, local preflight, execution, locks and operation history. The backend owns its business arguments and can read `[sources]` from the same file. Use this only when an existing backend already implements those operations; otherwise module-oriented `[tasks]`, ordinary `[commands]` and native `[sources]` are sufficient. See [backend delegation](docs/configuration.md#delegate-an-existing-project-backend).
+`devtool build server --jobs 8` invokes `python3 -m my_project build server --jobs 8`. Devtool still handles planning, local preflight, execution, locks and operation history. The backend owns its business arguments and can read source objects directly in `tasks` from the same file. Use this only when an existing backend already implements those operations; otherwise module-oriented `tasks` and ordinary `commands` are sufficient. See [backend delegation](docs/configuration.md#delegate-an-existing-project-backend).
 
 ## 4. Run the commands
 
