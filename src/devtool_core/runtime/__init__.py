@@ -30,8 +30,13 @@ def external_environment(environment=None, *, executable=None):
             result.pop("LD_LIBRARY_PATH", None)
         else:
             result["LD_LIBRARY_PATH"] = original
-        if executable and os.path.realpath(executable) == os.path.realpath(sys.executable):
-            result["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+        # Shells, Python scripts and other tools can later invoke a frozen
+        # executable themselves. All independent launches (including helpers)
+        # must start outside this bootloader's private application state.
+        for key in tuple(result):
+            if key.startswith("_PYI_"):
+                del result[key]
+        result["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
     return result
 
 

@@ -289,7 +289,7 @@ Enable an optional journal in the project configuration to analyze deployment an
 
 Devtool records the task/module, source or image, destination, target, timestamps, outcome and actual rsync sent/received bytes when available. The journal uses JSON Lines (one JSON object per line), with private permissions and concurrent-writer-safe retention. Disabling it preserves previous entries. `validate`, `plan` and `--check` never write the file.
 
-Direct rsync commands (including `devtool exec -- rsync ...`) and native rsync/OCI transfers are measured automatically. Project scripts can forward their own exact statistics by running `LC_ALL=C rsync --stats --no-human-readable ...` and passing its output through to Devtool. A script performing several module transfers can emit a `DEVTOOL_TRANSFER` JSON label before each rsync invocation to associate its module, endpoints and direction with the observed counters. SSH or deployment operations without observable counters are recorded with unknown byte counts, not inferred from artifact sizes.
+Direct rsync commands (including `devtool exec -- rsync ...`) and native rsync/OCI transfers are measured automatically. Project scripts can forward their own exact statistics by running `LC_ALL=C rsync --stats --no-human-readable ...` and passing its output through to Devtool. A script performing several module transfers can emit a `DEVTOOL_TRANSFER` JSON label before each rsync invocation to associate its module, endpoints and direction with the observed counters. If a project script delegates OCI staging to the shared Devtool helper, forward its unchanged one-line JSON result after the module label. A verified already-present image produces a separate `measurement: "skipped"` record with zero rsync bytes; unsupported or unverified reports remain unknown. SSH or deployment operations without observable counters are recorded with unknown byte counts, not inferred from artifact sizes.
 
 The `sent_bytes`, `received_bytes` and `total_bytes` fields measure rsync protocol traffic, including negotiation and metadata, but not SSH/TCP/IP overhead. A no-change incremental sync still exchanges some bytes; dry runs are marked separately. Inspect recent entries with:
 
@@ -298,6 +298,27 @@ tail -n 10 .devtool/transfer-history.jsonl
 ```
 
 See [transfer history](docs/configuration.md#transfer-history) for the complete record schema, retention behavior and examples for aggregating usage by module.
+
+### Safe interruption of long operations
+
+Simple commands still terminate their owned process group on interruption. A long-running task can explicitly opt in to draining its current command rather than immediately signalling it. For example, a module deployment can set:
+
+```json
+{
+  "tasks": {
+    "api": {
+      "deploy": {
+        "commands": [["./scripts/deploy-api.sh"]],
+        "interrupt_policy": "drain",
+        "termination_grace_seconds": 30,
+        "timeout": 1800
+      }
+    }
+  }
+}
+```
+
+The first Ctrl-C or SIGTERM stops scheduling subsequent commands, but lets the current command finish while retaining the resource locks and streaming its output. A second interruption forces termination; the configured timeout continues to apply. The default `terminate` policy sends SIGTERM and allows three seconds (or the configured grace) before SIGKILL. The operation record distinguishes the cancellation/timeout from the observed process result and potentially unknown external outcomes. No automatic retry or rollback follows an interruption. See [interruption policy](docs/configuration.md#interruption-policy).
 
 ## 5. Combine commands into workflows when needed
 

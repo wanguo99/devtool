@@ -59,7 +59,17 @@ def parse_transfers(value, key, targets):
     return transfers
 
 
-TASK_FIELDS = {"description", "dependencies", "commands", "cwd", "env", "secret_env", "resources", "timeout", "artifacts", "target", "transfers", "requires", "verify_manifests", "manifest", "images", "tools", "steps", "when", "on_failure", "cleanup", "forward_args"}
+def interrupt_settings(spec, label, *, inherit=False):
+    policy = spec.get("interrupt_policy", None if inherit else "terminate")
+    grace = spec.get("termination_grace_seconds", None if inherit else 3)
+    if ("interrupt_policy" in spec or policy is not None) and policy not in ("terminate", "drain"):
+        raise DevtoolError(f"{label}.interrupt_policy must be 'terminate' or 'drain'")
+    if ("termination_grace_seconds" in spec or grace is not None) and (type(grace) is not int or grace < 1):
+        raise DevtoolError(f"{label}.termination_grace_seconds must be a positive integer")
+    return policy, grace
+
+
+TASK_FIELDS = {"description", "dependencies", "commands", "cwd", "env", "secret_env", "resources", "timeout", "artifacts", "target", "transfers", "requires", "verify_manifests", "manifest", "images", "tools", "steps", "when", "on_failure", "cleanup", "forward_args", "interrupt_policy", "termination_grace_seconds"}
 
 
 def parse_tasks(data, defaults, parameters, targets):
@@ -89,7 +99,7 @@ def parse_tasks(data, defaults, parameters, targets):
         command_steps=[]
         for i, raw in enumerate(raw_steps,1):
             label=f"{key}.steps[{i}]"
-            item=fields(raw,{"command","cwd","env","secret_env","timeout","target","when","transfer_module","arguments"},label)
+            item=fields(raw,{"command","cwd","env","secret_env","timeout","target","when","transfer_module","arguments","interrupt_policy","termination_grace_seconds"},label)
             step_target=item.get("target")
             if step_target is not None and (not isinstance(step_target,str) or step_target not in {"local",*targets}):
                 raise DevtoolError(f"invalid target in {label}")
@@ -109,7 +119,7 @@ def parse_tasks(data, defaults, parameters, targets):
                                              environment(item.get("env",{}),label),environment(item.get("secret_env",{}),label,True),
                                              timeout,step_target,conditions(item.get("when",{}),label,parameters),
                                              identifier(item["transfer_module"], label+".transfer_module") if "transfer_module" in item else "",
-                                             tuple(arguments)))
+                                             tuple(arguments), *interrupt_settings(item, label, inherit=True)))
         recovery=parse_commands(spec.get("on_failure",[]),f"{key}.on_failure")
         cleanup=parse_commands(spec.get("cleanup",[]),f"{key}.cleanup")
         transfers = parse_transfers(spec.get("transfers", []), key, targets)
@@ -145,9 +155,10 @@ def parse_tasks(data, defaults, parameters, targets):
             raise DevtoolError(f"task {key} declares local outputs but uses a non-local target")
         if manifest and not (artifacts or images):
             raise DevtoolError(f"task {key} manifest needs artifacts or images")
+        policy, grace = interrupt_settings(spec, key)
         tasks[key] = Task(name=key, description=description, dependencies=deps, commands=commands, cwd=cwd,
                           env=dict(env), secret_env=dict(secret_env), resources=resources, timeout=timeout,
                           artifacts=artifacts, target=target, transfers=tuple(transfers), requires=requires,
                           verify_manifests=manifests, manifest=manifest, images=images, tools=tools, steps=tuple(command_steps), when=conditions(spec.get("when",{}),key,parameters),
-                          on_failure=recovery, cleanup=cleanup, forward_args=forward_args)
+                          on_failure=recovery, cleanup=cleanup, forward_args=forward_args, interrupt_policy=policy, termination_grace_seconds=grace)
     return (tasks, global_env)

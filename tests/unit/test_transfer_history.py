@@ -236,12 +236,20 @@ class TransferHistoryTests(unittest.TestCase):
                                                      'image': 'example.invalid/api:2'}],
                                       'commands': [['./activate.sh']]}}}
         plan = self.plan(body, "deploy.api", {"transfer_history": {**SETTINGS["transfer_history"], "max_records": 10}})
-        def step_output(step, *args, observer=None):
+        def step_output(step, *args, observer=None, progress=None):
             if step.transfer_info.get("kind") == "rsync":
                 for line in STATS.splitlines():
                     observer(line)
             elif step.transfer_info.get("kind") == "oci-delta":
-                observer('{"transport":"oci-delta","image":"example.invalid/api:1","already_present":true}')
+                from devtool_core.delivery.oci import send_candidate
+                from devtool_core.model import Target
+                from devtool_core.runtime.transfer_receipts import RECEIPT_ENV
+                with patch.dict(os.environ, {RECEIPT_ENV: step.env[RECEIPT_ENV]}), \
+                        patch("devtool_core.delivery.oci.docker_identity", return_value="sha256:" + "a"*64 + " linux/amd64"), \
+                        contextlib.redirect_stdout(io.StringIO()) as result:
+                    send_candidate(Target("transfer", "ssh", "/srv/demo", "dev@example.invalid"),
+                                   "example.invalid/api:1", "cache")
+                observer(result.getvalue())
             return 0, False
         with patch("devtool_core.execution.runner.run_step", side_effect=step_output):
             self.assertEqual(self.run_plan(plan)[0], 0)
@@ -346,3 +354,80 @@ class TransferHistoryTests(unittest.TestCase):
              "transfer_module": "component"}
         ]}}})
         self.assertEqual(plan.steps[0].transfer_info["module"], "component")
+
+    @unittest.skipUnless(shutil.which("rsync"), "rsync not installed")
+    def test_scripted_verified_oci_skip_mixed_with_rsync_unknown_and_failure(self):
+        # Only the real transport helper creates receipts. The Docker and SSH
+        # programs below return a controlled identity, without contacting hosts.
+        identity = "sha256:" + "b"*64 + " linux/amd64"
+        for name in ("docker", "ssh"):
+            fake = self.root / name
+            fake.write_text("#!/bin/sh\nprintf '%s\\n' '" + identity + "'\n")
+            fake.chmod(0o700)
+        (self.root / "payload").write_bytes(b"fixture" * 256)
+        script = self.root / "deploy.py"
+        script.write_text("""
+import json, os, subprocess, sys
+from pathlib import Path
+def label(module, **kwargs):
+    print("DEVTOOL_TRANSFER " + json.dumps({"module": module, **kwargs}), flush=True)
+def helper():
+    return subprocess.check_output([sys.executable, "-m", "devtool_core.transport", "oci-delta",
+        "--host", "dev@example.invalid", "--workdir", "/srv/demo", "--image", "fixture:1",
+        "--destination", "cache"], text=True)
+label("files", sources=["payload"], direction="local")
+subprocess.run(["rsync", "-a", "--stats", "--no-human-readable", "payload", "copy"], check=True,
+               env={**os.environ, "LC_ALL": "C"})
+label("cached", image="fixture:1", target="example.invalid", direction="send")
+result = helper()
+print(result, end="", flush=True)
+Path("forwarded.json").write_text(result)
+label("plain-output")
+print(json.dumps({"transport":"oci-delta","image":"fixture:1","already_present":True}), flush=True)
+label("replay")
+print(result, end="", flush=True)
+label("mismatched", image="different:1")
+print(helper(), end="", flush=True)
+label("wrong-target", target="other.invalid")
+print(helper(), end="", flush=True)
+label("failed")
+raise SystemExit(7)
+""")
+        body = {"tasks": {"deploy.api": {"commands": [[sys.executable, str(script)]],
+                  "env": {"PATH": str(self.root) + os.pathsep + os.environ["PATH"],
+                          "PYTHONPATH": str(Path(__file__).resolve().parents[2] / "src")}}}}
+        settings = {"transfer_history": {**SETTINGS["transfer_history"], "max_records": 20}}
+        code, out, err = self.run_plan(self.plan(body, "deploy.api", settings))
+        self.assertEqual(code, 7, out + err)
+        files, skip, plain, replay, mismatch, wrong_target, failed = self.entries()
+        self.assertEqual([r["module"] for r in self.entries()],
+                         ["files", "cached", "plain-output", "replay", "mismatched", "wrong-target", "failed"])
+        self.assertEqual(files["measurement"], "rsync")
+        self.assertGreater(files["total_bytes"], 0)
+        self.assertEqual((self.root / "copy").read_bytes(), (self.root / "payload").read_bytes())
+        self.assertEqual(skip["kind"], "oci-delta")
+        self.assertEqual(skip["image"], "fixture:1")
+        self.assertEqual(skip["target"], "example.invalid")
+        self.assertEqual(skip["destination"], "cache")
+        self.assertEqual((skip["sent_bytes"], skip["received_bytes"], skip["total_bytes"]), (0, 0, 0))
+        self.assertEqual(skip["measurement"], "skipped")
+        for record in (plain, replay, mismatch, wrong_target, failed):
+            self.assertEqual(record["measurement"], "unavailable")
+            self.assertIsNone(record["total_bytes"])
+        self.assertEqual([r["report_index"] for r in self.entries()], list(range(1, 8)))
+        self.assertTrue(all(r["status"] == "FAILED" and r["exit_code"] == 7 for r in self.entries()))
+        self.assertNotIn("devtool_transfer_receipt", self.journal.read_text())
+        # A previously forwarded genuine report cannot be used in a new step.
+        body = {"commands": {"deploy.api": [sys.executable, "-c",
+                    "from pathlib import Path; print('DEVTOOL_TRANSFER {\\\"module\\\":\\\"old\\\"}'); print(Path('forwarded.json').read_text())"]}}
+        self.assertEqual(self.run_plan(self.plan(body, "deploy.api", settings))[0], 0)
+        self.assertEqual(self.entries()[-1]["measurement"], "unavailable")
+
+    def test_label_cannot_claim_skip_or_outcome(self):
+        capture = RsyncReports(10, {"kind": "deployment"})
+        for bad in ('{"module":"api","measurement":"skipped"}',
+                    '{"module":"api","already_present":true}',
+                    '{"module":"api","status":"SUCCEEDED"}'):
+            capture.line("DEVTOOL_TRANSFER " + bad)
+        capture.line('{"transport":"oci-delta","image":"fixture:1","already_present":true}')
+        self.assertEqual(list(capture.finish()), [])

@@ -37,6 +37,8 @@ def action_parsers(subparsers, extra_actions=(), options=()):
     task_arguments(task,options)
     direct = subparsers.add_parser("exec", help="run an explicit local command using the recorded executor")
     direct.add_argument("--timeout", type=int)
+    direct.add_argument("--interrupt-policy", choices=("terminate", "drain"), default="terminate")
+    direct.add_argument("--termination-grace-seconds", type=int, default=3)
     direct.add_argument("--dry-run", action="store_true")
     direct.add_argument("--check", action="store_true")
     direct.add_argument("--json", action="store_true")

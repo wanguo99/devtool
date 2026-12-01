@@ -22,7 +22,14 @@ class RuntimeTests(unittest.TestCase):
             self.assertEqual(env['LD_LIBRARY_PATH'],'/original')
             self.assertNotIn('LD_LIBRARY_PATH_ORIG',env)
             self.assertEqual(env['PYINSTALLER_RESET_ENVIRONMENT'],'1')
-            self.assertNotIn('LD_LIBRARY_PATH',external_environment({'LD_LIBRARY_PATH':'/bundle'},executable='/usr/bin/git'))
+            original = {'LD_LIBRARY_PATH':'/bundle', '_PYI_PARENT_PROCESS_LEVEL':'1',
+                        '_PYI_ARCHIVE_FILE':'/opt/tools/devtool', 'OTHER':'yes'}
+            child = external_environment(original, executable='/usr/bin/python3')
+            self.assertNotIn('LD_LIBRARY_PATH', child)
+            self.assertEqual(child['PYINSTALLER_RESET_ENVIRONMENT'], '1')
+            self.assertEqual(child['OTHER'], 'yes')
+            self.assertFalse(any(key.startswith('_PYI_') for key in child))
+            self.assertIn('_PYI_ARCHIVE_FILE', original)
         self.assertEqual(helper_command('transport')[1:],('-m','devtool_core.transport'))
 
     def test_frozen_transfer_plan_uses_binary_on_both_ends(self):
@@ -40,3 +47,15 @@ class RuntimeTests(unittest.TestCase):
         with patch.object(ssh,'remote') as remote:
             ssh.remote_helper(target,['verify-tree','--path','/srv/demo/stage','--sha256','a'*64])
             self.assertEqual(remote.call_args.args[1][:3],['/opt/devtool','_internal','transport'])
+
+    def test_transport_preserves_unknown_ssh_exit(self):
+        import contextlib
+        import io
+        import subprocess
+        from devtool_core.cli.transport import main
+        argv = ["oci-delta", "--host", "dev@example.invalid", "--workdir", "/srv/demo",
+                "--image", "fixture:1", "--destination", "cache"]
+        with patch("devtool_core.delivery.oci.send_candidate",
+                   side_effect=subprocess.CalledProcessError(255, ["ssh"])), \
+                contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(main(argv), 255)

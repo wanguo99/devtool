@@ -31,7 +31,7 @@ Copy the generated file to the project's root with executable permissions and ve
 
 Configured build scripts still require their own runtimes and tools. A Python build script needs Python; a Docker build needs Docker. The executable does not package every possible external project dependency.
 
-The frozen engine runs its internal helpers via the same executable. For SSH file/OCI staging, the target needs a matching architecture's executable in its configured workspace (`./devtool` by default for frozen callers). An SSH target may set `engine = "/usr/local/bin/devtool"` when installed centrally. Source/Python-mode configurations without `engine` retain their previous Python-module helper invocation. Target helper versions should match the sender.
+The frozen engine runs its internal helpers via the same executable. For SSH file/OCI staging, the target needs a matching architecture's executable in its configured workspace (`./devtool` by default for frozen callers). An SSH target may set `engine = "/usr/local/bin/devtool"` when installed centrally. Source/Python-mode configurations without `engine` retain their previous Python-module helper invocation. Target helper versions should match the sender. Independent external commands (including scripts invoking Devtool again) receive the system library path rather than bundled libraries, and a fresh bootloader environment. No project-specific environment workaround is needed for nested frozen invocations.
 
 ## Verify
 
@@ -40,4 +40,4 @@ The frozen engine runs its internal helpers via the same executable. For SSH fil
 # or ./scripts/test-binary.sh
 ```
 
-This opt-in test copies the executable and a fixture config into an isolated Debian Bullseye container with no Python installed, executes ordinary commands and parameter forwarding, and completes an internal archive export/import and artifact manifest verification. No real project deployment or external service is touched.
+This opt-in test copies the executable and a fixture config into an isolated Debian Bullseye container with no Python installed, executes ordinary commands and parameter forwarding, and completes an internal archive export/import and artifact manifest verification. It also invokes the same binary through a shell, verifies a forwarded OCI skip using controlled local transport fixtures, and tests a Python caller plus PID and terminal process-group interruptions on the build host when Python is available. No real project deployment or external service is touched.

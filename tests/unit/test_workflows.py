@@ -90,6 +90,21 @@ class WorkflowTests(unittest.TestCase):
             code,out,_=self.cli('deploy','--json')
         self.assertEqual(code,255);self.assertEqual(json.loads(out)['status'],'INTERRUPTED_UNKNOWN');self.assertEqual(run.call_count,1)
 
+    def test_native_transfer_unknown_outcome_skips_recovery(self):
+        self.load({"targets": {"lab": {"kind": "ssh", "host": "dev@example.invalid", "workdir": "/srv/demo"}},
+                   "tasks": {"deploy": {"transfers": [{"kind": "oci-delta", "target": "lab",
+                                                        "image": "fixture:1", "destination": "cache"}],
+                                        "commands": ["echo activate"], "on_failure": ["echo rollback"],
+                                        "cleanup": ["echo cleanup"]}}})
+        with patch("devtool_core.execution.runner.run_step", return_value=(255, False)) as run, \
+                patch("devtool_core.execution.runner.shutil.which", return_value="/usr/bin/fixture"):
+            code, out, _ = self.cli("deploy", "--json")
+        record = json.loads(out)
+        self.assertEqual(code, 255)
+        self.assertEqual(record["status"], "INTERRUPTED_UNKNOWN")
+        self.assertEqual(record["steps"][0]["status"], "INTERRUPTED_UNKNOWN")
+        self.assertEqual(run.call_count, 1)
+
     def test_preflight_only_task(self):
         self.load({'tasks': {'doctor': {'tools': ['devtool-definitely-missing-fixture'], 'requires': ['missing']}}})
         code,out,_=self.cli('doctor','--check');self.assertEqual(code,1)

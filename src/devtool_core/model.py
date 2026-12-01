@@ -74,6 +74,8 @@ class CommandStep:
     when: dict[str, tuple[str | int | bool, ...]] = field(default_factory=dict)
     transfer_module: str = ""
     arguments: tuple[tuple[tuple[str, ...], dict], ...] = ()
+    interrupt_policy: str | None = None
+    termination_grace_seconds: int | None = None
 
 
 @dataclass(frozen=True)
@@ -112,6 +114,8 @@ class Task:
     on_failure: tuple[tuple[str, ...], ...] = ()
     cleanup: tuple[tuple[str, ...], ...] = ()
     forward_args: bool = False
+    interrupt_policy: str = "terminate"
+    termination_grace_seconds: int = 3
 
 
 @dataclass(frozen=True)
@@ -164,11 +168,17 @@ class Step:
     target_kind: str = "local"
     tools: tuple[str, ...] = ()
     transfer_info: dict[str, Any] = field(default_factory=dict)
+    interrupt_policy: str = "terminate"
+    termination_grace_seconds: int = 3
 
     def public(self):
         value = {"task": self.task, "index": self.index, "argv": list(self.argv),
                 "cwd": str(self.cwd), "env": self.env, "secret_env": self.secret_env,
                 "timeout": self.timeout, "target": self.target, "target_kind": self.target_kind, "tools": list(self.tools)}
+        if self.interrupt_policy != "terminate":
+            value["interrupt_policy"] = self.interrupt_policy
+        if self.termination_grace_seconds != 3:
+            value["termination_grace_seconds"] = self.termination_grace_seconds
         if self.transfer_info:
             value["transfer_info"] = self.transfer_info
         return value

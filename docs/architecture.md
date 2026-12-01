@@ -72,7 +72,7 @@ flowchart TD
 
 Arrows represent implementation dependencies or explicit calls, not automatic deployment steps. The runtime has no dependency on the configuration, planning or execution layers. Directory identity and archive validation no longer import the staging transport. Docker image identity is shared at the runtime boundary instead of being implemented by the registry adapter. OCI archive validation/reconstruction is separate from Docker save/load and SSH transfer. Source declarations are distinct from Git execution.
 
-The optional transfer history settings travel through the shared project/plan contracts. Planning annotates explicitly configured transfers and uses the runtime's rsync command adapter for direct client arguments. The execution layer observes rsync reports from the normal process output independently of the bounded log, redacts record metadata, and owns JSON Lines retention, locking and atomic publication. Transport helpers do not depend on the journal or configuration loader; ordinary local-only plans remain independent of delivery adapters.
+The optional transfer history settings travel through the shared project/plan contracts. Planning annotates explicitly configured transfers and uses the runtime's rsync command adapter for direct client arguments. The execution layer observes rsync reports from the normal process output independently of the bounded log, redacts record metadata, and owns JSON Lines retention, locking and atomic publication. A private execution-only helper receipt correlates verified OCI skips with forwarded JSON results; the protocol resides in `runtime/transfer_receipts.py` and does not let labels supply outcomes or byte counts. Transport helpers do not depend on the journal or configuration loader; ordinary local-only plans remain independent of delivery adapters.
 
 Local-only projects do not load the remote delivery, Docker, SSH or Git execution modules to produce a plan. Optional features are imported at their explicit boundaries. The architecture regression tests check this in a fresh process and reject upward package dependencies.
 
@@ -82,7 +82,7 @@ Module leaves under the `tasks` hierarchy (the only source catalog; ancestor obj
 
 - Configuration schema or custom flags: start in `config/` and `cli/arguments.py`; add a configuration and plan regression test.
 - Task ordering, conditional execution, or templating: use `planning/`; keep plans read-only and parameter resolution per-plan.
-- Command/log/timeout behavior: use `execution/process.py` and `execution/preflight.py`; keep task orchestration in `execution/runner.py`.
+- Command/log/timeout behavior: use `execution/process.py` and `execution/preflight.py`; keep task orchestration in `execution/runner.py`. The process loop observes signals while streaming output; the runner persists drain/termination progress and holds plan locks until it returns.
 - New transport: keep argument planning in `delivery/planning.py`, protocol implementation in `delivery/`, and helper dispatch in `cli/transport.py`. Shared OS/SSH/Docker operations belong in `runtime/`; reuse artifact validation rather than importing a different transport for utility functions.
 - Source or artifact preparation: use `sources/` or `artifacts/` respectively. Keep these usable without importing application operations.
 

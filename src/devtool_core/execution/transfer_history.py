@@ -16,7 +16,7 @@ from ..model import DevtoolError
 SUMMARY = re.compile(r"sent (\S+) bytes\s+received (\S+) bytes\s+\S+ bytes/sec")
 NUMBER = re.compile(r"(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)")
 LABEL_PREFIX = "DEVTOOL_TRANSFER "
-LABEL_FIELDS = {"module", "sources", "destination", "direction", "target"}
+LABEL_FIELDS = {"module", "sources", "destination", "direction", "target", "image"}
 FIELDS = {
     "Total bytes sent": "sent_bytes",
     "Total bytes received": "received_bytes",
@@ -65,12 +65,13 @@ def transfer_labels(line):
 
 class RsyncReports:
     """Collect complete reports independent of the ordinary log byte limit."""
-    def __init__(self, limit, info):
+    def __init__(self, limit, info, receipt_dir=None, *, target="local"):
         self.reports = deque(maxlen=limit)
         self.info = info
         self.stats = None
         self.summary = False
-        self.already_present = False
+        self.receipt_dir = receipt_dir
+        self.target = target
         self.count = 0
         self.labels = {}
 
@@ -121,15 +122,41 @@ class RsyncReports:
                 if self.stats.get(key) is None:
                     self.stats[key] = exact_number(value)
             self.summary = True
-        if self.info.get("kind") == "oci-delta" and line.startswith("{"):
+        if line.startswith("{") and self.receipt_dir is not None:
             try:
                 report = json.loads(line)
             except (ValueError, RecursionError):
                 return
-            if (isinstance(report, dict) and report.get("transport") == "oci-delta"
-                    and report.get("already_present") is True
-                    and report.get("image") == self.info.get("image")):
-                self.already_present = True
+            if isinstance(report, dict):
+                self.skip(report)
+
+    def skip(self, output):
+        from ..runtime.transfer_receipts import read_skip
+        receipt = read_skip(self.receipt_dir, output)
+        if receipt is None:
+            return
+        expected = {**self.info, **self.labels}
+        targets = {receipt["target"], receipt["host"], receipt["host"].rsplit("@", 1)[-1]}
+        if (expected.get("image", receipt["image"]) != receipt["image"]
+                or self.info.get("host", receipt["host"]) != receipt["host"]
+                or self.info.get("port", receipt["port"]) != receipt["port"]
+                or self.info.get("destination", receipt["destination"]) != receipt["destination"]
+                or self.labels.get("target", receipt["target"]) not in targets
+                or expected.get("direction", "send") != "send"):
+            return
+        # A cached image result is not an rsync invocation and contributes
+        # zero rsync protocol bytes. Keep any preceding complete report separate.
+        if self.stats is not None:
+            self.commit(flush_unreported=True)
+        self.count += 1
+        self.reports.append({**self.labels, "kind": "oci-delta",
+                             "image": receipt["image"],
+                             "target": self.labels.get("target", self.target if self.info.get("kind") == "oci-delta" else receipt["host"]),
+                             "destination": self.labels.get("destination", receipt["destination"]),
+                             "direction": "send", "measurement": "skipped",
+                             "sent_bytes": 0, "received_bytes": 0, "total_bytes": 0,
+                             "report_index": self.count, "dry_run": False})
+        self.labels = {}
 
     def finish(self):
         self.commit(flush_unreported=True)
@@ -158,12 +185,11 @@ def records_for_step(plan, step, operation, current, capture):
         if kind in ("command", "deployment", "ssh"):
             kind = "rsync"
     else:
-        skipped = capture.already_present and current["status"] == "SUCCEEDED"
         reports = [{
-            "measurement": "skipped" if skipped else "unavailable",
-            "sent_bytes": 0 if skipped else None,
-            "received_bytes": 0 if skipped else None,
-            "total_bytes": 0 if skipped else None,
+            "measurement": "unavailable",
+            "sent_bytes": None,
+            "received_bytes": None,
+            "total_bytes": None,
             "dry_run": step.transfer_info.get("dry_run"),
         }]
     status = current["status"]
@@ -176,6 +202,7 @@ def records_for_step(plan, step, operation, current, capture):
         "started_at": current["started_at"], "finished_at": current["finished_at"],
         "status": status, "exit_code": current["exit_code"],
         **step.transfer_info, "kind": kind,
+        **({"interruption": current["interruption"]} if "interruption" in current else {}),
         **report,
     } for report in reports]
 

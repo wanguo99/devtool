@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
+import tempfile
 import os
 from pathlib import Path
 import shlex
@@ -11,7 +13,7 @@ import sys
 
 from ..artifacts.identity import describe
 from ..model import Plan, DevtoolError
-from .process import LOG_LIMIT, Timeout, run_step
+from .process import LOG_LIMIT, StepInterrupted, run_step
 from .secrets import resolve_environment, secret_values
 from .state import StateStore, now, state_directory
 
@@ -35,6 +37,7 @@ def execute(plan: Plan, *, state_root: Path | None = None, log_limit=LOG_LIMIT, 
         current = None
         capture = None
         current_step = None
+        receipts = None
         def save_transfer():
             if capture is None:
                 return
@@ -54,24 +57,43 @@ def execute(plan: Plan, *, state_root: Path | None = None, log_limit=LOG_LIMIT, 
         for step in plan.steps:
             steps_by_task.setdefault(step.task, []).append(step)
         def logged(step,phase="command"):
-            nonlocal current, capture, current_step
+            nonlocal current, capture, current_step, receipts
             label=f"{len(record['steps'])+1:03d}-{step.task}-{phase}-{step.index}.log"
             current={"task":step.task,"index":step.index,"phase":phase,"status":"RUNNING","started_at":now(),"log":label}
             current_step = step
             capture = None
             if plan.transfer_history.enabled:
                 from .transfer_history import RsyncReports
-                capture = RsyncReports(plan.transfer_history.max_records, step.transfer_info)
+                from ..runtime.transfer_receipts import RECEIPT_ENV
+                # Execution-only private channel; never part of the plan.
+                try:
+                    receipts = tempfile.TemporaryDirectory(prefix=".receipts-", dir=directory, ignore_cleanup_errors=True)
+                except OSError as exc:
+                    current["transfer_history_error"] = redactor.text(str(exc))
+                    print("[devtool] transfer history: " + current["transfer_history_error"], file=sys.stderr, flush=True)
+                capture = RsyncReports(plan.transfer_history.max_records, step.transfer_info,
+                                       receipts.name if receipts else None, target=step.target)
+                step = replace(step, env={**step.env, RECEIPT_ENV: receipts.name if receipts else ""})
             record["steps"].append(current);store.save(record)
             print(redactor.text(f"[{step.task}:{phase}:{step.index}] {shlex.join(step.argv)}"),file=sys.stderr,flush=True)
             fd=os.open(directory/label,os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600)
+            def progress(status, details):
+                current.update(status=status, interruption=details)
+                record.update(status=status, interruption=details)
+                store.save(record)
             with os.fdopen(fd,"w",encoding="utf-8") as stream:
                 result,truncated=run_step(step,stream,redactor,log_limit,sys.stderr if json_output else None,
-                                          observer=capture.line if capture is not None else None)
-            current.update(status="SUCCEEDED" if result==0 else "FAILED",exit_code=result,finished_at=now(),log_truncated=truncated)
+                                          observer=capture.line if capture is not None else None, progress=progress)
+            unknown = (step.target_kind == "ssh" or (step.target_kind == "transfer" and step.target != "local")
+                       or Path(step.argv[0]).name == "ssh") and result == 255
+            current.update(status="INTERRUPTED_UNKNOWN" if unknown else "SUCCEEDED" if result==0 else "FAILED",
+                           exit_code=result,finished_at=now(),log_truncated=truncated)
             save_transfer()
+            if receipts is not None:
+                receipts.cleanup()
+                receipts = None
             store.save(record);current=None
-            if step.target_kind=="ssh" and result==255:
+            if unknown:
                 raise UnknownOutcome("SSH connection failed or was lost; inspect the target before retrying")
             return result
 
@@ -127,16 +149,27 @@ def execute(plan: Plan, *, state_root: Path | None = None, log_limit=LOG_LIMIT, 
         except UnknownOutcome as exc:
             code = 255
             record.update(status="INTERRUPTED_UNKNOWN",error=redactor.text(str(exc)))
-        except Timeout as exc:
-            code = 124
-            record.update(status="TIMED_OUT", error=redactor.text(str(exc)))
+        except StepInterrupted as exc:
+            code = exc.exit_code
+            details = exc.details
+            external = (current_step.target_kind in ("ssh", "docker")
+                        or (current_step.target_kind == "transfer" and current_step.target != "local")
+                        or Path(current_step.argv[0]).name in ("ssh", "scp", "sftp"))
+            if external and details["process_exit_code"] == 255:
+                details["outcome"] = "unknown"
+            status = ("INTERRUPTED_UNKNOWN" if external and details["outcome"] == "unknown"
+                      else "TIMED_OUT" if details["reason"] == "timeout" else "CANCELLED")
+            record.update(status=status, error=redactor.text(str(exc)), interruption=details)
+            current.update(interruption=details, log_truncated=exc.truncated)
         except (OSError, DevtoolError, subprocess.SubprocessError, json.JSONDecodeError) as exc:
             code = code or 1
             record.update(status="FAILED", error=redactor.text(str(exc)))
         finally:
-            if current and current["status"] == "RUNNING":
+            if current and current["status"] in ("RUNNING", "DRAINING", "TERMINATING"):
                 current.update(status=record["status"], exit_code=code, finished_at=now())
                 save_transfer()
+            if receipts is not None:
+                receipts.cleanup()
             record.update(exit_code=code, finished_at=now())
             store.save(record)
         if code:

@@ -53,6 +53,8 @@ def direct_plan(project, args):
         raise DevtoolError("exec requires -- COMMAND [ARG ...]")
     if args.timeout is not None and args.timeout < 1:
         raise DevtoolError("exec timeout must be positive")
+    if args.termination_grace_seconds < 1:
+        raise DevtoolError("exec termination grace must be positive")
     info = {}
     if project.transfer_history.enabled:
         from ..runtime.rsync import prepare_rsync
@@ -62,7 +64,8 @@ def direct_plan(project, args):
         env["DEVTOOL_CONFIG"] = str(project.config)
         env["DEVTOOL_PROJECT_ROOT"] = str(project.root)
     step = Step("exec", 1, tuple(argv), project.root, env=env,
-                timeout=args.timeout, transfer_info=info)
+                timeout=args.timeout, transfer_info=info, interrupt_policy=args.interrupt_policy,
+                termination_grace_seconds=args.termination_grace_seconds)
     return Plan(project.name, project.root, "exec", ("exec",), (step,), {}, ("project",),
                 transfer_history=project.transfer_history, config=project.config)
 

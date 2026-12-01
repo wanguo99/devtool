@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add task/step interruption policies (`terminate` or `drain`) and configurable termination grace. Continue reading output and retaining resource locks while waiting; persist drain/termination state, process results and unknown external outcomes without scheduling automatic retries or recovery. Coalesce duplicate foreground-group signals delivered by the frozen bootloader.
+- Correlate verified already-present OCI results from scripted or native shared helpers using step-private, single-use receipts. Preserve distinct skipped, measured and unavailable records; descriptive labels cannot supply counters or outcomes.
+- Reset frozen runtime environment for every independent external launch, including nested invocations via Python or shell scripts. Retain original system library paths and packaged helper dispatch.
+
 - Promote config, download, build, deploy, start, stop and update as dedicated engineering commands. Update executes explicit service update_commands; download --refresh fetches existing Git sources or pulls configured images. Optional engineering actions remain configured tasks, not hard-coded primary commands.
 
 - Add config [FILE] to show or validate and change the default configuration symlink. Explicit -c remains a per-invocation override; existing regular JSON files are never overwritten.

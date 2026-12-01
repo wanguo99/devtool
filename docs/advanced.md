@@ -31,7 +31,7 @@ These features are optional. A project can use only the `[commands]` table in it
 }
 ```
 
-- `timeout` is an optional per-command wall-clock limit in seconds. Omit it for an unbounded build. Ctrl-C stops the owned local subprocess group. An interrupted external operation may require project-specific reconciliation; Devtool does not automatically retry a deployment.
+- `timeout` is an optional per-command wall-clock limit in seconds. Omit it for an unbounded build. The default interruption policy sends SIGTERM to the owned local subprocess group and waits up to three seconds before SIGKILL. Long-running operations can opt into `interrupt_policy: "drain"` and/or a longer `termination_grace_seconds`. See [interruption policy](configuration.md#interruption-policy) for cancellation, timeout and unknown external outcome semantics. Devtool does not automatically retry a deployment.
 - `resources` declares locks held for the entire plan. The default is `["project"]`, scoped to the project checkout. Explicitly empty `resources = []` is useful for independent read-only tasks. Tasks using custom locks must share the relevant lock name to exclude one another.
 - `artifacts` declares project-relative files or directories to verify after that task succeeds. Their SHA-256, type and size are recorded (directory identities include relative names, modes, content and links). This records observed outputs, not a promise that an unchanged artifact was newly built.
 - `secret_env` maps child environment names to host environment references. Missing references stop the plan before any commands run; stored plans contain references, not resolved values. Non-secret `env`/parameters must not contain credentials. Known values are redacted from console output and stored logs, but projects should still avoid printing secrets or encoded derivatives. Child commands inherit the caller's environment.
@@ -190,7 +190,7 @@ The provider defines `provide(context)` and returns tables for `tasks`, `paramet
 ./devtool --project examples/provider --allow-providers task verify
 ```
 
-For a one-off local command, use `devtool exec -- COMMAND ARG...`. It does not require a configuration file, uses the selected project root (or the current directory when no project is present), and records the result using the same runner. `--timeout` limits the command. No shell is inferred; a shell must be explicitly requested as the command. This is a local developer tool, not a remotely accessible command service.
+For a one-off local command, use `devtool exec -- COMMAND ARG...`. It does not require a configuration file, uses the selected project root (or the current directory when no project is present), and records the result using the same runner. `--timeout` limits the command; `--interrupt-policy drain` and `--termination-grace-seconds N` customize interruption. No shell is inferred; a shell must be explicitly requested as the command. This is a local developer tool, not a remotely accessible command service.
 
 ```sh
 devtool exec --timeout 30 -- python3 --version

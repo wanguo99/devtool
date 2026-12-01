@@ -8,9 +8,11 @@ import signal
 import subprocess
 import sys
 import time
+import threading
+from contextlib import contextmanager
 
 from ..model import Step, DevtoolError
-from ..runtime import external_environment
+from ..runtime import external_environment, frozen
 from .preflight import command_path
 from .secrets import Redactor, resolve_environment
 
@@ -18,8 +20,46 @@ LOG_LIMIT = 8 * 1024 * 1024
 LINE_LIMIT = 64 * 1024
 
 
-class Timeout(DevtoolError):
-    pass
+class StepInterrupted(DevtoolError):
+    def __init__(self, message, details, exit_code, truncated):
+        super().__init__(message)
+        self.details = details
+        self.exit_code = exit_code
+        self.truncated = truncated
+
+
+@contextmanager
+def interruption_requests():
+    """Defer signal handling to the process loop, not arbitrary log/state writes."""
+    requests = []
+    handlers = {}
+    last_request = None
+    # A one-file bootloader and its Python worker share the terminal group.
+    # A single group signal can reach the worker directly and again through
+    # the bootloader's forwarding. Coalesce only that near-simultaneous
+    # duplicate, while retaining direct PID signalling.
+    coalesce = frozen()
+
+    def request(signum, frame):
+        nonlocal last_request
+        timestamp = time.monotonic()
+        if coalesce and last_request is not None:
+            previous, arrived = last_request
+            if previous == signum and timestamp - arrived < 0.15:
+                return
+        last_request = (signum, timestamp)
+        requests.append(signum)
+
+    if threading.current_thread() is threading.main_thread():
+        try:
+            for sig in (signal.SIGINT, signal.SIGTERM):
+                handlers[sig] = signal.signal(sig, request)
+            yield requests
+        finally:
+            for sig, handler in handlers.items():
+                signal.signal(sig, handler)
+    else:
+        yield requests
 
 
 class BoundedOutput:
@@ -77,28 +117,35 @@ class BoundedOutput:
         self.pending.clear()
 
 
-def stop_process(process):
-    # The child was started in a new process group. Never signal unrelated PIDs.
+def signal_group(process, sig):
     try:
-        os.killpg(process.pid, signal.SIGTERM)
-    except ProcessLookupError:
-        pass
-    try:
-        process.wait(timeout=3)
-    except subprocess.TimeoutExpired:
-        try:
-            os.killpg(process.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        process.wait(timeout=3)
-    # The leader may have exited while a child in the same group is still alive.
-    try:
-        os.killpg(process.pid, signal.SIGKILL)
+        os.killpg(process.pid, sig)
     except ProcessLookupError:
         pass
 
 
-def run_step(step: Step, stream, redactor, log_limit, console=None, observer=None):
+def group_alive(process):
+    try:
+        os.killpg(process.pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+
+
+def stop_process(process, grace):
+    # Exceptional executor failures still stop the owned process group.
+    signal_group(process, signal.SIGTERM)
+    deadline = time.monotonic() + grace
+    while time.monotonic() < deadline:
+        process.poll()
+        if not group_alive(process):
+            break
+        time.sleep(0.05)
+    signal_group(process, signal.SIGKILL)
+    process.wait()
+
+
+def run_step(step: Step, stream, redactor, log_limit, console=None, observer=None, progress=None):
     env = resolve_environment(step)
     if not step.cwd.is_dir():
         raise DevtoolError(f"working directory does not exist: {step.cwd}")
@@ -107,33 +154,95 @@ def run_step(step: Step, stream, redactor, log_limit, console=None, observer=Non
     missing_tools = [tool for tool in step.tools if not shutil.which(tool)]
     if missing_tools:
         raise DevtoolError("missing transport tools: " + ", ".join(missing_tools))
-    process = subprocess.Popen(step.argv, cwd=step.cwd, env=external_environment(env, executable=step.argv[0]), stdout=subprocess.PIPE,
-                               stderr=subprocess.STDOUT, start_new_session=True)
     output = BoundedOutput(stream, redactor, log_limit, console, observer)
-    started = time.monotonic()
-    exited = None
-    try:
-        with selectors.DefaultSelector() as selector:
-            selector.register(process.stdout, selectors.EVENT_READ)
-            while selector.get_map() or process.poll() is None:
-                if step.timeout is not None and time.monotonic() - started >= step.timeout:
-                    raise Timeout(f"step timed out after {step.timeout} seconds")
-                if process.poll() is not None:
-                    exited = exited or time.monotonic()
-                    # A deliberately detached service may still hold the pipe.
-                    if time.monotonic() - exited > 0.5:
-                        break
-                for key, _ in selector.select(0.1):
-                    chunk = os.read(key.fd, 8192)
-                    if chunk:
-                        output.feed(chunk)
-                    else:
-                        selector.unregister(key.fileobj)
-            code = process.wait()
-    except BaseException:
-        stop_process(process)
-        raise
-    finally:
-        output.finish()
-        process.stdout.close()
-    return (code if code >= 0 else 128 - code), output.truncated
+    with interruption_requests() as requests:
+        process = subprocess.Popen(step.argv, cwd=step.cwd, env=external_environment(env, executable=step.argv[0]),
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+        started = time.monotonic()
+        settled = None
+        reason = None
+        terminating = None
+        forced = False
+        seen = 0
+        details = {"policy": step.interrupt_policy, "termination_grace_seconds": step.termination_grace_seconds}
+
+        def announce(status, message):
+            print("[devtool] " + message, file=sys.stderr, flush=True)
+            if progress is not None:
+                progress(status, dict(details))
+
+        def terminate(message):
+            nonlocal terminating
+            terminating = time.monotonic()
+            signal_group(process, signal.SIGTERM)
+            announce("TERMINATING", message)
+
+        def force():
+            nonlocal forced
+            forced = True
+            details["forced"] = True
+            signal_group(process, signal.SIGKILL)
+            announce("TERMINATING", "forcing termination of the current process group")
+
+        try:
+            with selectors.DefaultSelector() as selector:
+                selector.register(process.stdout, selectors.EVENT_READ)
+                while True:
+                    now = time.monotonic()
+                    code = process.poll()
+                    if len(requests) > seen:
+                        if reason is None:
+                            reason = "interrupt"
+                            details.update(reason=reason, signal=signal.Signals(requests[0]).name)
+                            if step.interrupt_policy == "drain":
+                                announce("DRAINING", "waiting for the current command; interrupt again to force termination")
+                            else:
+                                terminate("interrupt requested; allowing the current command to terminate")
+                            seen = 1
+                        if len(requests) > seen:
+                            if not forced:
+                                force()
+                            seen = len(requests)
+                    if (not forced and terminating is None and code is None and step.timeout is not None
+                            and now - started >= step.timeout):
+                        reason = "timeout"
+                        details.update(reason=reason, timeout_seconds=step.timeout)
+                        terminate(f"step timed out after {step.timeout} seconds; allowing termination grace")
+                    if terminating is not None and not forced and now - terminating >= step.termination_grace_seconds:
+                        if group_alive(process):
+                            force()
+                    # Keep reading the pipe throughout the grace/drain window.
+                    # After TERM, wait for the whole owned group, not just its leader.
+                    if code is not None and (terminating is None or forced or not group_alive(process)):
+                        settled = settled or now
+                        if not selector.get_map() or now - settled > 0.5:
+                            break
+                    for key, _ in selector.select(0.1):
+                        chunk = os.read(key.fd, 8192)
+                        if chunk:
+                            output.feed(chunk)
+                        else:
+                            selector.unregister(key.fileobj)
+                code = process.wait()
+        except BaseException:
+            stop_process(process, step.termination_grace_seconds)
+            raise
+        finally:
+            output.finish()
+            process.stdout.close()
+        # A signal arriving during the final output flush still cancels the
+        # remaining plan, even though this command has already returned.
+        if reason is None and requests:
+            reason = "interrupt"
+            details.update(reason=reason, signal=signal.Signals(requests[0]).name)
+        normalized = code if code >= 0 else 128 - code
+        if reason is not None:
+            known = (reason == "interrupt" and terminating is None and not forced and code >= 0
+                     and not (step.target_kind != "local" and code == 255))
+            details.update(process_exit_code=normalized, forced=forced,
+                           outcome="known" if known else "unknown")
+            result = 124 if reason == "timeout" else 128 + requests[0]
+            message = (f"step timed out after {step.timeout} seconds" if reason == "timeout"
+                       else "interrupted; no further commands scheduled")
+            raise StepInterrupted(message, details, result, output.truncated)
+        return normalized, output.truncated

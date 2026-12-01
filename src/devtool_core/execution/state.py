@@ -123,7 +123,7 @@ class StateStore:
             result = json.load(stream)
         if not isinstance(result, dict) or result.get("id") != operation or not isinstance(result.get("status"), str):
             raise DevtoolError("invalid stored operation record")
-        if result["status"] == "RUNNING" and not running(result):
+        if result["status"] in ("RUNNING", "DRAINING", "TERMINATING") and not running(result):
             result["status"] = "INTERRUPTED_UNKNOWN"
         return result
 

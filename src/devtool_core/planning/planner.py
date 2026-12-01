@@ -51,6 +51,8 @@ def make_plan(project: Project, requested: str, overrides: dict[str,str] | None=
         secrets={**task.secret_env,**spec.secret_env}
         if set(env)&set(secrets): raise DevtoolError(f"secret/non-secret environment conflict in {task.name}")
         timeout=spec.timeout or task.timeout
+        policy = spec.interrupt_policy or task.interrupt_policy
+        grace = spec.termination_grace_seconds or task.termination_grace_seconds
         optional = tuple(render(item) for argv, when in spec.arguments if condition(when) for item in argv)
         argv=tuple(render(item) for item in spec.argv)+optional+tuple(extra)
         if not argv[0]: raise DevtoolError(f"empty executable in {task.name}")
@@ -69,14 +71,14 @@ def make_plan(project: Project, requested: str, overrides: dict[str,str] | None=
             if secrets: raise DevtoolError(f"remote step in {task.name} requires target-side credentials")
             from ..runtime.targets import resolve_target,target_command
             target=resolve_target(project.targets[target_name],render,project.root)
-            return Step(task.name,index,target_command(target,argv,folder,env),project.root,{}, {},timeout,target.name,target.kind,task.tools,transfer_info)
+            return Step(task.name,index,target_command(target,argv,folder,env),project.root,{}, {},timeout,target.name,target.kind,task.tools,transfer_info,policy,grace)
         if project.config is not None:
             env["DEVTOOL_CONFIG"] = str(project.config)
             env["DEVTOOL_PROJECT_ROOT"] = str(project.root)
         relative=Path(folder);cwd=(project.root/relative).resolve()
         if relative.is_absolute() or not cwd.is_relative_to(project.root):
             raise DevtoolError(f"task {task.name} cwd escapes the project")
-        return Step(task.name,index,argv,cwd,env,secrets,timeout,tools=task.tools,transfer_info=transfer_info)
+        return Step(task.name,index,argv,cwd,env,secrets,timeout,tools=task.tools,transfer_info=transfer_info,interrupt_policy=policy,termination_grace_seconds=grace)
 
     for task in ordered:
         resources.update(task.resources);index=0
@@ -96,9 +98,11 @@ def make_plan(project: Project, requested: str, overrides: dict[str,str] | None=
                 for key in ("destination", "image", "remote_image"):
                     if key in transfer:
                         transfer_info[key] = render(transfer[key])
+                if kind == "oci-delta":
+                    transfer_info.update(host=remote_target.host, port=remote_target.port)
                 if kind in ("rsync","oci-delta"):
                     env["LC_ALL"]="C"
-            steps.append(Step(task.name,index,args,project.root,env, {},task.timeout,remote_target.name if remote_target else "local","transfer",tuple(dict.fromkeys((*tools,*task.tools))),transfer_info))
+            steps.append(Step(task.name,index,args,project.root,env, {},task.timeout,remote_target.name if remote_target else "local","transfer",tuple(dict.fromkeys((*tools,*task.tools))),transfer_info,task.interrupt_policy,task.termination_grace_seconds))
         active=[spec for spec in (task.steps or tuple(CommandStep(argv) for argv in task.commands)) if condition(spec.when)]
         extra=forwarded if task.name==requested else ()
         if extra and (len(active)!=1 or any(not isinstance(item,str) or "\0" in item for item in extra)):

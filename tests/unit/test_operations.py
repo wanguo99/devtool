@@ -146,9 +146,12 @@ class Operations(unittest.TestCase):
         self.store.prepare()
         directory, record = self.store.create({'requested':'fixture'})
         record.update(pid=2147483647,process_identity='missing')
-        self.store.save(record)
-        self.assertEqual(self.store.read(record['id'])['status'],'INTERRUPTED_UNKNOWN')
-        self.assertEqual(json.loads((directory/'operation.json').read_text())['status'],'RUNNING')
+        for active_status in ("RUNNING", "DRAINING", "TERMINATING"):
+            with self.subTest(status=active_status):
+                record["status"] = active_status
+                self.store.save(record)
+                self.assertEqual(self.store.read(record['id'])['status'],'INTERRUPTED_UNKNOWN')
+                self.assertEqual(json.loads((directory/'operation.json').read_text())['status'], active_status)
 
     def test_ctrl_c_cancels_subprocess_group(self):
         self.plan([[sys.executable,'-c',"from pathlib import Path; import time; Path('started').touch(); time.sleep(30)"]])
@@ -170,3 +173,163 @@ class Operations(unittest.TestCase):
             if p.poll() is None:
                 p.kill()
                 p.communicate()
+
+    def test_interrupt_policy_inheritance_and_strict_validation(self):
+        plan = self.plan([], {
+            "interrupt_policy": "drain", "termination_grace_seconds": 9,
+            "steps": [
+                {"command": ["true"]},
+                {"command": ["true"], "interrupt_policy": "terminate", "termination_grace_seconds": 2}
+            ],
+            "cleanup": [["true"]]
+        })
+        self.assertEqual([(s.interrupt_policy, s.termination_grace_seconds) for s in plan.steps],
+                         [("drain", 9), ("terminate", 2)])
+        self.assertEqual(plan.cleanup_steps["x"][0].interrupt_policy, "drain")
+        self.assertEqual(plan.public()["steps"][0]["termination_grace_seconds"], 9)
+        for fields in ({"interrupt_policy": "ignore"}, {"interrupt_policy": None},
+                       {"termination_grace_seconds": 0}, {"termination_grace_seconds": True},
+                       {"termination_grace_seconds": None}):
+            with self.subTest(fields=fields), self.assertRaises(DevtoolError):
+                self.plan([["true"]], fields)
+            with self.subTest(step=fields), self.assertRaises(DevtoolError):
+                self.plan([], {"steps": [{"command": ["true"], **fields}]})
+        plain = self.plan([["true"]]).public()["steps"][0]
+        self.assertNotIn("interrupt_policy", plain)
+        self.assertNotIn("termination_grace_seconds", plain)
+
+    def test_timeout_allows_long_signal_handler_and_drains_output(self):
+        # Reproduce the original four-second cleanup failure. The handler also
+        # writes more than a pipe buffer, which a blocking wait would deadlock.
+        script = """
+import signal, time
+from pathlib import Path
+def cleanup(signum, frame):
+    print("cleanup started", flush=True)
+    for _ in range(128):
+        print("x"*1024, flush=True)
+    time.sleep(4)
+    Path("cleanup-complete").touch()
+    print("cleanup completed", flush=True)
+    raise SystemExit(0)
+signal.signal(signal.SIGTERM, cleanup)
+time.sleep(30)
+"""
+        plan = self.plan([[sys.executable, "-c", script]],
+                         {"timeout": 1, "termination_grace_seconds": 6})
+        status, output = self.run_plan(plan)
+        self.assertEqual(status, 124)
+        self.assertTrue((self.root / "cleanup-complete").exists())
+        self.assertIn("cleanup completed", output)
+        record = self.latest()
+        self.assertEqual(record["status"], "TIMED_OUT")
+        self.assertEqual(record["interruption"]["process_exit_code"], 0)
+        self.assertFalse(record["interruption"]["forced"])
+
+    def drain_fixture(self, *, timeout=None, finish_after=30, sig=signal.SIGINT, force=False, remote=False, finish_code=0):
+        # The first child waits for a release file; no actual external target
+        # or service is contacted, even when testing SSH outcome semantics.
+        script = f"""
+from pathlib import Path
+import time
+Path("started").touch()
+until = time.monotonic() + {finish_after}
+while not Path("release").exists() and time.monotonic() < until:
+    time.sleep(.02)
+Path("completed").touch()
+raise SystemExit({finish_code})
+"""
+        commands = [[sys.executable, "-c", script], [sys.executable, "-c", "from pathlib import Path; Path('next').touch()"]]
+        config = {"schema": 1, "project": {"name": "demo"}, "tasks": {"x": {
+            "commands": commands, "interrupt_policy": "drain", "termination_grace_seconds": 2,
+            "on_failure": [[sys.executable, "-c", "from pathlib import Path; Path('recovery').touch()"]],
+            "cleanup": [[sys.executable, "-c", "from pathlib import Path; Path('cleanup').touch()"]]
+        }}}
+        if timeout is not None:
+            config["tasks"]["x"]["timeout"] = timeout
+        if remote:
+            # Mock the local SSH transport executable with a harmless script.
+            config["targets"] = {"lab": {"kind": "ssh", "host": "dev@example.invalid", "workdir": "/srv/demo"}}
+            config["tasks"]["x"]["target"] = "lab"
+            fake = self.root / "ssh"
+            fake.write_text("#!/bin/sh\nexec " + __import__("shlex").join(commands[0]) + "\n")
+            fake.chmod(0o700)
+        self.config.write_text(json.dumps(config))
+        env = {**os.environ, "DEVTOOL_STATE_HOME": str(self.base / "state"),
+               "PYTHONPATH": str(Path(__file__).resolve().parents[2] / "src")}
+        if remote:
+            env["PATH"] = str(self.root) + os.pathsep + env["PATH"]
+        with patch.dict(os.environ, {"DEVTOOL_STATE_HOME": env["DEVTOOL_STATE_HOME"]}):
+            store = StateStore(state_directory("demo", self.root))
+        process = subprocess.Popen([sys.executable, "-m", "devtool_core", "--project", str(self.root), "task", "x"],
+                                   cwd=self.root, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        def wait_for(predicate):
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline and process.poll() is None:
+                if predicate():
+                    return
+                time.sleep(.02)
+            if process.poll() is not None:
+                self.fail(f"fixture exited {process.returncode}: {process.communicate()[1].decode()}")
+            self.fail("fixture did not reach expected state")
+        try:
+            wait_for(lambda: (self.root / "started").exists())
+            process.send_signal(sig)
+            wait_for(lambda: store.history(1)[0]["status"] == "DRAINING")
+            with self.assertRaisesRegex(DevtoolError, "already locked"):
+                with store.acquire(["project"]):
+                    pass
+            self.assertFalse((self.root / "completed").exists())
+            if force:
+                process.send_signal(signal.SIGINT)
+            elif timeout is None:
+                (self.root / "release").touch()
+            process.communicate(timeout=8)
+            record = store.history(1)[0]
+            self.assertEqual(len(record["steps"]), 1)
+            for name in ("next", "recovery", "cleanup"):
+                self.assertFalse((self.root / name).exists())
+            with store.acquire(["project"]):
+                pass
+            return process.returncode, record
+        finally:
+            if process.poll() is None:
+                process.send_signal(signal.SIGINT)
+                process.send_signal(signal.SIGINT)
+                try:
+                    process.communicate(timeout=5)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.communicate()
+
+    def test_drain_retains_lock_and_records_known_completion(self):
+        code, record = self.drain_fixture()
+        self.assertEqual(code, 130)
+        self.assertEqual(record["status"], "CANCELLED")
+        self.assertEqual(record["interruption"]["outcome"], "known")
+        self.assertEqual(record["interruption"]["process_exit_code"], 0)
+        self.assertTrue((self.root / "completed").exists())
+
+    def test_drain_second_interrupt_forces_remote_unknown(self):
+        code, record = self.drain_fixture(force=True, remote=True)
+        self.assertEqual(code, 130)
+        self.assertEqual(record["status"], "INTERRUPTED_UNKNOWN")
+        self.assertEqual(record["interruption"]["outcome"], "unknown")
+        self.assertTrue(record["interruption"]["forced"])
+        self.assertFalse((self.root / "completed").exists())
+
+    def test_drain_has_explicit_timeout_even_after_sigterm(self):
+        code, record = self.drain_fixture(timeout=2, sig=signal.SIGTERM)
+        self.assertEqual(code, 124)
+        self.assertEqual(record["status"], "TIMED_OUT")
+        self.assertEqual(record["interruption"]["signal"], "SIGTERM")
+        self.assertEqual(record["interruption"]["reason"], "timeout")
+        self.assertFalse((self.root / "completed").exists())
+
+    def test_drain_sigterm_records_known_nonzero_process_result(self):
+        code, record = self.drain_fixture(sig=signal.SIGTERM, finish_code=7)
+        self.assertEqual(code, 143)
+        self.assertEqual(record["status"], "CANCELLED")
+        self.assertEqual(record["interruption"]["outcome"], "known")
+        self.assertEqual(record["interruption"]["process_exit_code"], 7)
+        self.assertTrue((self.root / "completed").exists())

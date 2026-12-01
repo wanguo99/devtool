@@ -31,14 +31,16 @@ def load_candidate(cache, digest):
 
 def send_candidate(target, image, destination):
     image_ref(image)
+    full = remote_child(target.workdir,destination)
     identity = docker_identity(image)
     current = docker_identity(image, target, missing_ok=True)
     if current == identity:
-        print(json.dumps({"transport":"oci-delta", "image":image, "identity":identity,"already_present":True}),flush=True)
+        from ..runtime.transfer_receipts import publish_skip
+        result = {"transport":"oci-delta", "image":image, "identity":identity,"already_present":True}
+        print(json.dumps(publish_skip(result, target=target, destination=destination)),flush=True)
         return
     if current:
         raise DevtoolError("target candidate tag already refers to another image")
-    full = remote_child(target.workdir,destination)
     with tempfile.TemporaryDirectory(prefix="devtool-oci-") as directory:
         path=Path(directory)
         archive=path/"image.tar"

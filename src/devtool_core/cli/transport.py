@@ -79,6 +79,11 @@ def main(argv=None):
                 from ..delivery.oci import send_candidate
                 send_candidate(target,args.image,args.destination)
         return 0
+    except subprocess.CalledProcessError as exc:
+        print(f"devtool transport: {exc}", file=sys.stderr)
+        # A lost SSH transport cannot establish whether the remote command
+        # completed. Preserve its ambiguity for the enclosing task runner.
+        return 255 if exc.returncode == 255 else 1
     except (ValueError, OSError, subprocess.SubprocessError, tarfile.TarError) as exc:
         print(f"devtool transport: {exc}", file=sys.stderr)
         return 1
