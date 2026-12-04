@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Align onboarding and distribution instructions with hidden local configuration selection, project-owned lifecycle/cleanup scopes, and checksum-verified executable updates; add harmless preview-only lifecycle examples.
+
 - Add numbered configuration selection in terminals, explicit --show/--menu, and a local hidden .devtool.json selection with legacy default compatibility.
 
 - Add an optional task `prepare` declaration for automatic SSH deployment preparation: derive missing target workdirs; install the matching engine and selected JSON/explicit managed files; verify target tools and pull only missing declared dependencies before existing transfers and commands. Preserve user ownership, read-only plans and failure-before-activation. Consume configured engine options in forwarded recipes. Generic builds continue to run local working files without Git revision selection or implicit clone/fetch; cover dirty-source builds in regression tests.

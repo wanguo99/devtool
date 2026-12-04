@@ -290,6 +290,36 @@
           ]
         ]
       }
+    },
+    "clean.containers": {
+      "description": "Illustrative preview only: project-owned container detach and data protection",
+      "commands": [
+        [
+          "echo",
+          "Illustrative preview only: project-owned container detach and data protection"
+        ]
+      ],
+      "forward_args": true
+    },
+    "clean.images": {
+      "description": "Illustrative preview only: project-owned exact image retention",
+      "commands": [
+        [
+          "echo",
+          "Illustrative preview only: project-owned exact image retention"
+        ]
+      ],
+      "forward_args": true
+    },
+    "purge": {
+      "description": "Illustrative preview only: project-owned complete uninstall with explicit data confirmation",
+      "commands": [
+        [
+          "echo",
+          "Illustrative preview only: project-owned complete uninstall with explicit data confirmation"
+        ]
+      ],
+      "forward_args": true
     }
   },
   "parameters": {

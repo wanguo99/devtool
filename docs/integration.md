@@ -44,7 +44,7 @@ Keep an explicit candidate selection and project-specific validation. Separate u
 
 ## 3. Move only reusable logic
 
-Replace repeated simple command definitions with JSON. Use a reviewed Python provider when task generation depends on project structure. Implement complex build or deployment algorithms as project scripts or libraries called by tasks. The generic orchestration core should not import business code.
+Replace repeated simple command definitions with JSON. Prefer ordinary JSON and an independently maintained generator when task generation depends on project structure. Implement complex build or deployment algorithms as project scripts or libraries called by tasks. The generic orchestration core should not import business code.
 
 After plans, local tests and appropriate target acceptance are equivalent to the legacy path, the project may switch its root launcher to the shared executable. A typical thin launcher is:
 
@@ -58,3 +58,17 @@ exec /path/to/common/devtool --project "$root" "$@"
 Before switching, replace any task that calls `./devtool` with the retained legacy package/script or concrete build command. Keep the original CLI/flag contracts where useful. Pin the shared tool to a tested version in the project or CI environment; update independently from product releases.
 
 ## Read-only bridge example
+
+
+## Lifecycle and distribution checklist
+
+Use the same reviewed engine source state for the executables bundled by integrating projects. Verify the architecture and matching SHA-256 sidecar before installing or replacing an existing binary; a version string alone does not identify a source revision. Keep the existing project configuration, local hidden selection and operation data intact. A project using a distinct application-specific tool requires a separate compatibility migration, not a binary drop-in.
+
+- List/validate every supported configuration and preview its build, deployment and cleanup tasks with `plan`. Explicit `-c` does not switch the user's default profile. Track ordinary JSON recipes; ignore only the local `.devtool.json` selection and runtime state.
+- Declare persistent workdir and naming prefixes together if the application uses them. Check system prerequisites; only install explicitly authorized dependencies. Do not treat preparation as permission to modify the host or deploy a service.
+- Use current local source files for build recipes unless an explicit reproduction policy selects a pinned revision. Keep automatic build/candidate identity separate from instance identity.
+- Make `deploy` create an intended service and `update` execute the project's explicit service-update task. Resource ownership, rollback, data preservation, tag omission and cleanup eligibility are project policies. The engine does not supply automatic container/image pruning.
+- Expose safe, descriptive ordinary cleanup tasks; use a single forwarding command and project-side preview/apply and data-loss checks. A dry-run or plan must not delete resources or provision a host. Before enabling a destructive recipe, validate the actual scope and protect current, rollback, other users' and unknown resources.
+- Test the affected project offline and, when authorized, exercise a disposable isolated target. Record verified release identity and acceptance boundaries in project documentation; do not silently deploy or update unrelated services as part of an engine distribution update.
+
+The complete example declares harmless preview-only lifecycle placeholders via the existing ordinary task contract. Replace them with reviewed project scripts rather than treating the examples as a resource manager.

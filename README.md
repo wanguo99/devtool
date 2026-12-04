@@ -50,7 +50,7 @@ One source checkout can support several product features or target variants. Kee
 ```text
 project/
   devtool
-  devtool.json -> configs/config-a.json
+  .devtool.json -> configs/config-a.json   # local selection, ignored by Git
   configs/config-a.json
   configs/config-b.json
   scripts/
@@ -67,6 +67,12 @@ project/
 ```
 
 Without a filename, a terminal displays numbered, validated JSON configurations from the project root and nested `configs/` directories, marks the current choice, and accepts 0 or an empty entry to cancel. Non-interactive calls print the current selection; `--menu` explicitly enables selection from redirected input. New default selections use `.devtool.json` (ignore it in Git); existing legacy defaults remain compatible. `config FILE` validates the file without executing its tasks, then atomically switches the default symlink. It does not overwrite a different regular `devtool.json`; move that file to a named configuration first if adopting profiles. `-c FILE` only affects the current invocation and does not change the default. Each configuration specifies its own commands, including ordinary script arguments such as a target platform. The engine does not interpret project features. The symlink's location or explicit `--project DIR` determines the project root, not the configuration's physical parent directory. Source paths, default command directories, providers and transfer-history paths remain relative to the project root. Local commands receive `DEVTOOL_CONFIG` (selected absolute JSON path) and `DEVTOOL_PROJECT_ROOT`; plans and operation records identify the selected file. Use the same project name for configurations sharing mutable resources and the same checkout. If different source branches must coexist, configure different source paths rather than automatically switching an existing checkout.
+
+### Project-owned lifecycle and cleanup
+
+Build, deploy and service operations are independent tasks. Treat build identities as internal project state where the project supports automatic candidate selection; an instance selector such as `--tag` is a project option, not an engine-wide version or instance convention. Configure applicable cleanup tasks (for example `clean.containers`, `clean.images`, `clean.artifacts`, `clean.cache`, `purge`) as ordinary JSON commands. They should preview by default, verify ownership and current/rollback references, and require explicit confirmation for destructive data removal. Devtool forwards arguments to the project; it does not implement global Docker cleanup, infer resources from names, or translate omitted tags into a server-wide action.
+
+See [lifecycle integration and update checklist](docs/integration.md#lifecycle-and-distribution-checklist) and the [complete example](examples/complete/devtool.json). Existing projects must retain their own deployment safeguards.
 
 ### Prepare a persistent remote workspace
 
