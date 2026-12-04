@@ -6,7 +6,7 @@ from pathlib import Path, PurePosixPath
 import re
 import shlex
 
-from ..model import DevtoolError, Target
+from ..model import DEFAULT_REMOTE_PREFIX, DevtoolError, Target
 from . import frozen, run_checked
 
 SSH_HOST = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]*@[A-Za-z0-9][A-Za-z0-9.-]*\Z")
@@ -29,12 +29,21 @@ def remote_child(root, value, *, allow_root=False):
     return str(PurePosixPath(root) / relative)
 
 
-def resolve_target(target: Target, render, root: Path):
-    target = replace(target, workdir=absolute_remote(render(target.workdir)), host=render(target.host),
-                     identity=render(target.identity), container=render(target.container), engine=render(target.engine))
+def resolve_target(target: Target, render, root: Path, prefix=DEFAULT_REMOTE_PREFIX):
+    workdir = render(target.workdir)
+    target = replace(target, host=render(target.host), identity=render(target.identity),
+                     container=render(target.container), engine=render(target.engine))
     if target.kind == "ssh":
         if not SSH_HOST.fullmatch(target.host):
             raise DevtoolError("SSH host must have the form user@hostname or user@IPv4")
+        if not workdir:
+            from .remote_workspace import workspace_target
+            resolved, shared, userdir = workspace_target(root, target.host, target.port, target.identity, None, prefix)
+            target = replace(target, workdir=resolved.workdir, shared_root=shared, userdir=userdir)
+            if not target.engine:
+                target = replace(target, engine="./devtool")
+        else:
+            target = replace(target, workdir=absolute_remote(workdir))
         if not target.engine and frozen():
             target = replace(target, engine="./devtool")
         if target.engine and (target.engine.startswith("-") or any(ch in target.engine for ch in ("\0", "\r", "\n"))):
@@ -42,8 +51,10 @@ def resolve_target(target: Target, render, root: Path):
         if target.identity:
             path = Path(target.identity).expanduser()
             target = replace(target, identity=str((root / path).resolve()))
-    elif not CONTAINER.fullmatch(target.container):
-        raise DevtoolError("invalid Docker container name")
+    else:
+        target = replace(target, workdir=absolute_remote(workdir))
+        if not CONTAINER.fullmatch(target.container):
+            raise DevtoolError("invalid Docker container name")
     return target
 
 

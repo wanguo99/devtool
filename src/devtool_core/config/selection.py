@@ -2,11 +2,12 @@
 from __future__ import annotations
 
 import os
+import json
 import tempfile
 from pathlib import Path
 
 from ..model import DevtoolError
-from .identity import CONFIG, find_config
+from .identity import default_config_path, find_config, project_root
 from .loader import read_project
 
 
@@ -14,18 +15,75 @@ def select_default(project, filename, *, allow_providers=False):
     """Validate a configuration, then atomically publish the default link."""
     selection = find_config(project, config=filename)
     read_project(selection.path, root=selection.root, allow_providers=allow_providers)
-    default = selection.root / CONFIG
+    default = default_config_path(selection.root)
     # Selecting the currently active file is harmless, including a regular
     # devtool.json in a project with only one configuration.
     if default.is_file() and default.resolve() == selection.path:
         return selection
     if default.exists() and not default.is_symlink():
         raise DevtoolError(
-            "devtool.json is a regular file; move it to a named configuration before switching the default")
+            f"{default.name} is a regular file; move it to a named configuration before switching the default")
     with tempfile.TemporaryDirectory(prefix=".devtool-config-", dir=selection.root) as temporary:
-        link = Path(temporary) / CONFIG
+        link = Path(temporary) / default.name
         link.symlink_to(os.path.relpath(selection.path, selection.root))
         if default.exists() and not default.is_symlink():
-            raise DevtoolError("devtool.json became a regular file; refusing to overwrite it")
+            raise DevtoolError(f"{default.name} became a regular file; refusing to overwrite it")
         os.replace(link, default)
     return selection
+
+def configuration_choices(root):
+    """Only inspect project-level JSON and the conventional configs tree.
+
+    Never traverse source checkouts, caches, hidden directories or symlink
+    directories, and never execute providers while discovering choices.
+    """
+    candidates = list(root.glob("*.json"))
+    directory = root / "configs"
+    if directory.is_dir() and not directory.is_symlink():
+        for parent, dirs, files in os.walk(directory):
+            dirs[:] = sorted(d for d in dirs if not d.startswith(".") and not (Path(parent)/d).is_symlink())
+            candidates.extend(Path(parent)/f for f in files if f.endswith(".json"))
+    default = default_config_path(root)
+    current = default.resolve() if default.is_file() else None
+    if current is not None:
+        candidates.append(current)
+    result = set()
+    for path in candidates:
+        if not path.is_relative_to(root) or (path != current and any(part.startswith(".") for part in path.relative_to(root).parts)):
+            continue
+        if path.is_symlink():
+            continue
+        try:
+            resolved = path.resolve()
+            if not resolved.is_relative_to(root) or not resolved.is_file():
+                continue
+            read_project(resolved, root=root, allow_providers=False)
+        except (DevtoolError, OSError, UnicodeError, json.JSONDecodeError):
+            continue
+        result.add(resolved)
+    return sorted(result, key=lambda item: item.relative_to(root).as_posix())
+
+
+def select_interactive(project, *, allow_providers=False):
+    root = project_root(project)
+    choices = configuration_choices(root)
+    if not choices:
+        raise DevtoolError("no valid configurations found in the project root or configs/; use config FILE")
+    default = default_config_path(root)
+    current = default.resolve() if default.is_file() else None
+    print("Select project configuration (0 = cancel):", flush=True)
+    for number, path in enumerate(choices, 1):
+        marker = " * (current)" if path == current else ""
+        print(f"  {number:2}. {path.relative_to(root).as_posix()}{marker}")
+    while True:
+        try:
+            value = input("Configuration number: ").strip()
+        except EOFError:
+            return None
+        if value in ("", "0", "q", "Q"):
+            return None
+        if value.isascii() and value.isdecimal() and len(value) <= 10:
+            index = int(value)
+            if 1 <= index <= len(choices):
+                return select_default(root, choices[index-1], allow_providers=allow_providers)
+        print(f"Invalid selection; enter 1-{len(choices)} or 0 to cancel.")

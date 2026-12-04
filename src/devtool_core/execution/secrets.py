@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import os
 import re
-from ..model import SENSITIVE, DevtoolError
+from ..model import SENSITIVE, DevtoolError, naming_environment_key
 
 
 class Redactor:
@@ -35,7 +35,9 @@ def secret_values(plan, environ=None):
 
 
 def resolve_environment(step):
-    env = {**os.environ, **step.env}
+    # Engine-owned prefixes come only from the current selected configuration;
+    # nested invocations must not inherit prefixes from another profile.
+    env = {**{k: v for k, v in os.environ.items() if not naming_environment_key(k)}, **step.env}
     for key, reference in step.secret_env.items():
         value = os.environ.get(reference)
         if not value:

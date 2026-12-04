@@ -10,6 +10,7 @@ import tempfile
 import uuid
 
 from devtool_core.delivery import oci, oci_layout, rsync
+from devtool_core.delivery.bootstrap import prepare_dependencies
 from devtool_core.runtime.docker import docker_identity
 from devtool_core.delivery.bundles import export_images, import_images
 
@@ -39,6 +40,7 @@ def main():
                 run(["docker", "build", "--network=none", "--provenance=false", "--tag", tag, str(context)])
                 created.append(tag)
                 identity = docker_identity(tag)
+                assert not prepare_dependencies(["docker"], [{"image": tag, "platform": identity.split()[-1]}]), "existing dependency must not be pulled"
                 source = root / f"source-{index}.tar"
                 run(["docker", "image", "save", "--output", str(source), tag])
                 stage = root / f"stage-{index}"

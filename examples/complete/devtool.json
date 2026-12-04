@@ -8,6 +8,11 @@
     "module": "all",
     "env": {}
   },
+  "prefixes": {
+    "workdir": "/usr/local",
+    "image": "demo",
+    "container": "demo"
+  },
   "transfer_history": {
     "enabled": false,
     "path": ".devtool/transfer-history.jsonl",
@@ -257,6 +262,34 @@
       "source": {
         "url": "https://example.invalid/retired.git"
       }
+    },
+    "prepared-demo": {
+      "default": false,
+      "deploy": {
+        "target": "prepared-lab",
+        "prepare": {
+          "files": [
+            "scripts/deploy.sh"
+          ],
+          "dependencies": {
+            "tools": [
+              "sh",
+              "docker"
+            ],
+            "images": [
+              {
+                "image": "registry.example.invalid/team/base@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "platform": "linux/arm64"
+              }
+            ]
+          }
+        },
+        "commands": [
+          [
+            "./scripts/deploy.sh"
+          ]
+        ]
+      }
     }
   },
   "parameters": {
@@ -271,6 +304,14 @@
     "jobs": {
       "type": "integer",
       "derive": "half_cpus"
+    },
+    "host": {
+      "type": "string",
+      "default": "dev@example.invalid"
+    },
+    "workdir": {
+      "type": "string",
+      "default": ""
     }
   },
   "options": {
@@ -282,7 +323,9 @@
     "release": {
       "parameter": "profile",
       "value": "release"
-    }
+    },
+    "host": "host",
+    "workdir": "workdir"
   },
   "targets": {
     "lab": {
@@ -296,6 +339,11 @@
       "kind": "docker",
       "container": "my-project-builder",
       "workdir": "/workspace"
+    },
+    "prepared-lab": {
+      "kind": "ssh",
+      "host": "{{host}}",
+      "workdir": "{{workdir}}"
     }
   },
   "aliases": {

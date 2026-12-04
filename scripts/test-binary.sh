@@ -69,6 +69,14 @@ cat > "$scratch/devtool.json" <<'JSON'
   }
 }
 JSON
+cat > "$scratch/prefixes.json" <<'JSON'
+{
+  "prefixes": {"workdir": "/srv", "image": "demo-image", "container": "demo-container"},
+  "commands": {
+    "doctor": ["sh", "-c", "test \"$DEVTOOL_PREFIX_WORKDIR\" = /srv && test \"$DEVTOOL_PREFIX_IMAGE\" = demo-image && test \"$DEVTOOL_PREFIX_CONTAINER\" = demo-container && test \"$DEVTOOL_USER_PREFIX_IMAGE\" = demo-image-\"$DEVTOOL_LOCAL_USER_KEY\" && test \"$DEVTOOL_USER_PREFIX_CONTAINER\" = demo-container-\"$DEVTOOL_LOCAL_USER_KEY\""]
+  }
+}
+JSON
 cat > "$scratch/scripted.json" <<'JSON'
 {
   "tasks": {
@@ -189,6 +197,8 @@ cat > "$scratch/profile-demo/configs/b.json" <<'JSON'
 {"commands":{"test":["sh","-c","printf b > selected"]}}
 JSON
 ln -s configs/a.json "$scratch/profile-demo/devtool.json"
+mkdir "$scratch/local-profile-demo"
+cp -r "$scratch/profile-demo/configs" "$scratch/local-profile-demo/"
 # Regression: independent frozen invocations through ordinary project scripts.
 cat > "$scratch/nested.sh" <<'SH'
 set -eu
@@ -216,6 +226,58 @@ export PATH="/project/mock-tools:$PATH"
 printf '%s\n' 'DEVTOOL_TRANSFER {"module":"cached","image":"fixture:1","target":"example.invalid","direction":"send"}'
 ./devtool _internal transport oci-delta --host dev@example.invalid --workdir /srv/demo --image fixture:1 --destination cache
 SH
+# Exercise the frozen standalone executable as the upload source. The fake SSH
+# endpoint executes only the explicit fixture command locally, never contacts SSH.
+mkdir "$scratch/bootstrap-tools"
+cat > "$scratch/bootstrap-tools/ssh" <<'SH'
+#!/bin/sh
+set -eu
+while [ "$1" != -- ]; do shift; done
+shift
+[ "$1" = dev@example.invalid ] && [ "$#" -eq 2 ]
+exec sh -c "$2"
+SH
+chmod +x "$scratch/bootstrap-tools/ssh"
+PATH="$scratch/bootstrap-tools:$PATH" "$scratch/devtool" --project "$scratch" remote prepare \
+    --host dev@example.invalid --workdir "$scratch/remote workspace" > "$scratch/remote-install.json"
+grep -q '"status": "installed"' "$scratch/remote-install.json"
+cmp "$scratch/devtool" "$scratch/remote workspace/devtool"
+test -f "$scratch/remote workspace/.devtool-bootstrap/owner.json"
+cp "$scratch/prefixes.json" "$scratch/remote workspace/devtool.json"
+"$scratch/remote workspace/devtool" --project "$scratch/remote workspace" doctor
+PATH="$scratch/bootstrap-tools:$PATH" "$scratch/devtool" --project "$scratch" remote prepare \
+    --host dev@example.invalid --workdir "$scratch/remote workspace" > "$scratch/remote-reuse.json"
+grep -q '"status": "reused"' "$scratch/remote-reuse.json"
+# Native deploy preparation runs the uploaded binary receiver and then the
+# configured operation against an initially absent workdir (local fake SSH).
+mkdir -p "$scratch/bootstrap-prefix/devtool-workdir"
+chmod 1777 "$scratch/bootstrap-prefix/devtool-workdir"
+cat > "$scratch/prepare-rollout.sh" <<'SH'
+#!/bin/sh
+set -eu
+printf '%s\n' "$DEVTOOL_LOCAL_USER" > deployment-ready
+SH
+chmod +x "$scratch/prepare-rollout.sh"
+cat > "$scratch/prepare-config.json" <<JSON
+{
+  "prefixes": {"workdir": "$scratch/bootstrap-prefix", "image": "demo", "container": "demo"},
+  "parameters": {"host": {"default": "dev@example.invalid"}, "workdir": {"default": ""}},
+  "options": {"host": "host", "workdir": "workdir"},
+  "targets": {"lab": {"kind": "ssh", "host": "{{host}}", "workdir": "{{workdir}}"}},
+  "tasks": {"all": {"deploy": {"target": "lab", "prepare": {"files": ["prepare-rollout.sh"], "dependencies": {"tools": ["sh"]}}, "commands": [["./prepare-rollout.sh"]]}}}
+}
+JSON
+PATH="$scratch/bootstrap-tools:$PATH" "$scratch/devtool" --project "$scratch" -c prepare-config.json plan deploy > "$scratch/prepare-plan.json"
+test -z "$(find "$scratch/bootstrap-prefix/devtool-workdir" -mindepth 1 -print -quit)"
+PATH="$scratch/bootstrap-tools:$PATH" "$scratch/devtool" --project "$scratch" -c prepare-config.json deploy
+prepared=$(find "$scratch/bootstrap-prefix/devtool-workdir" -name deployment-ready -type f -print -quit)
+test -n "$prepared"
+test -f "$(dirname "$prepared")/devtool.json"
+test ! -e "$(dirname "$prepared")/source"
+PATH="$scratch/bootstrap-tools:$PATH" "$scratch/devtool" --project "$scratch" -c prepare-config.json deploy
+sed 's/"tools": \["sh"\]/"tools": ["devtool-fixture-nonexistent-tool"]/' "$scratch/prepare-config.json" > "$scratch/prepare-fail.json"
+if PATH="$scratch/bootstrap-tools:$PATH" "$scratch/devtool" --project "$scratch" -c prepare-fail.json deploy --workdir "$scratch/failed-prepare"; then exit 1; fi
+test ! -e "$scratch/failed-prepare/deployment-ready"
 # The host build environment normally has Python; the baseline container below
 # deliberately does not. Cover a Python caller as well as a shell caller.
 if command -v python3 >/dev/null; then
@@ -275,6 +337,11 @@ docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp -e DEVTOO
     --mount "type=bind,source=$scratch,target=/project" --workdir /project debian:bullseye-slim sh -eu -c '
     if command -v python3 >/dev/null; then echo "Test image unexpectedly contains Python" >&2; exit 1; fi
     ./devtool --version
+    ./devtool remote prepare --host dev@example.invalid --workdir /project/plan-only --dry-run >/tmp/remote-plan.json
+    test ! -e /project/plan-only
+    ./devtool -c prefixes.json doctor
+    ./devtool -c prefixes.json remote prepare --host dev@example.invalid --workdir /project/plan-only --dry-run >/tmp/prefix-plan.json
+    grep -q '"'"'"prefix": "/srv"'"'"' /tmp/prefix-plan.json
     ./devtool exec -- sh nested.sh /project/devtool
     test -d nested-stage
     ./devtool -c cached.json deploy cached
@@ -351,5 +418,13 @@ docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp -e DEVTOO
     ./devtool --project profile-demo test
     test "$(cat profile-demo/selected)" = b
     test ! -e profile-demo/configs/selected
-    echo "No-Python executable, module tasks, script argument forwarding, transfer history, nested frozen invocations and internal helpers: PASS"
+    printf "2\n" | ./devtool --project local-profile-demo config --menu
+    test "$(readlink local-profile-demo/.devtool.json)" = configs/b.json
+    test ! -e local-profile-demo/devtool.json
+    ./devtool --project local-profile-demo config --show
+    printf "0\n" | ./devtool --project local-profile-demo config --menu
+    test "$(readlink local-profile-demo/.devtool.json)" = configs/b.json
+    ./devtool --project local-profile-demo test
+    test "$(cat local-profile-demo/selected)" = b
+    echo "No-Python executable, remote preparation, module tasks, script argument forwarding, transfer history, nested frozen invocations and internal helpers: PASS"
 '

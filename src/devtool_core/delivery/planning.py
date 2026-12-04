@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import json
 
 from ..runtime.targets import remote_child
 from ..model import DevtoolError
@@ -28,9 +29,33 @@ def target_flags(target):
     return args
 
 
-def transfer_command(transfer, target, render, root):
+def transfer_command(transfer, target, render, root, config=None):
     kind = transfer["kind"]
     command = [*helper_command("transport"), kind]
+    if kind == "remote-prepare":
+        from .bootstrap import file_path, validate_dependencies
+        if config is None:
+            raise DevtoolError("remote preparation requires a selected project configuration")
+        command = [*helper_command("transport"), "prepare-remote", "--host", target.host,
+                   "--port", str(target.port), "--workdir", target.workdir, "--root", str(root), "--config", str(config)]
+        if target.identity:
+            command += ["--identity", target.identity]
+        if target.shared_root:
+            command += ["--shared-root", target.shared_root, "--userdir", target.userdir]
+        if "distribution" in transfer:
+            command += ["--distribution", str((root / Path(render(transfer["distribution"])).expanduser()).resolve())]
+        for name in transfer["files"]:
+            value = file_path(render(name))
+            local_child(root, value)
+            command += ["--file", value]
+        tools = [render(tool) for tool in transfer["tools"]]
+        images = [{key: render(value) for key, value in item.items()} for item in transfer["images"]]
+        validate_dependencies(tools, images)
+        for tool in tools:
+            command += ["--tool", tool]
+        for item in images:
+            command += ["--image-dependency", json.dumps(item, separators=(",", ":"))]
+        return tuple(command)
     if target is not None:
         command += target_flags(target)
     if kind == "rsync":

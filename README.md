@@ -8,7 +8,7 @@ Devtool simplifies development and operations by running project-defined command
 
 Use the architecture-appropriate Linux executable. Build it with `./scripts/build-binary.sh` (Docker), or `./devtool build binary` in this source checkout. The output is `dist/linux-$(uname -m)/devtool`; see [binary distribution](docs/binary.md). Copy this single file into any project. The executable contains its Python runtime; configured external commands still require their project tools.
 
-For source development the repository launcher requires Python 3.11+; no runtime third-party Python dependencies are needed. The executable discovers `devtool.json` in the current directory or an ancestor. `--project DIR` selects the project root, and `-c FILE` / `--config FILE` selects a JSON file relative to that root (or an absolute file). JSON is the only project configuration format; there is no TOML fallback. Python packaging metadata is unrelated.
+For source development the repository launcher requires Python 3.11+; no runtime third-party Python dependencies are needed. The executable discovers a local `.devtool.json` selection or legacy `devtool.json` in the current directory or an ancestor (hidden selection takes precedence). `--project DIR` selects the project root, and `-c FILE` / `--config FILE` selects a JSON file relative to that root (or an absolute file). JSON is the only project configuration format; there is no TOML fallback. Python packaging metadata is unrelated.
 
 ## 2. Integrate Devtool into a project
 
@@ -62,10 +62,74 @@ project/
 ./devtool -c configs/config-b.json download
 ./devtool -c configs/config-b.json build
 ./devtool config configs/config-b.json  # validate and switch the default
-./devtool config                         # show the selected file
+./devtool config                         # choose a configuration by number in a terminal
+./devtool config --show                  # print the selected file
 ```
 
-`config FILE` validates the file without executing its tasks, then atomically switches the default symlink. It does not overwrite a different regular `devtool.json`; move that file to a named configuration first if adopting profiles. `-c FILE` only affects the current invocation and does not change the default. Each configuration specifies its own commands, including ordinary script arguments such as a target platform. The engine does not interpret project features. The symlink's location or explicit `--project DIR` determines the project root, not the configuration's physical parent directory. Source paths, default command directories, providers and transfer-history paths remain relative to the project root. Local commands receive `DEVTOOL_CONFIG` (selected absolute JSON path) and `DEVTOOL_PROJECT_ROOT`; plans and operation records identify the selected file. Use the same project name for configurations sharing mutable resources and the same checkout. If different source branches must coexist, configure different source paths rather than automatically switching an existing checkout.
+Without a filename, a terminal displays numbered, validated JSON configurations from the project root and nested `configs/` directories, marks the current choice, and accepts 0 or an empty entry to cancel. Non-interactive calls print the current selection; `--menu` explicitly enables selection from redirected input. New default selections use `.devtool.json` (ignore it in Git); existing legacy defaults remain compatible. `config FILE` validates the file without executing its tasks, then atomically switches the default symlink. It does not overwrite a different regular `devtool.json`; move that file to a named configuration first if adopting profiles. `-c FILE` only affects the current invocation and does not change the default. Each configuration specifies its own commands, including ordinary script arguments such as a target platform. The engine does not interpret project features. The symlink's location or explicit `--project DIR` determines the project root, not the configuration's physical parent directory. Source paths, default command directories, providers and transfer-history paths remain relative to the project root. Local commands receive `DEVTOOL_CONFIG` (selected absolute JSON path) and `DEVTOOL_PROJECT_ROOT`; plans and operation records identify the selected file. Use the same project name for configurations sharing mutable resources and the same checkout. If different source branches must coexist, configure different source paths rather than automatically switching an existing checkout.
+
+### Prepare a persistent remote workspace
+
+On the remote Linux machine, an administrator can provision a shared sticky directory once (do not run this on an unintended host):
+
+```sh
+sudo install -d -o root -g root -m 1777 /usr/local/devtool-workdir
+```
+
+From the local project, explicitly prepare a remote workdir and upload the matching Devtool executable:
+
+```sh
+./devtool remote prepare --host user@example.invalid --dry-run
+./devtool remote prepare --host user@example.invalid --distribution /path/to/release
+./devtool remote prepare --host user@example.invalid --workdir /srv/my-project --distribution /path/to/release
+```
+
+Without `--workdir`, the result uses `<prefix>/devtool-workdir/<local-user>/workdir-<stable-id>`, with `/usr/local` as the default prefix. Configure the prefixes together in the selected JSON:
+
+```json
+{
+  "prefixes": {
+    "workdir": "/usr/local",
+    "image": "my-project",
+    "container": "my-project"
+  }
+}
+```
+
+Changing `workdir` to `/srv` requires provisioning `/srv/devtool-workdir`. The explicitly configured `image` and `container` prefixes are passed as `DEVTOOL_PREFIX_IMAGE` and `DEVTOOL_PREFIX_CONTAINER` to local project scripts. Their derived forms, `DEVTOOL_USER_PREFIX_IMAGE` and `DEVTOOL_USER_PREFIX_CONTAINER`, append the originating local username (or a safe normalized key): e.g. `my-project-alice`. Projects append role/instance and version suffixes, and may apply the returned ownership labels. A private remote `owner.json` receipt preserves this origin across later operations even when the SSH login is a shared account; it is an attribution hint, not a security boundary. Devtool does not decide how applications name their images or runtime resources. The same local account, client host, project and SSH target/port reuse the same directory. Preparation returns JSON containing the resolved workdir and engine path; `--dry-run` resolves them without contacting the host. The command installs only Devtool (no project files, images or service activation). The engine validates the target architecture, local release checksum and transferred bytes, reuses matching executables and refuses to replace unrelated or locally modified files. See [remote workspace preparation](docs/advanced.md#persistent-remote-workspace-preparation).
+
+### Configure automatic deployment preparation
+
+Declare the SSH target, explicit management files and remote prerequisites in a deployment recipe. A configured `prepare` runs automatically before that task's artifact transfers and commands:
+
+```json
+{
+  "prefixes": {"workdir": "/usr/local", "image": "demo", "container": "demo"},
+  "parameters": {
+    "host": {"type": "string"},
+    "workdir": {"default": ""}
+  },
+  "options": {"host": "host", "workdir": "workdir"},
+  "targets": {"lab": {"kind": "ssh", "host": "{{host}}", "workdir": "{{workdir}}"}},
+  "tasks": {
+    "all": {
+      "build_commands": [["make", "-C", "source/app"]],
+      "deploy": {
+        "target": "lab",
+        "prepare": {
+          "files": ["scripts/deploy.sh"],
+          "dependencies": {"tools": ["sh", "docker"], "images": []}
+        },
+        "commands": [["./scripts/deploy.sh"]]
+      }
+    }
+  }
+}
+```
+
+`devtool plan deploy --host user@example.invalid` resolves the target without SSH; `devtool deploy --host user@example.invalid` creates the workdir, installs the matching engine, synchronizes the selected JSON and listed files, checks tools, pulls only missing declared images and executes the deployment recipe. The shared root must be provisioned as above if workdir is omitted. An explicit `--workdir` overrides the derived path. Declare artifact transfers separately (`rsync`, `oci-delta`, `registry`); preparation does not implicitly send build payloads, start containers or download project sources. See [deployment preparation](docs/advanced.md#automatic-deployment-preparation).
+
+`build` runs the configured local commands against the files currently in the project, including uncommitted edits when the build recipe uses those files. The engine never implicitly clones/fetches Git sources, checks out a version, requires a clean tree or selects a remote revision. `download` and `download --refresh` are explicit, independent source-management actions; an application's own scripts may deliberately enforce additional source policies.
 
 ## 3. Configure the project's existing commands
 

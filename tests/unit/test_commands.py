@@ -99,6 +99,7 @@ class Commands(unittest.TestCase):
             self.assertEqual(json.loads(out.getvalue())["root"], str(self.root))
 
     def test_config_command_selects_default_and_preserves_temporary_override(self):
+        self.config = self.root / ".devtool.json"
         profiles = self.root / "configs"
         profiles.mkdir()
         first, second = profiles / "a.json", profiles / "b.json"
@@ -106,6 +107,7 @@ class Commands(unittest.TestCase):
             path.write_text(json.dumps({"commands": {"test": ["echo", name]}}))
         self.assertEqual(self.call("config", "configs/a.json")[0], 0)
         self.assertTrue(self.config.is_symlink())
+        self.assertFalse((self.root/"devtool.json").exists())
         self.assertEqual(self.config.readlink(), Path("configs/a.json"))
         self.assertEqual(self.call("config")[1].strip(), str(first))
         self.assertEqual(self.call("-c", "configs/b.json", "config")[1].strip(), str(second))
@@ -122,6 +124,52 @@ class Commands(unittest.TestCase):
         self.assertNotEqual(self.call("-c", "configs/a.json", "config", "configs/b.json")[0], 0)
         self.assertEqual(self.config.resolve(), second)
         self.assertFalse((self.base / "state").exists())
+
+    def test_numbered_menu_hidden_default_and_cancel(self):
+        directory = self.root / "configs"
+        (directory/"nested").mkdir(parents=True)
+        first, second = directory/"a.json", directory/"nested/b.json"
+        for path in (first, second):
+            path.write_text(json.dumps({"commands":{"test":["echo",path.stem]}}))
+        (directory/"invalid.json").write_text('{"commands":{}}')
+        (self.root/"unrelated.json").write_text('{"unrelated":true}')
+        (self.root/"source").mkdir()
+        (self.root/"source/ignored.json").write_text(first.read_text())
+        (directory/"links").symlink_to(self.root/"source",target_is_directory=True)
+        hidden = self.root/".devtool.json"
+        with patch("sys.stdin",io.StringIO("90\nwrong\n2\n")):
+            code,out,err=self.call("config","--menu")
+        self.assertEqual(code,0,err)
+        self.assertIn("1. configs/a.json",out)
+        self.assertIn("2. configs/nested/b.json",out)
+        self.assertNotIn("ignored.json",out)
+        self.assertNotIn("invalid.json",out)
+        self.assertIn("Invalid selection",out)
+        self.assertEqual(hidden.resolve(),second)
+        for answer in ("0\n","\n",""):
+            with patch("sys.stdin",io.StringIO(answer)):
+                self.assertEqual(self.call("config","--menu")[0],0)
+            self.assertEqual(hidden.resolve(),second)
+        stdin=io.StringIO("1\n")
+        with patch.object(stdin,"isatty",return_value=True),patch("sys.stdin",stdin):
+            self.assertEqual(self.call("config")[0],0)
+        self.assertEqual(hidden.resolve(),first)
+        with patch("pathlib.Path.cwd",return_value=directory/"nested"):
+            self.assertEqual(self.call("config","--show")[1].strip(),str(first))
+        self.assertFalse(self.config.exists())
+
+    def test_hidden_selection_precedes_legacy_and_dangling_does_not_fallback(self):
+        self.load({"commands":{"test":["echo","legacy"]}})
+        alternate=self.root/"alternate.json"
+        alternate.write_text(json.dumps({"commands":{"test":["echo","hidden"]}}))
+        hidden=self.root/".devtool.json";hidden.symlink_to(alternate.name)
+        self.assertEqual(self.call("config","--show")[1].strip(),str(alternate))
+        alternate.unlink()
+        self.assertNotEqual(self.call("config","--show")[0],0)
+        with patch("sys.stdin",io.StringIO("1\n")):
+            self.assertEqual(self.call("config","--menu")[0],0)
+        self.assertEqual(hidden.resolve(),self.config)
+        self.assertFalse(self.config.is_symlink())
 
     def test_config_never_overwrites_regular_configuration(self):
         self.load({"commands": {"test": ["true"]}})

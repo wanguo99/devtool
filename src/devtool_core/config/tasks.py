@@ -1,8 +1,9 @@
 """Validate command shorthand, task steps, transfer fields and task policy."""
 from __future__ import annotations
 
-from ..model import DevtoolError, NAME, SENSITIVE, Task, CommandStep, ExcludedValues, identifier, strings, text
+from ..model import DevtoolError, NAME, SENSITIVE, Task, CommandStep, ExcludedValues, identifier, strings, text, naming_environment_key
 from .schema import fields, mapping, parse_command, parse_commands
+from .preparation import parse_preparation
 
 
 def conditions(value, label, parameters):
@@ -24,7 +25,7 @@ def conditions(value, label, parameters):
 def environment(value,label,secret=False):
     result=mapping(value,label)
     for key,item in result.items():
-        if key in {"DEVTOOL_CONFIG", "DEVTOOL_PROJECT_ROOT"} or not NAME.fullmatch(key) or not isinstance(item,str) or "\0" in item or (not secret and SENSITIVE.search(key)) or (secret and not NAME.fullmatch(item)):
+        if key in {"DEVTOOL_CONFIG", "DEVTOOL_PROJECT_ROOT"} or naming_environment_key(key) or not NAME.fullmatch(key) or not isinstance(item,str) or "\0" in item or (not secret and SENSITIVE.search(key)) or (secret and not NAME.fullmatch(item)):
             raise DevtoolError(f"invalid environment entry in {label}")
     return dict(result)
 
@@ -69,7 +70,7 @@ def interrupt_settings(spec, label, *, inherit=False):
     return policy, grace
 
 
-TASK_FIELDS = {"description", "dependencies", "commands", "cwd", "env", "secret_env", "resources", "timeout", "artifacts", "target", "transfers", "requires", "verify_manifests", "manifest", "images", "tools", "steps", "when", "on_failure", "cleanup", "forward_args", "interrupt_policy", "termination_grace_seconds"}
+TASK_FIELDS = {"description", "dependencies", "commands", "cwd", "env", "secret_env", "resources", "timeout", "artifacts", "target", "prepare", "transfers", "requires", "verify_manifests", "manifest", "images", "tools", "steps", "when", "on_failure", "cleanup", "forward_args", "interrupt_policy", "termination_grace_seconds"}
 
 
 def parse_tasks(data, defaults, parameters, targets):
@@ -123,16 +124,18 @@ def parse_tasks(data, defaults, parameters, targets):
         recovery=parse_commands(spec.get("on_failure",[]),f"{key}.on_failure")
         cleanup=parse_commands(spec.get("cleanup",[]),f"{key}.cleanup")
         transfers = parse_transfers(spec.get("transfers", []), key, targets)
+        if "prepare" in spec:
+            transfers.insert(0, parse_preparation(spec["prepare"], key + ".prepare", targets, spec.get("target", "local")))
         if not commands and not command_steps and not deps and not transfers and not any(spec.get(field) for field in ("requires","verify_manifests","manifest","artifacts","images","tools")):
             raise DevtoolError(f"task {key} has no configured operation")
         cwd = text(spec.get("cwd", "."), f"{key}.cwd")
         env = {**global_env,**mapping(spec.get("env", {}), f"{key}.env")}
         for k, v in env.items():
-            if not NAME.fullmatch(k) or SENSITIVE.search(k) or not isinstance(v, str) or "\0" in v:
+            if naming_environment_key(k) or not NAME.fullmatch(k) or SENSITIVE.search(k) or not isinstance(v, str) or "\0" in v:
                 raise DevtoolError(f"invalid environment entry in {key}")
         secret_env = mapping(spec.get("secret_env", {}), f"{key}.secret_env")
         for k, v in secret_env.items():
-            if not NAME.fullmatch(k) or not isinstance(v, str) or not NAME.fullmatch(v) or k in env:
+            if naming_environment_key(k) or not NAME.fullmatch(k) or not isinstance(v, str) or not NAME.fullmatch(v) or k in env:
                 raise DevtoolError(f"invalid secret environment reference in {key}")
         resources = strings(spec.get("resources", ["project"]), f"{key}.resources")
         for resource in resources:

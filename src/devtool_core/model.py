@@ -13,6 +13,15 @@ class DevtoolError(ValueError):
     """Invalid project configuration, input or execution plan."""
 
 
+DEFAULT_REMOTE_PREFIX = "/usr/local"
+
+
+def naming_environment_key(name: str):
+    return (name in {"DEVTOOL_LOCAL_USER", "DEVTOOL_LOCAL_USER_KEY", "DEVTOOL_WORKSPACE_ID",
+                     "DEVTOOL_REMOTE_HOST", "DEVTOOL_REMOTE_WORKDIR", "DEVTOOL_REMOTE_PORT", "DEVTOOL_REMOTE_ENGINE"} or
+            name.startswith(("DEVTOOL_PREFIX_", "DEVTOOL_USER_PREFIX_")))
+
+
 ID = re.compile(r"[A-Za-z][A-Za-z0-9_.-]*\Z")
 NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 SENSITIVE = re.compile(r"password|passwd|secret|token|credential|private.?key|authorization|api.?key", re.I)
@@ -103,7 +112,7 @@ class Task:
     timeout: int | None = None
     artifacts: tuple[str, ...] = ()
     target: str = "local"
-    transfers: tuple[dict[str, str], ...] = ()
+    transfers: tuple[dict[str, Any], ...] = ()
     requires: tuple[str, ...] = ()
     verify_manifests: tuple[str, ...] = ()
     manifest: str = ""
@@ -128,6 +137,8 @@ class Target:
     identity: str = ""
     container: str = ""
     engine: str = ""
+    shared_root: str = ""
+    userdir: str = ""
 
 
 @dataclass(frozen=True)
@@ -153,6 +164,14 @@ class Project:
     transfer_history: TransferHistory = field(default_factory=TransferHistory)
     disabled_tasks: tuple[str, ...] = ()
     config: Path | None = None
+    prefixes: dict[str, str] = field(default_factory=dict)
+
+    @property
+    def remote_workspace_prefix(self):
+        return self.prefixes.get("workdir", DEFAULT_REMOTE_PREFIX)
+
+    def prefix_environment(self):
+        return {"DEVTOOL_PREFIX_" + name.upper(): value for name, value in self.prefixes.items()}
 
 
 @dataclass(frozen=True)

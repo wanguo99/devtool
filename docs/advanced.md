@@ -42,9 +42,46 @@ The runner creates private per-operation records and bounded step logs under `${
 
 For deployment and rsync traffic analysis, optionally enable the separate [transfer history journal](configuration.md#transfer-history). It keeps a configurable number of recent JSON Lines records containing rsync counters, task and transfer labels and outcomes. It does not turn artifact sizes into network usage or require all deployments to use a native adapter.
 
+## Persistent remote workspace preparation
+
+`devtool remote prepare` is a project-neutral, explicit setup operation. It can be invoked from a local automation recipe before a native SSH task or a project-owned deployment script. It does not require an existing remote workdir or remotely installed Devtool, and never starts a service, pulls images, copies application sources, or changes a remote Git checkout.
+
+```sh
+# One-time host provisioning by the remote administrator; choose a persistent filesystem.
+sudo install -d -o root -g root -m 1777 /usr/local/devtool-workdir
+
+# Local: resolve the default without touching the target.
+devtool remote prepare --host operator@example.invalid --dry-run
+# Local: install a matching architecture from a trusted dual-architecture distribution.
+devtool remote prepare --host operator@example.invalid --distribution /path/to/release
+# Alternatively create an explicitly chosen directory, without the shared-root requirement.
+devtool remote prepare --host operator@example.invalid --workdir /srv/lab/demo --distribution /path/to/release
+```
+
+- The selected JSON's optional `prefixes.workdir` (default `/usr/local`) determines `<prefix>/devtool-workdir`. The shared directory must already exist; a writable shared directory must have the sticky bit. Devtool creates per-local-account directories with mode 0700, owned by the authenticated remote account. It derives `workdir-<16 hex digits>` from the local origin account, client hostname, resolved project root, SSH host and port, so repeated use stays in the same directory. Choose a different explicit workdir for separate deployments that need separate workspaces. If the local username already has a directory owned by another remote account, preparation fails; choose a different explicit location rather than changing ownership.
+- Explicit `--workdir` must be an absolute non-root path; missing components are created when permitted by the remote user's existing permissions. Symlink components, unsafe writable workdirs, and workdirs not owned by the SSH user are refused. No permissions of existing project directories are changed. The default persistent path is not automatically cleaned up; the administrator must ensure the backing filesystem is durable and mounted with execution permitted.
+- `--host` requires `user@hostname` or `user@IPv4`. `--port` and `--identity` follow the existing SSH adapter. Batch authentication and strict host-key checking are used; no password or private key is transmitted. The target only needs Linux SSH and ordinary shell/coreutils/flock, not Python. The local process probes Linux and `uname -m` before choosing an ELF distribution; never sends x86_64 binaries to AArch64 or vice versa.
+- `--distribution DIR` is a trusted local release directory containing `linux-x86_64/devtool` and `linux-aarch64/devtool` (with respective `devtool.sha256` files). Supply the two native artifacts from the same release; the tool verifies digest and ELF architecture, not the provenance of a manually assembled release. Without this flag a frozen executable in a `linux-ARCH` directory uses its sibling release directories; a standalone frozen executable can upload itself on a matching architecture only. Source-mode execution defaults to `<local-project>/dist`. Missing or mismatched artifacts fail before creating target directories; there is no implicit public download or cross-architecture reuse.
+- The receiver streams bytes to a private temporary file, verifies SHA-256 and runs only the verified executable's `--version`, then publishes it atomically under the workdir's `devtool` name. Matching existing executables are reused without resending them; replacements are allowed only for previously managed, unchanged executables. A lock and private `.devtool-bootstrap/sha256` receipt distinguish managed installs. A separate mode-0600 `.devtool-bootstrap/owner.json` receipt preserves the local origin name/key and workspace ID. Repeated preparations must match it; using a different local origin/project for the same explicit workdir is refused. Applications and data are not claimed by merely finding a matching executable. Unmanaged mismatches, symlinks and changed managed files are refused. An interrupted publication with an inconsistent receipt requires manual reconciliation. Other files are not altered.
+- The command emits JSON with `workdir`, `engine`, `host`, `port`, `prefix`, `shared_root`, `architecture`, `sha256` and `status` (`planned`, `installed`, or `reused`), plus `local_user`, `local_user_key`, `workspace_id`, `user_prefixes` and `labels`. The labels (`org.devtool.local-user`, `org.devtool.local-user-key`, `org.devtool.workspace-id`) can be passed by an application to its build/activation recipes for provenance. The workspace ID is a full SHA-256 derived from the local origin/project, client hostname, SSH host/port and chosen workdir; the remote receipt ensures subsequent commands use the sender's account instead of the target login. Labels are not authorization or proof of human identity. Devtool never mutates an imported image's identity or applies labels to unrelated runtime resources. `--dry-run` makes no SSH connection and creates no local or remote files; architecture and digest remain unresolved. Subsequent project recipes can pass the returned workdir and use the uploaded `./devtool`. Other configured prefixes (e.g. `prefixes.image` and `prefixes.container`) are exported in literal and user-scoped forms to local project commands; the prepared engine reads the persisted origin even when executing on the SSH host. See [project prefixes](configuration.md#project-prefixes). Native named SSH targets use their explicit or derived workdir and do not implicitly bootstrap unless the task declares preparation. Application configuration, artifacts, dependencies, and deployment readiness remain separately managed by the project.
+
+## Automatic deployment preparation
+
+To make deployment self-contained, declare `prepare` in the selected task's configuration rather than require a pre-existing remote Git checkout. The operation is ordered as follows:
+
+1. Resolve the named SSH target (including the derived workdir if omitted) and validate local declared management files.
+2. Prepare the persistent workspace, verify/install the architecture-matching executable and check its origin receipt.
+3. Synchronize the selected JSON and explicit regular management files via a SHA-256-checked bundle. Private managed-file state detects modifications and prevents takeover of existing Git worktrees or unrelated files. There is no recursive project-source transfer and no deletion of old files.
+4. Verify explicitly declared target tools and pull missing dependency images only; verify requested platform and digest. Host package installation is not implicit. Do not declare registry dependencies on an offline target unless they have been preinstalled. The authenticated target user supplies its own registry credentials.
+5. Execute existing configured artifact transfers and deployment commands only after preparation succeeds.
+
+See the [configuration fields and example](configuration.md#automatic-deployment-preparation). Declared preparations are part of normal plan/operation records, with no network access during planning. An SSH loss remains an unknown outcome; reconcile target state before retrying. Preparation is not an application transaction: installation may have completed before a later dependency fails, but no service activation is scheduled by the preparation itself. If a crash leaves inconsistent managed files/receipts, refuse replacement rather than silently adopt them. A later explicit deployment can reuse the same verified preparation. Project scripts remain responsible for artifact selection, resource ownership, activation and application rollback.
+
+Local `build` recipes operate on local files and never perform implicit Git source management. Explicit `download` is the only native source-clone/refresh operation; application build scripts may impose their own policies or use local source paths directly. An explicitly declared remote build task is still possible, but is unrelated to the default local workflow.
+
 ## Execution targets and staged transfer
 
-Commands are local by default. A task may explicitly choose a named SSH target or an existing Docker container. Target workdirs are absolute, task `cwd` is relative to that workdir. For example:
+Commands are local by default. A task may explicitly choose a named SSH target or an existing Docker container. Explicit target workdirs are absolute; omitted SSH workdir derives the persistent path. Task `cwd` is relative to that workdir. For example:
 
 ```json
 {
@@ -122,7 +159,7 @@ Transfer tasks stage files or images before executing subsequent commands. They 
 }
 ```
 
-- `rsync` requires a compatible Devtool helper on the destination (a matching binary or installed Python package; see [binary distribution](binary.md)), SSH and rsync on both ends, and an existing target workspace. It prepares a dedicated child staging directory, performs checksum-based compressed incremental copy with partial-file reuse, verifies the source did not change and verifies the entire received tree SHA-256. It does **not** delete destination files; if stale extra files remain, verification fails. Use a dedicated staging directory; never use a live data directory. Symlinks must be relative and contained in the tree; special files are rejected.
+- `rsync` requires a compatible Devtool helper on the destination (a matching binary or installed Python package; see [binary distribution](binary.md)), SSH and rsync on both ends, and a prepared target workspace (use `devtool remote prepare` explicitly when needed). It prepares a dedicated child staging directory, performs checksum-based compressed incremental copy with partial-file reuse, verifies the source did not change and verifies the entire received tree SHA-256. It does **not** delete destination files; if stale extra files remain, verification fails. Use a dedicated staging directory; never use a live data directory. Symlinks must be relative and contained in the tree; special files are rejected.
 - `registry` reuses the caller's Docker authentication. It pushes the explicit tagged local image, pulls the requested reference at the SSH target, and checks image ID and platform. `remote_image` can specify a different accessible registry alias. A mismatch fails before any subsequent task command.
 - Transfer steps run before the task's own commands; dependencies can prepare artifacts first. The project is responsible for remote application ownership checks, a deployment lock spanning the actual activation, database compatibility, health checks and rollback. Devtool's core lock is local to a checkout, not a distributed lock.
 

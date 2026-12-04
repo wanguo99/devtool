@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from dataclasses import replace
 from .graph import TaskGraph
 from .parameters import ParameterResolver
 from ..model import DevtoolError, Project, Plan, Step, CommandStep, identifier
@@ -30,10 +31,37 @@ def make_plan(project: Project, requested: str, overrides: dict[str,str] | None=
         raise DevtoolError(f"unknown task {requested!r}")
     parameters = ParameterResolver(project, overrides)
     render, condition = parameters.render, parameters.condition
+    from ..runtime.naming import project_naming_environment
+    naming_env = project_naming_environment(project)
 
     if not condition(project.tasks[requested].when):
         raise DevtoolError(f"requested task {requested!r} is disabled by its condition")
     ordered=graph.order((requested,),enabled=lambda task: condition(task.when))
+    prepared_targets = {transfer["target"] for task in ordered for transfer in task.transfers
+                        if transfer["kind"] == "remote-prepare"}
+    resolved_targets = {}
+
+    def resolved_target(name):
+        if name not in resolved_targets:
+            from ..runtime.targets import resolve_target
+            target = resolve_target(project.targets[name], render, project.root, project.remote_workspace_prefix)
+            if name in prepared_targets:
+                if target.engine not in ("", "./devtool"):
+                    raise DevtoolError("remote preparation installs ./devtool, not a custom remote engine")
+                target = replace(target, engine="./devtool")
+            resolved_targets[name] = target
+        return resolved_targets[name]
+
+    def preparation_env(target):
+        from ..runtime.naming import project_origin, scoped_prefixes, workspace_origin
+        owner = workspace_origin(project.root, target, project_origin(project.root))
+        values = {**naming_env, "DEVTOOL_LOCAL_USER": owner.local_user, "DEVTOOL_LOCAL_USER_KEY": owner.local_user_key,
+                  "DEVTOOL_WORKSPACE_ID": owner.workspace_id, "DEVTOOL_REMOTE_HOST": target.host,
+                  "DEVTOOL_REMOTE_PORT": str(target.port), "DEVTOOL_REMOTE_WORKDIR": target.workdir,
+                  "DEVTOOL_REMOTE_ENGINE": str(Path(target.workdir) / "devtool")}
+        values.update({"DEVTOOL_USER_PREFIX_" + name.upper(): value for name, value in scoped_prefixes(project.prefixes, owner).items()})
+        return values
+
     steps=[];resources=set();artifacts={};required_paths={};verify_manifests={};manifest_outputs={};images={};required_tools={};recovery_steps={};cleanup_steps={}
     deploy_aliases = {target for alias, target in project.aliases.items()
                       if alias.split(".", 1)[0] in ("deploy", "update")} if project.transfer_history.enabled else set()
@@ -69,12 +97,18 @@ def make_plan(project: Project, requested: str, overrides: dict[str,str] | None=
                 transfer_info = {"kind": "deployment"}
         if target_name!="local":
             if secrets: raise DevtoolError(f"remote step in {task.name} requires target-side credentials")
-            from ..runtime.targets import resolve_target,target_command
-            target=resolve_target(project.targets[target_name],render,project.root)
+            from ..runtime.targets import target_command
+            target=resolved_target(target_name)
+            if target_name in prepared_targets:
+                env.update(preparation_env(target))
             return Step(task.name,index,target_command(target,argv,folder,env),project.root,{}, {},timeout,target.name,target.kind,task.tools,transfer_info,policy,grace)
         if project.config is not None:
             env["DEVTOOL_CONFIG"] = str(project.config)
             env["DEVTOOL_PROJECT_ROOT"] = str(project.root)
+            env.update(naming_env)
+            preparation = next((transfer for transfer in task.transfers if transfer["kind"] == "remote-prepare"), None)
+            if preparation is not None:
+                env.update(preparation_env(resolved_target(preparation["target"])))
         relative=Path(folder);cwd=(project.root/relative).resolve()
         if relative.is_absolute() or not cwd.is_relative_to(project.root):
             raise DevtoolError(f"task {task.name} cwd escapes the project")
@@ -83,12 +117,11 @@ def make_plan(project: Project, requested: str, overrides: dict[str,str] | None=
     for task in ordered:
         resources.update(task.resources);index=0
         for transfer in task.transfers:
-            from ..runtime.targets import resolve_target
             from ..delivery.planning import transfer_command
             index+=1
-            remote_target=resolve_target(project.targets[transfer["target"]],render,project.root) if "target" in transfer else None
-            args=transfer_command(transfer,remote_target,render,project.root)
-            tools={"rsync":("ssh","rsync"),"registry":("ssh","docker"),"oci-delta":("ssh","rsync","docker")}.get(transfer["kind"],())
+            remote_target=resolved_target(transfer["target"]) if "target" in transfer else None
+            args=transfer_command(transfer,remote_target,render,project.root,project.config)
+            tools={"rsync":("ssh","rsync"),"registry":("ssh","docker"),"oci-delta":("ssh","rsync","docker"),"remote-prepare":("ssh",)}.get(transfer["kind"],())
             env={};transfer_info={}
             if project.transfer_history.enabled and remote_target:
                 kind=transfer["kind"]

@@ -15,8 +15,8 @@ def parse_targets(data):
         kind = spec.get("kind")
         if kind not in ("ssh", "docker"):
             raise DevtoolError(f"target {key} kind must be ssh or docker")
-        workdir = text(spec.get("workdir"), f"{key}.workdir")
         if kind == "ssh":
+            workdir = text(spec["workdir"], f"{key}.workdir") if "workdir" in spec else ""
             if "container" in spec:
                 raise DevtoolError(f"SSH target {key} cannot specify a container")
             host = text(spec.get("host"), f"{key}.host")
@@ -27,6 +27,7 @@ def parse_targets(data):
             engine = text(spec["engine"], f"{key}.engine") if "engine" in spec else ""
             targets[key] = Target(key, kind, workdir, host, port, identity, engine=engine)
         else:
+            workdir = text(spec.get("workdir"), f"{key}.workdir")
             if any(name in spec for name in ("host", "port", "identity", "engine")):
                 raise DevtoolError(f"Docker target {key} cannot specify SSH settings")
             targets[key] = Target(key, kind, workdir, container=text(spec.get("container"), f"{key}.container"))

@@ -8,7 +8,8 @@ from pathlib import Path
 import sys
 
 from ..config import CONFIG, ConfigNotFound, find_config, read_project, read_identity, project_name, project_root, config_path
-from ..config.selection import select_default
+from ..config.selection import select_default, select_interactive
+from ..config.identity import default_config_path
 from ..model import DevtoolError, Project, Plan, Step, identifier, ID
 from ..planning.planner import action_task, make_plan
 from ..execution.runner import execute
@@ -23,7 +24,7 @@ def init_project(path: str | None, name: str | None, config: str | None = None):
     if not directory.is_dir():
         raise DevtoolError("init requires an existing directory")
     name = identifier(name or project_name(directory), "project name (use --name to override)")
-    destination = config_path(directory, config)
+    destination = default_config_path(directory, new=CONFIG) if config is None else config_path(directory, config)
     destination.parent.mkdir(parents=True, exist_ok=True)
     content = json.dumps({"schema": 1, "project": {"name": name},
                           "commands": {"test": ["python3", "-c", "print('devtool ready')"]}},
@@ -63,6 +64,8 @@ def direct_plan(project, args):
     if project.config is not None:
         env["DEVTOOL_CONFIG"] = str(project.config)
         env["DEVTOOL_PROJECT_ROOT"] = str(project.root)
+        from ..runtime.naming import project_naming_environment
+        env.update(project_naming_environment(project))
     step = Step("exec", 1, tuple(argv), project.root, env=env,
                 timeout=args.timeout, transfer_info=info, interrupt_policy=args.interrupt_policy,
                 termination_grace_seconds=args.termination_grace_seconds)
@@ -131,7 +134,7 @@ def main(argv=None):
                 and not (action == "download" and "--refresh" in argv)):
             outer_index = command_index(argv)
             planned = argv[outer_index] == "plan"
-            controls, business = forwarded_arguments(argv[outer_index + 1 + int(planned):])
+            controls, business = forwarded_arguments(argv[outer_index + 1 + int(planned):], preloaded.options)
             # Engine controls can precede the selection. Business flags are
             # opaque; an explicit module (if any) precedes those flags.
             selected = business[0] if business and not business[0].startswith("-") else None
@@ -140,18 +143,36 @@ def main(argv=None):
             except DevtoolError:
                 requested = None
             if requested and preloaded.tasks[requested].forward_args:
-                plan = make_plan(preloaded, requested, overrides(controls.overrides),
+                supplied = list(controls.overrides)
+                for flag, option in preloaded.options.items():
+                    for value in getattr(controls, "project_option_" + flag.replace("-", "_"), None) or []:
+                        supplied.append(f"{option.parameter}={value}")
+                plan = make_plan(preloaded, requested, overrides(supplied),
                                  forwarded=(*business[int(selected is not None):], *forwarded))
                 return finish_plan(plan, display=planned or controls.dry_run,
                                    check=controls.check, json_output=controls.json)
-        args=parser(extra,preloaded.options if preloaded else {}).parse_args(argv)
+        args=parser(extra,preloaded.options if preloaded else {}, remote=action == "remote").parse_args(argv)
+        if args.command == "remote":
+            if forwarded:
+                raise DevtoolError("remote prepare does not accept forwarded arguments")
+            from .remote import main as remote_main
+            return remote_main(args)
         if forwarded and action in {"config", "init", "list", "validate", "history", "show"}:
             raise DevtoolError("arguments after -- are only for project tasks or exec")
         if args.command == "config":
             if args.file:
+                if args.menu or args.show:
+                    raise DevtoolError("config FILE cannot be combined with --menu or --show")
                 if args.config is not None:
                     raise DevtoolError("choose either -c for a temporary selection or config FILE for the default")
                 selection = select_default(args.project, args.file, allow_providers=args.allow_providers)
+            elif args.menu or (not args.show and args.config is None and sys.stdin.isatty()):
+                if args.config is not None:
+                    raise DevtoolError("config --menu cannot be combined with -c")
+                selection = select_interactive(args.project, allow_providers=args.allow_providers)
+                if selection is None:
+                    print("Configuration unchanged.")
+                    return 0
             else:
                 selection = find_config(args.project, config=args.config)
             print(selection.path)

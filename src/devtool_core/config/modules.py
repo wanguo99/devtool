@@ -23,7 +23,7 @@ def task_leaves(tree):
     leaves = {}
     seen = set()
     markers = MODULE_FIELDS | TASK_FIELDS | {"groups"}
-    object_fields = {"source", "env", "secret_env", "when", "manifest", *OPERATIONS}
+    object_fields = {"source", "env", "secret_env", "when", "manifest", "prepare", *OPERATIONS}
 
     def walk(nodes, parents=()):
         label = ".".join(("tasks", *parents))

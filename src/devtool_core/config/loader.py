@@ -13,6 +13,7 @@ from .targets import parse_targets
 from .tasks import parse_tasks
 from .providers import extend_config
 from .transfer_history import parse_transfer_history
+from .prefixes import parse_prefixes
 from .modules import expand_module_tasks
 from .document import read_document
 
@@ -21,9 +22,10 @@ def read_project(config: Path, *, root: Path | None = None, allow_providers=Fals
     root = (root or config.parent).resolve()
     config = config.resolve()
     data = read_document(config)
-    fields(data, {"schema", "project", "defaults", "parameters", "aliases", "tasks", "targets", "providers", "commands", "options", "transfer_history"}, "configuration")
+    fields(data, {"schema", "project", "defaults", "parameters", "aliases", "tasks", "targets", "providers", "commands", "options", "transfer_history", "prefixes"}, "configuration")
     name = configuration_name(data, root)
     transfer_history = parse_transfer_history(data, root)
+    prefixes = parse_prefixes(data)
     defaults = fields(data.get("defaults", {}), {"module", "env"}, "defaults")
     module = identifier(defaults.get("module", "all"), "default module")
     data = extend_config(data, config, root, allow_providers, name)
@@ -47,4 +49,4 @@ def read_project(config: Path, *, root: Path | None = None, allow_providers=Fals
         identifier(key, "alias")
         if key in tasks or not isinstance(target, str) or target not in tasks:
             raise DevtoolError(f"alias {key!r} conflicts with a task or points to an unknown task")
-    return Project(name, root, tasks, parameters, dict(aliases), module, targets, options, transfer_history, disabled, config)
+    return Project(name, root, tasks, parameters, dict(aliases), module, targets, options, transfer_history, disabled, config, prefixes)

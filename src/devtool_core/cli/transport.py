@@ -34,6 +34,24 @@ def parser():
         else:
             p.add_argument("--image", required=True)
             p.add_argument("--destination", required=True)
+    bootstrap = sub.add_parser("prepare-remote")
+    bootstrap.add_argument("--host", required=True)
+    bootstrap.add_argument("--port", type=int, default=22)
+    bootstrap.add_argument("--workdir", required=True)
+    bootstrap.add_argument("--identity", default="")
+    bootstrap.add_argument("--shared-root", default="")
+    bootstrap.add_argument("--userdir", default="")
+    bootstrap.add_argument("--root", required=True, type=Path)
+    bootstrap.add_argument("--config", required=True, type=Path)
+    bootstrap.add_argument("--distribution", type=Path)
+    bootstrap.add_argument("--file", action="append", default=[])
+    bootstrap.add_argument("--tool", action="append", default=[])
+    bootstrap.add_argument("--image-dependency", action="append", default=[])
+    receiver = sub.add_parser("receive-prepare")
+    receiver.add_argument("--root", required=True, type=Path)
+    receiver.add_argument("--sha256", required=True)
+    receiver.add_argument("--workspace-id", required=True)
+    receiver.add_argument("--dependencies", required=True)
     for action in ("archive-pack", "archive-unpack"):
         p = sub.add_parser(action)
         p.add_argument("--source", type=Path, required=True)
@@ -53,7 +71,21 @@ def parser():
 def main(argv=None):
     args = parser().parse_args(argv)
     try:
-        if args.action == "prepare-tree":
+        if args.action == "prepare-remote":
+            from ..delivery.bootstrap import prepare_remote
+            target = Target("prepare", "ssh", absolute_remote(args.workdir), args.host, args.port,
+                            args.identity, engine="./devtool", shared_root=args.shared_root, userdir=args.userdir)
+            ssh_base(target)
+            print(json.dumps(prepare_remote(args.root.resolve(), args.config, target, args.distribution, args.file,
+                                            args.tool, [json.loads(item) for item in args.image_dependency])), flush=True)
+        elif args.action == "receive-prepare":
+            from ..delivery.bootstrap import receive, WIRE_LIMIT
+            dependencies = json.loads(args.dependencies)
+            if not isinstance(dependencies, dict) or set(dependencies) != {"tools", "images"}:
+                raise DevtoolError("invalid preparation dependencies")
+            print(json.dumps(receive(args.root, sys.stdin.buffer.read(WIRE_LIMIT + 1), args.sha256,
+                                     args.workspace_id, dependencies["tools"], dependencies["images"])), flush=True)
+        elif args.action == "prepare-tree":
             print(prepare_directory(args.root, args.destination))
         elif args.action == "verify-tree":
             if not HEX.fullmatch(args.sha256) or tree_identity(args.path)["sha256"] != args.sha256:

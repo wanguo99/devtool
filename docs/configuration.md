@@ -2,9 +2,66 @@
 
 Devtool discovers the project root using `devtool.json` in the current directory or an ancestor, or an explicit `--project DIR`. The default file can be a symlink. Use `-c FILE` / `--config FILE` to select a different JSON file; a relative filename is interpreted relative to the project root. If there is no default file and no explicit project root, the current directory is the root for an explicit config. A missing explicit configuration is an error. Relative task paths, source paths, artifacts, providers and transfer history use the project root, independent of the selected file location. Local commands receive engine-owned `DEVTOOL_CONFIG` and `DEVTOOL_PROJECT_ROOT` environment variables. Use the selected file to declare literal business arguments, not a special engine platform mode.
 
-Use `devtool config` to print the current selection. `devtool config configs/variant.json` validates the selected JSON and atomically updates the default `devtool.json` symlink. Existing regular configuration files are not overwritten; move them to a named file before switching. An invalid or missing selection leaves the current default unchanged. `-c FILE` is a temporary override and cannot be combined with `config FILE`.
+Use `devtool config` in a terminal for a numbered menu of valid project-root JSON and nested `configs/` files; the current selection is marked and 0 cancels. Non-interactive use or `config --show` prints the selected path. `config --menu` explicitly enables numbered input from a pipe. New selections use a local hidden `.devtool.json` symlink; existing `devtool.json` defaults are compatible and a hidden selection takes precedence. `devtool config configs/variant.json` validates the selected JSON and atomically updates the default selection symlink. Existing regular configuration files are not overwritten; move them to a named file before switching. An invalid or missing selection leaves the current default unchanged. `-c FILE` is a temporary override and cannot be combined with `config FILE`.
 
 Copy [the reusable configuration template](../templates/devtool.json) into a new project as `devtool.json`. The template contains a minimal `commands` object with a harmless doctor command. Add optional JSON objects and fields only as needed; see the [complete example](../examples/complete/devtool.json). At least one task is required; an empty object does not implicitly select any project action. JSON is the only accepted configuration format; duplicate object keys, non-finite constants and a non-object root are rejected. Run `devtool validate` and `devtool plan` for the intended action before executing it.
+
+## Project prefixes
+
+Keep stable project naming prefixes together in the optional `prefixes` object:
+
+```json
+{
+  "prefixes": {
+    "workdir": "/usr/local",
+    "image": "my-project",
+    "container": "my-project"
+  }
+}
+```
+
+- `workdir` is consumed by the explicit `devtool remote prepare` operation when `--workdir` is omitted. It defaults to `/usr/local` and must be an absolute remote directory without parent traversal. The shared root is `<prefix>/devtool-workdir`; an administrator provisions that directory once. Devtool creates private subdirectories for the local account and a stable hash of the local account, client hostname, project root, SSH host and port. An explicit absolute `--workdir` overrides the derived path. Named SSH targets without a workdir (or an empty rendered workdir) use the same derived path. Validation/planning never contact SSH.
+- `image`, `container`, and other non-secret lower-case identifiers are literal project data, without engine-defined defaults. Explicit base prefixes are exported as `DEVTOOL_PREFIX_<UPPERCASE_NAME>`. Each non-`workdir` prefix also has a user-scoped form `DEVTOOL_USER_PREFIX_<UPPERCASE_NAME>`, computed as `<prefix>-<local-user-key>`. The origin account is resolved from the local Unix user, not from `$USER`, `LOGNAME` or the SSH login. Normal lower-case names are unchanged; unusual names use a normalized collision-resistant key, and a numeric `uid-N` fallback handles containers without passwd entries. The raw origin name/key are available as `DEVTOOL_LOCAL_USER` and `DEVTOOL_LOCAL_USER_KEY`.
+- A prepared remote workspace keeps a private `.devtool-bootstrap/owner.json` receipt, recording the original local username/key and a full workspace ID. The uploaded engine uses that origin when running local commands inside that workspace, with `DEVTOOL_WORKSPACE_ID` available as well. Ordinary local commands receive identity variables when prefixes are configured; prepared workspaces expose them even without prefixes. These are provenance/naming hints, not authentication credentials. The engine-owned `DEVTOOL_PREFIX_*`, `DEVTOOL_USER_PREFIX_*`, `DEVTOOL_LOCAL_USER`, `DEVTOOL_LOCAL_USER_KEY`, and `DEVTOOL_WORKSPACE_ID` variables cannot be overridden in project task environments or inadvertently inherited from another profile.
+- Project scripts append their own module/role, instance and version suffixes to the user-scoped prefixes. For example, with local user `alice`, `DEVTOOL_USER_PREFIX_IMAGE=my-project-alice` can form `my-project-alice-web:VERSION`, and `DEVTOOL_USER_PREFIX_CONTAINER=my-project-alice` can form `my-project-alice-web`. The engine never implicitly renames existing images, creates containers, labels an image after import, or changes pinned shared dependencies. Application code owns name validation, version/candidate selection, ownership labels and activation. A user prefix alone is not globally unique: distinguish concurrent workdirs/instances with an application-specific suffix and check workspace ownership.
+
+Selecting a different JSON via `-c` selects its naming prefixes without changing the local project root. Prefix values are not secrets and are visible in plans. See [remote workspace preparation](advanced.md#persistent-remote-workspace-preparation).
+
+## Automatic deployment preparation
+
+A full task or nested module operation can declare `prepare` before its other transfers and commands. For example:
+
+```json
+{
+  "tasks": {
+    "app": {
+      "deploy": {
+        "target": "lab",
+        "prepare": {
+          "distribution": "dist",
+          "files": ["scripts/deploy.sh", "config/app.json"],
+          "dependencies": {
+            "tools": ["docker", "rsync"],
+            "images": [
+              {"image": "registry.example.invalid/base@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "platform": "linux/arm64"}
+            ]
+          }
+        },
+        "commands": [["./scripts/deploy.sh"]]
+      }
+    }
+  }
+}
+```
+
+- `prepare.target`: named SSH target (defaults to the task's target); required if the deploy script runs locally. Named SSH `workdir` is optional; omission or an empty rendered value uses the configured workdir prefix. Docker targets still require a workdir.
+- `prepare.distribution`: optional local path to the matching architecture release directory; same rules as `remote prepare`. The target helper is always `./devtool`; a custom engine path is incompatible with automatic preparation.
+- `prepare.files`: explicit project-relative regular files only; no symlinks, `.git` paths, engine state files, directory trees, credentials or automatic source synchronization. The selected JSON is installed as remote `devtool.json` and, when inside the local project under another name, also at its original relative path. Total management data is limited to 32 MiB; use the existing artifact transfers for larger payloads. Existing managed files may be replaced only if unchanged since the last installation; matching unmanaged files are reused but not claimed. No stale file deletion.
+- `prepare.dependencies.tools`: explicit tool names checked on the SSH target; missing tools fail, rather than implicitly installing host OS packages. `prepare.dependencies.images`: explicit tagged or SHA-256-pinned image references with `linux/amd64` or `linux/arm64` platform. Pull only absent dependencies, verify the inspected platform and pinned digest, never refresh or replace an already present mismatched image. Prefer digest-pinned dependencies.
+
+Configured parameters/templates can be used in these fields. `prepare` is an ordinary first transfer step in the task, not a second workflow scheduler. With a local operation script it exposes `DEVTOOL_REMOTE_HOST`, `DEVTOOL_REMOTE_PORT`, `DEVTOOL_REMOTE_WORKDIR`, `DEVTOOL_REMOTE_ENGINE`, `DEVTOOL_WORKSPACE_ID` and origin/prefix variables. A remote command on a prepared target receives the same non-secret naming and workdir metadata. These are reserved engine environment keys, not credentials. Explicitly configured CLI `options` such as `--host`/`--workdir` are consumed by the engine even for single-command `forward_args` recipes; other business flags remain forwarded.
+
+Preparation failures prevent subsequent transfers/commands. It does not imply application deployment rollback; existing recovery/ownership policy remains in the project's recipe. `plan` is read-only and no preparation is added to build, status, or any task which does not declare it or explicitly depend on it. See [automatic deployment preparation](advanced.md#automatic-deployment-preparation).
 
 ## Minimal commands
 
