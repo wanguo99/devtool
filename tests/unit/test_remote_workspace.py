@@ -38,10 +38,14 @@ class RemoteWorkspaceTests(unittest.TestCase):
         self.arch = os.uname().machine
         self.calls = []
 
-    def release(self, program="true", arch=None):
+    def release(self, marker="first", arch=None):
         directory = self.dist / ("linux-" + (arch or self.arch))
         directory.mkdir(parents=True, exist_ok=True)
-        data = Path(shutil.which(program)).read_bytes()
+        # A copied multicall coreutils executable may reject its temporary
+        # filename on some Linux runners. Bash is a standalone ELF and accepts
+        # --version from arbitrary names; trailing fixture bytes give distinct
+        # releases without relying on a second system utility.
+        data = Path(shutil.which("bash")).read_bytes() + b"\nfixture:" + marker.encode()
         (directory / "devtool").write_bytes(data)
         (directory / "devtool.sha256").write_text(hashlib.sha256(data).hexdigest() + "  devtool\n")
         return data
@@ -170,7 +174,7 @@ class RemoteWorkspaceTests(unittest.TestCase):
             (workdir / "application-data").write_text("preserve")
             self.assertEqual(remote.prepare(self.root, target, shared, userdir, None)["status"], "reused")
             self.assertEqual(sum(upload for _, upload in self.calls), 1)
-            second = self.release("echo")
+            second = self.release("second")
             self.assertNotEqual(first, second)
             self.assertEqual(remote.prepare(self.root, target, shared, userdir, None)["status"], "installed")
             self.assertEqual((workdir / "devtool").read_bytes(), second)
