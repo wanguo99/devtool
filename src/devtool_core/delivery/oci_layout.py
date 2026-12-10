@@ -111,6 +111,11 @@ def verify_docker_manifest(root: Path, paths, image, identity):
         actual = {normalized_tag(f"{repo}:{tag}") for repo, tags in repositories.items() for tag in tags}
         if actual and actual != {normalized_tag(image)}:
             raise DevtoolError("legacy repositories metadata contains unexpected tags")
+    config_doc = read_json(root, config)
+    platform = identity.split()[1]
+    if not isinstance(config_doc, dict) or f"{config_doc.get('os')}/{config_doc.get('architecture')}" != platform:
+        raise DevtoolError("OCI config platform differs from candidate")
+    return "sha256:" + config.rsplit("/", 1)[1] + " " + platform
 
 
 def stage_archive(source: Path, destination: Path, image: str, identity: str):
@@ -135,8 +140,9 @@ def stage_archive(source: Path, destination: Path, image: str, identity: str):
                 raise DevtoolError(f"OCI blob path does not match SHA-256: {name}")
             entries.append({"path": name, "size": item.size, "sha256": digest})
     paths = {entry["path"] for entry in entries}
-    verify_docker_manifest(payload, paths, image, identity)
-    manifest = {"schema": 1, "kind": "docker-oci-save", "image": image, "identity": identity, "entries": entries}
+    config_identity = verify_docker_manifest(payload, paths, image, identity)
+    manifest = {"schema": 1, "kind": "docker-oci-save", "image": image, "identity": identity,
+                "config_identity": config_identity, "entries": entries}
     data = json.dumps(manifest, sort_keys=True, separators=(",", ":"))
     if len(data.encode()) > MAX_METADATA:
         raise DevtoolError("OCI inventory too large")
@@ -183,7 +189,9 @@ def reconstruct(cache: Path, output: Path, expected: str):
     payload = cache / "payload"
     if payload.is_symlink():
         raise DevtoolError("OCI payload cache is a symlink")
-    verify_docker_manifest(payload, paths, manifest["image"], manifest["identity"])
+    config_identity = verify_docker_manifest(payload, paths, manifest["image"], manifest["identity"])
+    if manifest.get("config_identity", config_identity) != config_identity:
+        raise DevtoolError("OCI config identity differs from the verified manifest")
     # Reconstruct exactly selected entries; stale blobs from earlier candidates are ignored.
     with output.open("xb") as out, tarfile.open(fileobj=out, mode="w", format=tarfile.PAX_FORMAT) as archive:
         for entry in entries:
@@ -195,4 +203,4 @@ def reconstruct(cache: Path, output: Path, expected: str):
                 archive.addfile(file_info(entry["path"],0o644,entry["size"]),reader)
                 if reader.digest.hexdigest() != entry["sha256"] or stream.read(1):
                     raise DevtoolError(f"OCI cache member integrity mismatch: {entry['path']}")
-    return manifest
+    return {**manifest, "config_identity": config_identity}

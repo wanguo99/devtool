@@ -152,3 +152,20 @@ class PortableTests(unittest.TestCase):
         with patch.object(oci,'docker_identity',return_value=expected),patch.object(oci,'run_checked') as call,patch.object(oci,'remote_helper') as remote:
             oci.send_candidate(target,'example.invalid/app:one','cache/images')
             call.assert_not_called(); remote.assert_not_called()
+
+    def test_oci_accepts_only_the_verified_config_identity_on_classic_docker(self):
+        image = 'example.invalid/app:one'
+        archive = self.root / 'source.tar'
+        source_id, files = oci_fixture(archive, image)
+        manifest_path = json.loads(files['manifest.json'])[0]['Config']
+        config_id = 'sha256:' + manifest_path.rsplit('/', 1)[1] + ' linux/amd64'
+        stage = self.root / 'stage'
+        manifest = oci_layout.stage_archive(archive, stage, image, source_id)
+        self.assertEqual(manifest['config_identity'], config_id)
+        with patch.object(oci, 'docker_identity', side_effect=[None, config_id]), patch.object(oci, 'run_checked') as call:
+            oci.load_candidate(stage, oci_layout.identity_digest(manifest))
+            call.assert_called_once()
+        manifest['config_identity'] = 'sha256:' + 'a' * 64 + ' linux/amd64'
+        (stage / oci_layout.MANIFEST).write_text(json.dumps(manifest))
+        with self.assertRaisesRegex(DevtoolError, 'config identity differs'):
+            oci_layout.reconstruct(stage, self.root / 'rejected.tar', oci_layout.identity_digest(manifest))

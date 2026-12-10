@@ -7,6 +7,8 @@
 
 ## Unreleased
 
+- Verify OCI transfers between containerd-backed and classic Docker image stores. Accept the config digest for the selected manifest after checking the archive, and report the actual identity used on the receiver.
+
 - Read project configurations from TOML. A profile can include one project-local base and override tables, command arrays and scalars. Use the same reader for client planning and remote preparation, preserving the complete resolved configuration on the target.
 
 - Share Compose cleanup, deployment transaction records and verified revision restoration with project recipes.

@@ -20,13 +20,16 @@ def load_candidate(cache, digest):
         archive = Path(directory) / "image.tar"
         manifest = reconstruct(cache, archive, digest)
         current = docker_identity(manifest["image"], missing_ok=True)
-        if current and current != manifest["identity"]:
+        accepted = {manifest["identity"], manifest["config_identity"]}
+        if current and current not in accepted:
             raise DevtoolError("target image tag already refers to another image; use a unique candidate tag")
         if not current:
             run_checked(["docker","image","load","--input",str(archive)])
-        if docker_identity(manifest["image"]) != manifest["identity"]:
+        target_identity = docker_identity(manifest["image"])
+        if target_identity not in accepted:
             raise DevtoolError("loaded image identity differs from candidate")
-    print(json.dumps({"transport":"oci-delta", "image":manifest["image"], "identity":manifest["identity"]}),flush=True)
+    print(json.dumps({"transport":"oci-delta", "image":manifest["image"], "identity":manifest["identity"],
+                      "target_identity":target_identity, "config_identity":manifest["config_identity"]}),flush=True)
 
 
 def send_candidate(target, image, destination):
@@ -39,8 +42,6 @@ def send_candidate(target, image, destination):
         result = {"transport":"oci-delta", "image":image, "identity":identity,"already_present":True}
         print(json.dumps(publish_skip(result, target=target, destination=destination)),flush=True)
         return
-    if current:
-        raise DevtoolError("target candidate tag already refers to another image")
     with tempfile.TemporaryDirectory(prefix="devtool-oci-") as directory:
         path=Path(directory)
         archive=path/"image.tar"
@@ -49,11 +50,22 @@ def send_candidate(target, image, destination):
         manifest=stage_archive(archive,staged,image,identity)
         if docker_identity(image)!=identity:
             raise DevtoolError("candidate image tag changed during export")
+        config_identity = manifest["config_identity"]
+        if current is not None:
+            if current != config_identity:
+                raise DevtoolError("target candidate tag already refers to another image")
+            from ..runtime.transfer_receipts import publish_skip
+            result = {"transport": "oci-delta", "image": image, "identity": identity,
+                      "target_identity": current, "config_identity": config_identity, "already_present": True}
+            print(json.dumps(publish_skip(result, target=target, destination=destination)), flush=True)
+            return
         digest=identity_digest(manifest)
         remote_helper(target,["prepare-tree","--root",target.workdir,"--destination",destination])
         run_checked([*rsync_options(),"-e",shlex.join(ssh_base(target)),"--",str(staged)+"/",target.host+":"+full+"/"])
         remote_helper(target,["load-oci","--path",full,"--sha256",digest])
-        if docker_identity(image,target)!=identity:
+        target_identity = docker_identity(image,target)
+        if target_identity not in {identity, config_identity}:
             raise DevtoolError("target candidate identity mismatch")
         print(json.dumps({"transport":"oci-delta","image":image,"identity":identity,
+                          "target_identity": target_identity, "config_identity": config_identity,
                           "archive_bytes":archive.stat().st_size,"payload_bytes":sum(e["size"] for e in manifest["entries"])}),flush=True)
