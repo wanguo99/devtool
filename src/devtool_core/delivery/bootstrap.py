@@ -14,6 +14,7 @@ import subprocess
 import tempfile
 
 from ..model import DevtoolError, Target
+from ..profile import CONFIG, encode_document, read_profile
 from ..runtime import run_checked
 from ..runtime.docker import DIGEST_IMAGE, pull_image_ref
 from ..runtime.naming import OWNER_PATH, project_origin, workspace_origin
@@ -68,9 +69,14 @@ def validate_dependencies(tools, images):
 
 def bundle(root: Path, config: Path, files):
     config = config.resolve()
-    selected = {"devtool.json": config}
-    if config.is_relative_to(root) and config != root / "devtool.json":
-        selected[file_path(config.relative_to(root).as_posix())] = config
+    profile = read_profile(config, root=root)
+    selected = {CONFIG: config}
+    snapshots = {CONFIG: encode_document(profile.document) if len(profile.sources) > 1 else profile.sources[config]}
+    for path, data in profile.sources.items():
+        if path.is_relative_to(root) and path != root / CONFIG:
+            name = file_path(path.relative_to(root).as_posix())
+            selected[name] = path
+            snapshots[name] = data
     for name in files:
         name = file_path(name)
         source = safe_file(root, name)
@@ -83,12 +89,19 @@ def bundle(root: Path, config: Path, files):
         if not path.is_file() or path.is_symlink():
             raise DevtoolError("preparation source must be an existing regular file: " + str(path))
         info = path.stat()
-        if info.st_size > LIMIT or total + info.st_size > LIMIT:
+        if info.st_size > LIMIT:
             raise DevtoolError("preparation management files exceed size limit; use a staged artifact transfer")
-        data = path.read_bytes()
-        if len(data) != info.st_size or path.stat().st_mtime_ns != info.st_mtime_ns:
+        data = snapshots.get(name)
+        current = path.read_bytes()
+        if len(current) != info.st_size or path.stat().st_mtime_ns != info.st_mtime_ns:
             raise DevtoolError("preparation source changed while reading: " + str(path))
+        if path in profile.sources and current != profile.sources[path]:
+            raise DevtoolError("TOML configuration changed during preparation: " + str(path))
+        if data is None:
+            data = current
         total += len(data)
+        if total > LIMIT:
+            raise DevtoolError("preparation management files exceed size limit; use a staged artifact transfer")
         mode = 0o755 if info.st_mode & 0o111 else 0o644
         records.append({"path": name, "mode": mode, "sha256": digest(data),
                         "content": base64.b64encode(data).decode("ascii")})
@@ -120,7 +133,7 @@ def decode_bundle(data, expected):
         if total > LIMIT or digest(content) != item["sha256"]:
             raise DevtoolError("preparation file SHA-256 or size differs: " + name)
         files[name] = (content, item["mode"], item["sha256"])
-    if "devtool.json" not in files:
+    if CONFIG not in files:
         raise DevtoolError("preparation bundle lacks selected configuration")
     # A file cannot also be the parent of another file.
     for name in files:

@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from devtool_core.profile import encode_document
 from devtool_core.artifacts.manifest import create_manifest, verify_manifest
 from devtool_core.model import DevtoolError
 
@@ -33,8 +34,8 @@ class ManifestTests(unittest.TestCase):
         from devtool_core.config import read_project
         from devtool_core.planning.planner import make_plan
         from devtool_core.execution.runner import execute
-        config=self.root/'devtool.json'
-        config.write_text(json.dumps({'tasks': {'build': {'commands': [[sys.executable,
+        config=self.root/'devtool.toml'
+        config.write_bytes(encode_document({'tasks': {'build': {'commands': [[sys.executable,
                                                '-c',
                                                "from pathlib import Path; Path('dist/app').write_text('new')"]],
                                  'artifacts': ['dist/app'],

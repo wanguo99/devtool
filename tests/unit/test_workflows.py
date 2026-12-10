@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from devtool_core.profile import encode_document
 from devtool_core.cli import main
 from devtool_core.config import read_project
 from devtool_core.model import DevtoolError
@@ -17,10 +18,10 @@ from devtool_core.execution.runner import execute
 
 class WorkflowTests(unittest.TestCase):
     def setUp(self):
-        temp=tempfile.TemporaryDirectory();self.addCleanup(temp.cleanup);self.root=Path(temp.name);self.config=self.root/'devtool.json'
+        temp=tempfile.TemporaryDirectory();self.addCleanup(temp.cleanup);self.root=Path(temp.name);self.config=self.root/'devtool.toml'
         env=patch.dict(os.environ,{'DEVTOOL_STATE_HOME':str(self.root/'state')});env.start();self.addCleanup(env.stop)
 
-    def load(self,text): self.config.write_text(json.dumps(text));return read_project(self.config)
+    def load(self,text): self.config.write_bytes(encode_document(text));return read_project(self.config)
 
     def cli(self,*args):
         out,err=io.StringIO(),io.StringIO()

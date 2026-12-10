@@ -1,34 +1,27 @@
 # Optional execution and delivery capabilities
 
-These features are optional. A project can use only the `[commands]` table in its `devtool.json` and never configure targets, transfers, or providers. See the [quick start](../README.md) first. Commands in this document that begin with `./devtool` assume you are in the Devtool source checkout.
+These features are optional. A project can use only the `[commands]` table in its `devtool.toml` and never configure targets, transfers, or providers. See the [quick start](../README.md) first. Commands in this document that begin with `./devtool` assume you are in the Devtool source checkout.
 
 ## Operation records and execution controls
 
-```json
-{
-  "tasks": {
-    "build.app": {
-      "commands": [
-        ["python3", "scripts/build.py"]
-      ],
-      "resources": ["project", "compiler"],
-      "timeout": 3600,
-      "artifacts": ["dist/app"],
-      "env": {
-        "BUILD_MODE": "release"
-      }
-    },
-    "deploy.app": {
-      "commands": [
-        ["python3", "scripts/deploy.py"]
-      ],
-      "secret_env": {
-        "APP_TOKEN": "MY_DEPLOY_TOKEN"
-      },
-      "resources": ["project", "deployment"]
-    }
-  }
-}
+```toml
+[tasks]
+
+[tasks."build.app"]
+commands = [["python3", "scripts/build.py"]]
+resources = ["project", "compiler"]
+timeout = 3600
+artifacts = ["dist/app"]
+
+[tasks."build.app".env]
+BUILD_MODE = "release"
+
+[tasks."deploy.app"]
+commands = [["python3", "scripts/deploy.py"]]
+resources = ["project", "deployment"]
+
+[tasks."deploy.app".secret_env]
+APP_TOKEN = "MY_DEPLOY_TOKEN"
 ```
 
 - `timeout` is an optional per-command wall-clock limit in seconds. Omit it for an unbounded build. The default interruption policy sends SIGTERM to the owned local subprocess group and waits up to three seconds before SIGKILL. Long-running operations can opt into `interrupt_policy: "drain"` and/or a longer `termination_grace_seconds`. See [interruption policy](configuration.md#interruption-policy) for cancellation, timeout and unknown external outcome semantics. Devtool does not automatically retry a deployment.
@@ -58,7 +51,7 @@ devtool remote prepare --host operator@example.invalid --distribution /path/to/r
 devtool remote prepare --host operator@example.invalid --workdir /srv/lab/demo --distribution /path/to/release
 ```
 
-- The selected JSON's optional `prefixes.workdir` (default `/usr/local`) determines `<prefix>/devtool-workdir`. The shared directory must already exist; a writable shared directory must have the sticky bit. Devtool creates per-local-account directories with mode 0700, owned by the authenticated remote account. It derives `workdir-<16 hex digits>` from the local origin account, client hostname, resolved project root, SSH host and port, so repeated use stays in the same directory. Choose a different explicit workdir for separate deployments that need separate workspaces. If the local username already has a directory owned by another remote account, preparation fails; choose a different explicit location rather than changing ownership.
+- The selected TOML's optional `prefixes.workdir` (default `/usr/local`) determines `<prefix>/devtool-workdir`. The shared directory must already exist; a writable shared directory must have the sticky bit. Devtool creates per-local-account directories with mode 0700, owned by the authenticated remote account. It derives `workdir-<16 hex digits>` from the local origin account, client hostname, resolved project root, SSH host and port, so repeated use stays in the same directory. Choose a different explicit workdir for separate deployments that need separate workspaces. If the local username already has a directory owned by another remote account, preparation fails; choose a different explicit location rather than changing ownership.
 - Explicit `--workdir` must be an absolute non-root path; missing components are created when permitted by the remote user's existing permissions. Symlink components, unsafe writable workdirs, and workdirs not owned by the SSH user are refused. No permissions of existing project directories are changed. The default persistent path is not automatically cleaned up; the administrator must ensure the backing filesystem is durable and mounted with execution permitted.
 - `--host` requires `user@hostname` or `user@IPv4`. `--port` and `--identity` follow the existing SSH adapter. Batch authentication and strict host-key checking are used; no password or private key is transmitted. The target only needs Linux SSH and ordinary shell/coreutils/flock, not Python. The local process probes Linux and `uname -m` before choosing an ELF distribution; never sends x86_64 binaries to AArch64 or vice versa.
 - `--distribution DIR` is a trusted local release directory containing `linux-x86_64/devtool` and `linux-aarch64/devtool` (with respective `devtool.sha256` files). Supply the two native artifacts from the same release; the tool verifies digest and ELF architecture, not the provenance of a manually assembled release. Without this flag a frozen executable in a `linux-ARCH` directory uses its sibling release directories; a standalone frozen executable can upload itself on a matching architecture only. Source-mode execution defaults to `<local-project>/dist`. Missing or mismatched artifacts fail before creating target directories; there is no implicit public download or cross-architecture reuse.
@@ -71,7 +64,7 @@ To make deployment self-contained, declare `prepare` in the selected task's conf
 
 1. Resolve the named SSH target (including the derived workdir if omitted) and validate local declared management files.
 2. Prepare the persistent workspace, verify/install the architecture-matching executable and check its origin receipt.
-3. Synchronize the selected JSON and explicit regular management files via a SHA-256-checked bundle. Private managed-file state detects modifications and prevents takeover of existing Git worktrees or unrelated files. There is no recursive project-source transfer and no deletion of old files.
+3. Synchronize the selected TOML and explicit regular management files via a SHA-256-checked bundle. Private managed-file state detects modifications and prevents takeover of existing Git worktrees or unrelated files. There is no recursive project-source transfer and no deletion of old files.
 4. Verify explicitly declared target tools and pull missing dependency images only; verify requested platform and digest. Host package installation is not implicit. Do not declare registry dependencies on an offline target unless they have been preinstalled. The authenticated target user supplies its own registry credentials.
 5. Execute existing configured artifact transfers and deployment commands only after preparation succeeds.
 
@@ -83,80 +76,55 @@ Local `build` recipes operate on local files and never perform implicit Git sour
 
 Commands are local by default. A task may explicitly choose a named SSH target or an existing Docker container. Explicit target workdirs are absolute; omitted SSH workdir derives the persistent path. Task `cwd` is relative to that workdir. For example:
 
-```json
-{
-  "parameters": {
-    "host": {
-      "type": "string",
-      "default": "dev@example.invalid"
-    }
-  },
-  "targets": {
-    "lab": {
-      "kind": "ssh",
-      "host": "{{host}}",
-      "workdir": "/srv/demo",
-      "port": 22
-    },
-    "builder": {
-      "kind": "docker",
-      "container": "demo-builder",
-      "workdir": "/app"
-    }
-  },
-  "tasks": {
-    "status.all": {
-      "target": "lab",
-      "commands": [
-        ["docker", "compose", "ps"]
-      ],
-      "resources": []
-    },
-    "test.container": {
-      "target": "builder",
-      "commands": [
-        ["python3", "-m", "unittest", "discover"]
-      ]
-    }
-  }
-}
+```toml
+[parameters]
+
+[parameters.host]
+type = "string"
+default = "dev@example.invalid"
+
+[targets]
+
+[targets.lab]
+kind = "ssh"
+host = "{{host}}"
+workdir = "/srv/demo"
+port = 22
+
+[targets.builder]
+kind = "docker"
+container = "demo-builder"
+workdir = "/app"
+
+[tasks]
+
+[tasks."status.all"]
+target = "lab"
+commands = [["docker", "compose", "ps"]]
+resources = []
+
+[tasks."test.container"]
+target = "builder"
+commands = [["python3", "-m", "unittest", "discover"]]
 ```
 
 `devtool status --set host=dev@lab.example` executes the configured remote command; `devtool plan status` makes no SSH connection. SSH uses batch authentication and known-host verification; optional `identity` selects an existing local SSH key file. Docker targets address existing containers, without pulling or creating them. Target environments accept non-secret `env` only; use the project's existing target-side credential configuration for secrets. The first version supports SSH `user@hostname` and `user@IPv4`.
 
 Transfer tasks stage files or images before executing subsequent commands. They never activate a service by themselves:
 
-```json
-{
-  "tasks": {
-    "stage.files": {
-      "transfers": [
-        {
-          "kind": "rsync",
-          "target": "lab",
-          "source": "dist/app",
-          "destination": "staging/app"
-        }
-      ]
-    },
-    "stage.images": {
-      "transfers": [
-        {
-          "kind": "registry",
-          "target": "lab",
-          "image": "registry.example.invalid/demo:1.0"
-        }
-      ]
-    },
-    "deploy.all": {
-      "dependencies": ["stage.files"],
-      "target": "lab",
-      "commands": [
-        ["./rollout.sh", "staging/app"]
-      ]
-    }
-  }
-}
+```toml
+[tasks]
+
+[tasks."stage.files"]
+transfers = [{"kind" = "rsync", "target" = "lab", "source" = "dist/app", "destination" = "staging/app"}]
+
+[tasks."stage.images"]
+transfers = [{"kind" = "registry", "target" = "lab", "image" = "registry.example.invalid/demo:1.0"}]
+
+[tasks."deploy.all"]
+dependencies = ["stage.files"]
+target = "lab"
+commands = [["./rollout.sh", "staging/app"]]
 ```
 
 - `rsync` requires a compatible Devtool helper on the destination (a matching binary or installed Python package; see [binary distribution](binary.md)), SSH and rsync on both ends, and a prepared target workspace (use `devtool remote prepare` explicitly when needed). It prepares a dedicated child staging directory, performs checksum-based compressed incremental copy with partial-file reuse, verifies the source did not change and verifies the entire received tree SHA-256. It does **not** delete destination files; if stale extra files remain, verification fails. Use a dedicated staging directory; never use a live data directory. Symlinks must be relative and contained in the tree; special files are rejected.
@@ -167,39 +135,17 @@ Transfer tasks stage files or images before executing subsequent commands. They 
 
 ### Offline bundles and OCI layer staging
 
-```json
-{
-  "tasks": {
-    "export.all": {
-      "transfers": [
-        {
-          "kind": "archive-pack",
-          "source": "dist",
-          "destination": "bundles/release.tar.gz"
-        }
-      ]
-    },
-    "import.all": {
-      "transfers": [
-        {
-          "kind": "archive-unpack",
-          "source": "bundles/release.tar.gz",
-          "destination": "restored"
-        }
-      ]
-    },
-    "stage.oci": {
-      "transfers": [
-        {
-          "kind": "oci-delta",
-          "target": "lab",
-          "image": "registry.example.invalid/demo:1.0",
-          "destination": "staging/oci"
-        }
-      ]
-    }
-  }
-}
+```toml
+[tasks]
+
+[tasks."export.all"]
+transfers = [{"kind" = "archive-pack", "source" = "dist", "destination" = "bundles/release.tar.gz"}]
+
+[tasks."import.all"]
+transfers = [{"kind" = "archive-unpack", "source" = "bundles/release.tar.gz", "destination" = "restored"}]
+
+[tasks."stage.oci"]
+transfers = [{"kind" = "oci-delta", "target" = "lab", "image" = "registry.example.invalid/demo:1.0", "destination" = "staging/oci"}]
 ```
 
 - `archive-pack` creates a portable, deterministic gzip/tar bundle of a directory and its SHA-256 tree manifest. `archive-unpack` validates paths, file types and links, extracts in a private temporary directory, checks the complete tree, and publishes into a new destination. Neither overwrites an existing output. The internal digest checks integrity, not publisher authenticity; use your project's trusted artifact channel. A project may put its Docker-save archives, non-secret configuration and build artifacts into such a directory to deliver an offline environment.
@@ -210,17 +156,15 @@ Transfer tasks stage files or images before executing subsequent commands. They 
 
 Use declarative tasks by default. A complex project can explicitly register Python task providers:
 
-```json
-{
-  "schema": 1,
-  "providers": ["tools/provider.py"],
-  "project": {
-    "name": "example"
-  }
-}
+```toml
+schema = 1
+providers = ["tools/provider.py"]
+
+[project]
+name = "example"
 ```
 
-The provider defines `provide(context)` and returns tables for `tasks`, `parameters`, `targets` and/or `aliases`. The same strict schema and DAG validation apply; duplicate definitions fail. Providers are trusted executable project code, so they require explicit `--allow-providers`; they must return descriptions without performing the actual operations. A plain JSON plan does not execute project code. See [provider example](../examples/provider/devtool.json):
+The provider defines `provide(context)` and returns tables for `tasks`, `parameters`, `targets` and/or `aliases`. The same strict schema and DAG validation apply; duplicate definitions fail. Providers are trusted executable project code, so they require explicit `--allow-providers`; they must return descriptions without performing the actual operations. A plain TOML plan does not execute project code. See [provider example](../examples/provider/devtool.toml):
 
 ```sh
 ./devtool --project examples/provider --allow-providers plan task verify

@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import patch, Mock
 
+from devtool_core.profile import encode_document
 from devtool_core.config import read_project
 from devtool_core.runtime.targets import ssh_command, remote_child
 from devtool_core.model import DevtoolError, Target
@@ -30,10 +31,10 @@ class TargetTests(unittest.TestCase):
         t = tempfile.TemporaryDirectory()
         self.addCleanup(t.cleanup)
         self.root = Path(t.name)
-        self.config = self.root / 'devtool.json'
+        self.config = self.root / 'devtool.toml'
 
     def plan(self, body, overrides=None):
-        self.config.write_text(json.dumps({**HEADER, **body}))
+        self.config.write_bytes(encode_document({**HEADER, **body}))
         return make_plan(read_project(self.config),'x',overrides)
 
     def test_ssh_plan_quotes_parameters_and_uses_host_verification(self):

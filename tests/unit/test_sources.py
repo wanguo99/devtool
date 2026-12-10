@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from devtool_core.profile import encode_document
 from devtool_core.config import read_project
 from devtool_core.model import DevtoolError
 from devtool_core.planning.planner import make_plan, action_task
@@ -29,8 +30,8 @@ class SourceTests(unittest.TestCase):
         env=patch.dict(os.environ,{'GIT_ALLOW_PROTOCOL':'file'});env.start();self.addCleanup(env.stop)
 
     def test_declarative_source_group_default_exclusion(self):
-        cfg = self.root / 'devtool.json'
-        cfg.write_text(json.dumps({"tasks": {
+        cfg = self.root / 'devtool.toml'
+        cfg.write_bytes(encode_document({"tasks": {
             "ran": {"radio": {"source": {"url": "https://example.invalid/radio.git", "branch": "main"}},
                     "old": {"source": {"url": "https://example.invalid/old.git"}, "status": "disabled"}},
             "extra": {"optional": {"source": {"url": "https://example.invalid/optional.git"}, "default": False}}

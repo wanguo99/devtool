@@ -15,13 +15,13 @@ from .providers import extend_config
 from .transfer_history import parse_transfer_history
 from .prefixes import parse_prefixes
 from .modules import expand_module_tasks
-from .document import read_document
+from ..profile import read_document
 
 
 def read_project(config: Path, *, root: Path | None = None, allow_providers=False) -> Project:
     root = (root or config.parent).resolve()
     config = config.resolve()
-    data = read_document(config)
+    data = read_document(config, root=root)
     fields(data, {"schema", "project", "defaults", "parameters", "aliases", "tasks", "targets", "providers", "commands", "options", "transfer_history", "prefixes"}, "configuration")
     name = configuration_name(data, root)
     transfer_history = parse_transfer_history(data, root)

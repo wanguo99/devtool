@@ -1,23 +1,33 @@
 # Configuration reference
 
-Devtool discovers the project root using a local `.devtool.json` selection or legacy `devtool.json` in the current directory or an ancestor, or an explicit `--project DIR`. The default file can be a symlink. Use `-c FILE` / `--config FILE` to select a different JSON file; a relative filename is interpreted relative to the project root. If there is no default file and no explicit project root, the current directory is the root for an explicit config. A missing explicit configuration is an error. Relative task paths, source paths, artifacts, providers and transfer history use the project root, independent of the selected file location. Local commands receive engine-owned `DEVTOOL_CONFIG` and `DEVTOOL_PROJECT_ROOT` environment variables. Use the selected file to declare literal business arguments, not a special engine platform mode.
+Devtool discovers the project root using a local `.devtool.toml` selection or legacy `devtool.toml` in the current directory or an ancestor, or an explicit `--project DIR`. The default file can be a symlink. Use `-c FILE` / `--config FILE` to select a different TOML file; a relative filename is interpreted relative to the project root. If there is no default file and no explicit project root, the current directory is the root for an explicit config. A missing explicit configuration is an error. Relative task paths, source paths, artifacts, providers and transfer history use the project root, independent of the selected file location. Local commands receive engine-owned `DEVTOOL_CONFIG` and `DEVTOOL_PROJECT_ROOT` environment variables. Use the selected file to declare literal business arguments, not a special engine platform mode.
 
-Use `devtool config` in a terminal for a numbered menu of valid project-root JSON and nested `configs/` files; the current selection is marked and 0 cancels. Non-interactive use or `config --show` prints the selected path. `config --menu` explicitly enables numbered input from a pipe. New selections use a local hidden `.devtool.json` symlink; existing `devtool.json` defaults are compatible and a hidden selection takes precedence. `devtool config configs/variant.json` validates the selected JSON and atomically updates the default selection symlink. Existing regular configuration files are not overwritten; move them to a named file before switching. An invalid or missing selection leaves the current default unchanged. `-c FILE` is a temporary override and cannot be combined with `config FILE`.
+Use `devtool config` in a terminal for a numbered menu of valid project-root TOML and nested `configs/` files; the current selection is marked and 0 cancels. Non-interactive use or `config --show` prints the selected path. `config --menu` explicitly enables numbered input from a pipe. New selections use a local hidden `.devtool.toml` symlink; existing `devtool.toml` defaults are compatible and a hidden selection takes precedence. `devtool config configs/variant.toml` validates the selected TOML and atomically updates the default selection symlink. Existing regular configuration files are not overwritten; move them to a named file before switching. An invalid or missing selection leaves the current default unchanged. `-c FILE` is a temporary override and cannot be combined with `config FILE`.
 
-Copy [the reusable configuration template](../templates/devtool.json) into a new project as `devtool.json`. The template contains a minimal `commands` object with a harmless doctor command. Add optional JSON objects and fields only as needed; see the [complete example](../examples/complete/devtool.json). At least one task is required; an empty object does not implicitly select any project action. JSON is the only accepted configuration format; duplicate object keys, non-finite constants and a non-object root are rejected. Run `devtool validate` and `devtool plan` for the intended action before executing it.
+Copy [the reusable configuration template](../templates/devtool.toml) into a new project as `devtool.toml`. The template contains a minimal `commands` object with a harmless doctor command. Add optional TOML tables and fields only as needed; see the [complete example](../examples/complete/devtool.toml). At least one task is required; an empty object does not implicitly select any project action. TOML is the project configuration format. Duplicate keys, date/time values and non-finite numbers are rejected. Run `devtool validate` and `devtool plan` for the intended action before executing it.
+
+A TOML profile may set `include` to one standalone TOML file. Resolve the relative path from the including file within the project. Tables merge recursively, arrays and scalar values replace their base values, and new keys are appended in declaration order.
+
+```toml
+include = "base.toml"
+
+[tasks.worker.source]
+branch = "feature"
+path = "source/worker-feature"
+```
+
+Validation, planning and remote preparation all use the effective configuration. Remote preparation provides a complete default TOML and preserves project-relative source profiles.
+
 
 ## Project prefixes
 
 Keep stable project naming prefixes together in the optional `prefixes` object:
 
-```json
-{
-  "prefixes": {
-    "workdir": "/usr/local",
-    "image": "my-project",
-    "container": "my-project"
-  }
-}
+```toml
+[prefixes]
+workdir = "/usr/local"
+image = "my-project"
+container = "my-project"
 ```
 
 - `workdir` is consumed by the explicit `devtool remote prepare` operation when `--workdir` is omitted. It defaults to `/usr/local` and must be an absolute remote directory without parent traversal. The shared root is `<prefix>/devtool-workdir`; an administrator provisions that directory once. Devtool creates private subdirectories for the local account and a stable hash of the local account, client hostname, project root, SSH host and port. An explicit absolute `--workdir` overrides the derived path. Named SSH targets without a workdir (or an empty rendered workdir) use the same derived path. Validation/planning never contact SSH.
@@ -31,32 +41,27 @@ Selecting a different JSON via `-c` selects its naming prefixes without changing
 
 A full task or nested module operation can declare `prepare` before its other transfers and commands. For example:
 
-```json
-{
-  "tasks": {
-    "app": {
-      "deploy": {
-        "target": "lab",
-        "prepare": {
-          "distribution": "dist",
-          "files": ["scripts/deploy.sh", "config/app.json"],
-          "dependencies": {
-            "tools": ["docker", "rsync"],
-            "images": [
-              {"image": "registry.example.invalid/base@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "platform": "linux/arm64"}
-            ]
-          }
-        },
-        "commands": [["./scripts/deploy.sh"]]
-      }
-    }
-  }
-}
+```toml
+[tasks]
+
+[tasks.app]
+
+[tasks.app.deploy]
+target = "lab"
+commands = [["./scripts/deploy.sh"]]
+
+[tasks.app.deploy.prepare]
+distribution = "dist"
+files = ["scripts/deploy.sh", "config/app.json"]
+
+[tasks.app.deploy.prepare.dependencies]
+tools = ["docker", "rsync"]
+images = [{"image" = "registry.example.invalid/base@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "platform" = "linux/arm64"}]
 ```
 
 - `prepare.target`: named SSH target (defaults to the task's target); required if the deploy script runs locally. Named SSH `workdir` is optional; omission or an empty rendered value uses the configured workdir prefix. Docker targets still require a workdir.
 - `prepare.distribution`: optional local path to the matching architecture release directory; same rules as `remote prepare`. The target helper is always `./devtool`; a custom engine path is incompatible with automatic preparation.
-- `prepare.files`: explicit project-relative regular files only; no symlinks, `.git` paths, engine state files, directory trees, credentials or automatic source synchronization. The selected JSON is installed as remote `devtool.json` and, when inside the local project under another name, also at its original relative path. Total management data is limited to 32 MiB; use the existing artifact transfers for larger payloads. Existing managed files may be replaced only if unchanged since the last installation; matching unmanaged files are reused but not claimed. No stale file deletion.
+- `prepare.files`: explicit project-relative regular files only; no symlinks, `.git` paths, engine state files, directory trees, credentials or automatic source synchronization. The selected TOML is installed as remote `devtool.toml` and, when inside the local project under another name, also at its original relative path. Total management data is limited to 32 MiB; use the existing artifact transfers for larger payloads. Existing managed files may be replaced only if unchanged since the last installation; matching unmanaged files are reused but not claimed. No stale file deletion.
 - `prepare.dependencies.tools`: explicit tool names checked on the SSH target; missing tools fail, rather than implicitly installing host OS packages. `prepare.dependencies.images`: explicit tagged or SHA-256-pinned image references with `linux/amd64` or `linux/arm64` platform. Pull only absent dependencies, verify the inspected platform and pinned digest, never refresh or replace an already present mismatched image. Prefer digest-pinned dependencies.
 
 Configured parameters/templates can be used in these fields. `prepare` is an ordinary first transfer step in the task, not a second workflow scheduler. With a local operation script it exposes `DEVTOOL_REMOTE_HOST`, `DEVTOOL_REMOTE_PORT`, `DEVTOOL_REMOTE_WORKDIR`, `DEVTOOL_REMOTE_ENGINE`, `DEVTOOL_WORKSPACE_ID` and origin/prefix variables. A remote command on a prepared target receives the same non-secret naming and workdir metadata. These are reserved engine environment keys, not credentials. Explicitly configured CLI `options` such as `--host`/`--workdir` are consumed by the engine even for single-command `forward_args` recipes; other business flags remain forwarded.
@@ -65,18 +70,12 @@ Preparation failures prevent subsequent transfers/commands. It does not imply ap
 
 ## Minimal commands
 
-```json
-{
-  "commands": {
-    "build": "make -j8",
-    "deploy": ["./scripts/deploy.sh"],
-    "status": "docker compose ps",
-    "check": [
-      ["make", "check"],
-      ["make", "test"]
-    ]
-  }
-}
+```toml
+[commands]
+build = "make -j8"
+deploy = ["./scripts/deploy.sh"]
+status = "docker compose ps"
+check = [["make", "check"], ["make", "test"]]
 ```
 
 Every key is a task name. Quoted keys with dots support modules (`"build.web"`). Values may be:
@@ -91,56 +90,29 @@ There is no implicit shell, glob expansion, variable expansion, pipeline or redi
 
 Use one object per module inside `tasks` when it has independent source, build, clean and deploy operations. For example:
 
-```json
-{
-  "tasks": {
-    "radio": {
-      "gnb": {
-        "source": {
-          "url": "https://example.invalid/gnb.git",
-          "branch": "main"
-        },
-        "build_commands": [
-          [
-            "make",
-            "-C",
-            "source/gnb"
-          ]
-        ],
-        "clean_commands": [
-          [
-            "make",
-            "-C",
-            "source/gnb",
-            "clean"
-          ]
-        ],
-        "deploy_commands": [
-          [
-            "bash",
-            "scripts/deploy-gnb.sh"
-          ]
-        ]
-      }
-    },
-    "core": {
-      "service": {
-        "source": {
-          "url": "https://example.invalid/core.git",
-          "branch": "main",
-          "path": "vendor/core"
-        },
-        "build_commands": [
-          [
-            "make",
-            "-C",
-            "vendor/core"
-          ]
-        ]
-      }
-    }
-  }
-}
+```toml
+[tasks]
+
+[tasks.radio]
+
+[tasks.radio.gnb]
+build_commands = [["make", "-C", "source/gnb"]]
+clean_commands = [["make", "-C", "source/gnb", "clean"]]
+deploy_commands = [["bash", "scripts/deploy-gnb.sh"]]
+
+[tasks.radio.gnb.source]
+url = "https://example.invalid/gnb.git"
+branch = "main"
+
+[tasks.core]
+
+[tasks.core.service]
+build_commands = [["make", "-C", "vendor/core"]]
+
+[tasks.core.service.source]
+url = "https://example.invalid/core.git"
+branch = "main"
+path = "vendor/core"
 ```
 
 These are illustrative project commands, not a universal radio or core network build recipe. Replace URLs and commands with reviewed project-specific inputs. Devtool expands these declarations into ordinary task names such as `build.gnb` and native source tasks; it does not require a new backend.
@@ -166,70 +138,53 @@ Keep stages independent: no implicit download, clean, build, test or service act
 
 For more advanced operations, use an optional nested operation table with the ordinary [task fields](#full-task-settings):
 
-```json
-{
-  "tasks": {
-    "gnb": {
-      "deploy": {
-        "dependencies": ["build.gnb"],
-        "target": "lab",
-        "commands": [
-          ["docker", "compose", "up", "-d"]
-        ],
-        "transfers": [
-          {
-            "kind": "rsync",
-            "target": "lab",
-            "source": "dist/gnb",
-            "destination": "stage/gnb"
-          }
-        ]
-      }
-    }
-  }
-}
+```toml
+[tasks]
+
+[tasks.gnb]
+
+[tasks.gnb.deploy]
+dependencies = ["build.gnb"]
+target = "lab"
+commands = [["docker", "compose", "up", "-d"]]
+transfers = [{"kind" = "rsync", "target" = "lab", "source" = "dist/gnb", "destination" = "stage/gnb"}]
 ```
 
 This replaces a simple deployment recipe; alternatively retain `deploy_commands` in the module table and use the nested table for its other settings. Do not supply both command lists or both commands and step tables. Remote actions default to the named target's workdir, with optional `cwd` override. Artifact/transfer paths remain project-relative per the existing task contract. Ordinary named task objects with `commands`, the `commands` object still work and can coexist with module-oriented task tables. Do not define the same module action twice.
 
 ## Project metadata and modules
 
-```json
-{
-  "schema": 1,
-  "project": {
-    "name": "my-project"
-  },
-  "defaults": {
-    "module": "all",
-    "env": {
-      "BUILD_ENV": "release"
-    }
-  },
-  "commands": {
-    "build.web": "pnpm build",
-    "build.server": "./mvnw package"
-  },
-  "tasks": {
-    "build.all": {
-      "dependencies": ["build.web", "build.server"]
-    }
-  }
-}
+```toml
+schema = 1
+
+[project]
+name = "my-project"
+
+[defaults]
+module = "all"
+
+[defaults.env]
+BUILD_ENV = "release"
+
+[commands]
+"build.web" = "pnpm build"
+"build.server" = "./mvnw package"
+
+[tasks]
+
+[tasks."build.all"]
+dependencies = ["build.web", "build.server"]
 ```
 
 `devtool build web` resolves `build.web`. If no module is supplied, `devtool build` looks for `build.all` (or the configured default module) and then `build`. `devtool task NAME` selects the exact task or alias; `devtool NAME` is the usual shorthand for arbitrary custom operations. Tool-owned commands `init`, `list`, `validate`, `plan`, `task`, `exec`, `history`, `show` and `artifact` take precedence; use `devtool task NAME` if a configured name overlaps one of them.
 
 ## Transfer history
 
-```json
-{
-  "transfer_history": {
-    "enabled": true,
-    "path": ".devtool/transfer-history.jsonl",
-    "max_records": 1000
-  }
-}
+```toml
+[transfer_history]
+enabled = true
+path = ".devtool/transfer-history.jsonl"
+max_records = 1000
 ```
 
 | Field | Type | Default | Meaning |
@@ -288,29 +243,23 @@ The retention window limits this analysis to records still present.
 
 Use a named object in `tasks` only when a shorthand command is insufficient. Do not define the same name in both `[tasks]` and `[commands]`.
 
-```json
-{
-  "commands": {
-    "prepare": "./scripts/prepare.sh"
-  },
-  "tasks": {
-    "build": {
-      "description": "Build the service",
-      "dependencies": ["prepare"],
-      "cwd": "backend",
-      "commands": [
-        "./mvnw verify",
-        ["./mvnw", "package"]
-      ],
-      "env": {
-        "BUILD_MODE": "release"
-      },
-      "timeout": 1800,
-      "resources": ["project", "builder"],
-      "artifacts": ["backend/target/app.jar"]
-    }
-  }
-}
+```toml
+[commands]
+prepare = "./scripts/prepare.sh"
+
+[tasks]
+
+[tasks.build]
+description = "Build the service"
+dependencies = ["prepare"]
+cwd = "backend"
+commands = ["./mvnw verify", ["./mvnw", "package"]]
+timeout = 1800
+resources = ["project", "builder"]
+artifacts = ["backend/target/app.jar"]
+
+[tasks.build.env]
+BUILD_MODE = "release"
 ```
 
 `"forward_args": true` optionally forwards business arguments to a single-command full task just as for module recipes. `commands` on a full task can be a single string or a sequence of command strings/argv arrays. Dependencies are task names (including shorthand commands), run once in order; cycles and missing names are rejected. `cwd` is project-relative, `artifacts` is always relative to the project root, and `timeout` is per command. `resources` defaults to `["project"]`; use an explicit empty array for independent read-only operations. Use `secret_env = { CHILD_KEY = "HOST_KEY" }` to reference an existing host environment value without storing its value. The runner records verified outputs, not necessarily newly produced files. See [advanced reference](advanced.md) for logging, secret handling and optional target/transfer/provider fields.
@@ -334,12 +283,9 @@ No subsequent task, automatic recovery, cleanup or retry is scheduled after inte
 
 For existing scripts, prefer forwarding options without changing the config:
 
-```json
-{
-  "commands": {
-    "build": "./scripts/build.sh"
-  }
-}
+```toml
+[commands]
+build = "./scripts/build.sh"
 ```
 
 ```sh
@@ -350,23 +296,20 @@ Arguments following `--` are appended verbatim only to the selected task's sole 
 
 For reusable defaults and validated choices, declare non-secret typed parameters:
 
-```json
-{
-  "parameters": {
-    "mode": {
-      "type": "string",
-      "default": "release",
-      "choices": ["release", "debug"]
-    },
-    "jobs": {
-      "type": "integer",
-      "default": 4
-    }
-  },
-  "commands": {
-    "build": ["make", "MODE={{mode}}", "-j{{jobs}}"]
-  }
-}
+```toml
+[parameters]
+
+[parameters.mode]
+type = "string"
+default = "release"
+choices = ["release", "debug"]
+
+[parameters.jobs]
+type = "integer"
+default = 4
+
+[commands]
+build = ["make", "MODE={{mode}}", "-j{{jobs}}"]
 ```
 
 Use `devtool build --set mode=debug --set jobs=8`. Supported types are `string`, `integer`, `boolean` (default type is string). A referenced parameter without a default is required. Each placeholder is substituted within an individual argument without a second round of parsing. Unknown and unused overrides fail, so misspelled flags do not silently change behavior. Parameters may also be used in declared task paths, non-secret environment fields and optional target/transfer settings.
@@ -375,15 +318,12 @@ Write `{{{{` and `}}}}` to produce literal double braces in configured strings. 
 
 ## Aliases and checks
 
-```json
-{
-  "commands": {
-    "service.inspect": ["docker", "ps"]
-  },
-  "aliases": {
-    "inspect": "service.inspect"
-  }
-}
+```toml
+[commands]
+"service.inspect" = ["docker", "ps"]
+
+[aliases]
+inspect = "service.inspect"
 ```
 
 Aliases map to existing task names. In this example, `inspect` is an optional configured command. Use `devtool validate` to validate the schema and dependency graph, `devtool list` to discover tasks, and `devtool plan COMMAND` before operations whose effects should be reviewed. `--check` reports local preflight status without execution, and `--json` emits a structured operation result for automation. All commands return a nonzero exit status on failure.

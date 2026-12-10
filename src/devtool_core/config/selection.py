@@ -17,7 +17,7 @@ def select_default(project, filename, *, allow_providers=False):
     read_project(selection.path, root=selection.root, allow_providers=allow_providers)
     default = default_config_path(selection.root)
     # Selecting the currently active file is harmless, including a regular
-    # devtool.json in a project with only one configuration.
+    # devtool.toml in a project with only one configuration.
     if default.is_file() and default.resolve() == selection.path:
         return selection
     if default.exists() and not default.is_symlink():
@@ -32,17 +32,17 @@ def select_default(project, filename, *, allow_providers=False):
     return selection
 
 def configuration_choices(root):
-    """Only inspect project-level JSON and the conventional configs tree.
+    """Only inspect project-level TOML and the conventional configs tree.
 
     Never traverse source checkouts, caches, hidden directories or symlink
     directories, and never execute providers while discovering choices.
     """
-    candidates = list(root.glob("*.json"))
+    candidates = list(root.glob("*.toml"))
     directory = root / "configs"
     if directory.is_dir() and not directory.is_symlink():
         for parent, dirs, files in os.walk(directory):
             dirs[:] = sorted(d for d in dirs if not d.startswith(".") and not (Path(parent)/d).is_symlink())
-            candidates.extend(Path(parent)/f for f in files if f.endswith(".json"))
+            candidates.extend(Path(parent)/f for f in files if f.endswith(".toml"))
     default = default_config_path(root)
     current = default.resolve() if default.is_file() else None
     if current is not None:

@@ -26,9 +26,8 @@ def init_project(path: str | None, name: str | None, config: str | None = None):
     name = identifier(name or project_name(directory), "project name (use --name to override)")
     destination = default_config_path(directory, new=CONFIG) if config is None else config_path(directory, config)
     destination.parent.mkdir(parents=True, exist_ok=True)
-    content = json.dumps({"schema": 1, "project": {"name": name},
-                          "commands": {"test": ["python3", "-c", "print('devtool ready')"]}},
-                         indent=2, ensure_ascii=False) + "\n"
+    content = (f'schema = 1\n\n[project]\nname = "{name}"\n\n'
+               '[commands]\ntest = ["python3", "-c", "print(\'devtool ready\')"]\n')
     with destination.open("x", encoding="utf-8") as stream:
         stream.write(content)
     print(destination)

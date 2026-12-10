@@ -1,0 +1,223 @@
+schema = 1
+providers = []
+
+[project]
+name = "my-project"
+
+[defaults]
+module = "all"
+
+[defaults.env]
+
+[prefixes]
+workdir = "/usr/local"
+image = "demo"
+container = "demo"
+
+[transfer_history]
+enabled = false
+path = ".devtool/transfer-history.jsonl"
+max_records = 1000
+
+[commands]
+doctor = ["uname", "-m"]
+update = ["./scripts/update-service.sh"]
+build = ["./scripts/build.sh"]
+test = ["./scripts/test.sh"]
+deploy = ["./scripts/deploy.sh"]
+start = ["./scripts/service.sh", "start"]
+stop = ["./scripts/service.sh", "stop"]
+status = ["./scripts/service.sh", "status"]
+logs = ["./scripts/service.sh", "logs"]
+"build.web" = ["pnpm", "build"]
+"test.web" = ["pnpm", "check"]
+backup = ["./scripts/backup.sh"]
+
+[tasks]
+
+[tasks.modules-demo]
+
+[tasks.modules-demo.module-demo]
+default = true
+build_commands = [["make", "-C", "source/module-demo", "-j8"]]
+clean_commands = [["make", "-C", "source/module-demo", "clean"]]
+deploy_commands = [["docker", "compose", "--project-directory", "source/module-demo", "up", "-d"]]
+
+[tasks.modules-demo.module-demo.source]
+url = "https://example.invalid/team/module-demo.git"
+path = "source/module-demo"
+branch = "main"
+
+[tasks.builder-demo]
+
+[tasks.builder-demo.source]
+type = "docker"
+url = "registry.example.invalid/team/builder:1"
+platform = "linux/amd64"
+default = false
+
+[tasks."build.app"]
+description = "Build an application candidate"
+dependencies = []
+commands = [["./scripts/build.sh", "--profile", "{{profile}}", "--jobs", "{{jobs}}"]]
+cwd = "."
+target = "local"
+timeout = 3600
+resources = ["project"]
+requires = []
+tools = []
+artifacts = ["dist/app"]
+images = []
+manifest = "dist/manifests/app.json"
+verify_manifests = []
+transfers = []
+on_failure = []
+cleanup = []
+
+[tasks."build.app".env]
+
+[tasks."build.app".secret_env]
+
+[tasks."build.app".when]
+
+[tasks."build.all"]
+dependencies = ["build.app"]
+
+[tasks."stage.files"]
+transfers = [{"kind" = "rsync", "target" = "lab", "source" = "dist/app", "destination" = "staging/app"}]
+
+[tasks."deploy.remote"]
+dependencies = ["stage.files"]
+target = "lab"
+commands = [["./scripts/deploy.sh", "staging/app"]]
+
+[tasks."status.remote"]
+target = "lab"
+commands = [["docker", "compose", "ps"]]
+resources = []
+
+[tasks."logs.remote"]
+target = "lab"
+commands = [["docker", "compose", "logs", "--tail", "100"]]
+resources = []
+
+[tasks."status.container"]
+target = "builder"
+commands = [["uname", "-m"]]
+resources = []
+
+[tasks."stage.oci"]
+transfers = [{"kind" = "oci-delta", "target" = "lab", "image" = "registry.example.invalid/app:1.0", "destination" = "staging/oci"}]
+
+[tasks."stage.registry"]
+transfers = [{"kind" = "registry", "target" = "lab", "image" = "registry.example.invalid/app:1.0"}]
+
+[tasks."export.bundle"]
+transfers = [{"kind" = "archive-pack", "source" = "dist/app", "destination" = "bundles/app.tar.gz"}]
+
+[tasks."import.bundle"]
+transfers = [{"kind" = "archive-unpack", "source" = "bundles/app.tar.gz", "destination" = "restored/app"}]
+
+[tasks.candidate]
+dependencies = ["test", "build.all"]
+
+[tasks.dependencies]
+
+[tasks.dependencies.component]
+
+[tasks.dependencies.component.source]
+type = "git"
+url = "https://example.invalid/team/component.git"
+path = "source/component"
+branch = ""
+default = true
+submodules = false
+
+[tasks.disabled-component]
+status = "disabled"
+
+[tasks.disabled-component.source]
+url = "https://example.invalid/retired.git"
+
+[tasks.prepared-demo]
+default = false
+
+[tasks.prepared-demo.deploy]
+target = "prepared-lab"
+commands = [["./scripts/deploy.sh"]]
+
+[tasks.prepared-demo.deploy.prepare]
+files = ["scripts/deploy.sh"]
+
+[tasks.prepared-demo.deploy.prepare.dependencies]
+tools = ["sh", "docker"]
+images = [{"image" = "registry.example.invalid/team/base@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "platform" = "linux/arm64"}]
+
+[tasks."clean.containers"]
+description = "Illustrative preview only: project-owned container detach and data protection"
+commands = [["echo", "Illustrative preview only: project-owned container detach and data protection"]]
+forward_args = true
+
+[tasks."clean.images"]
+description = "Illustrative preview only: project-owned exact image retention"
+commands = [["echo", "Illustrative preview only: project-owned exact image retention"]]
+forward_args = true
+
+[tasks.purge]
+description = "Illustrative preview only: project-owned complete uninstall with explicit data confirmation"
+commands = [["echo", "Illustrative preview only: project-owned complete uninstall with explicit data confirmation"]]
+forward_args = true
+
+[parameters]
+
+[parameters.profile]
+type = "string"
+default = "release"
+choices = ["release", "debug"]
+
+[parameters.jobs]
+type = "integer"
+derive = "half_cpus"
+
+[parameters.host]
+type = "string"
+default = "dev@example.invalid"
+
+[parameters.workdir]
+type = "string"
+default = ""
+
+[options]
+jobs = "jobs"
+host = "host"
+workdir = "workdir"
+
+[options.debug]
+parameter = "profile"
+value = "debug"
+
+[options.release]
+parameter = "profile"
+value = "release"
+
+[targets]
+
+[targets.lab]
+kind = "ssh"
+host = "dev@example.invalid"
+workdir = "/srv/my-project"
+port = 22
+engine = "./devtool"
+
+[targets.builder]
+kind = "docker"
+container = "my-project-builder"
+workdir = "/workspace"
+
+[targets.prepared-lab]
+kind = "ssh"
+host = "{{host}}"
+workdir = "{{workdir}}"
+
+[aliases]
+"run.all" = "start"

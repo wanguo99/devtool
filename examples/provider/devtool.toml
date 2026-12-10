@@ -1,0 +1,10 @@
+schema = 1
+providers = ["provider.py"]
+
+[project]
+name = "provider-example"
+
+[tasks]
+
+[tasks.verify]
+dependencies = ["test.all", "build.all"]

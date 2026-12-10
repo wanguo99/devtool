@@ -9,10 +9,7 @@ from ..model import DevtoolError, Project, identifier
 from .schema import fields
 from .transfer_history import parse_transfer_history
 from .prefixes import parse_prefixes
-from .document import read_document
-
-CONFIG = "devtool.json"
-LOCAL_CONFIG = ".devtool.json"
+from ..profile import CONFIG, LOCAL_CONFIG, read_document
 
 
 def default_config_path(root: Path, *, new=LOCAL_CONFIG) -> Path:
@@ -38,7 +35,7 @@ def project_root(project: str | Path | None = None, cwd: Path | None = None) -> 
     if project is not None:
         root = Path(project).expanduser().resolve()
         if not root.is_dir():
-            raise DevtoolError("--project must be an existing directory; use -c to select a JSON file")
+            raise DevtoolError("--project must be an existing directory; use -c to select a TOML file")
         return root
     start = (cwd or Path.cwd()).resolve()
     for directory in (start, *start.parents):
@@ -52,8 +49,8 @@ def project_root(project: str | Path | None = None, cwd: Path | None = None) -> 
 
 def config_path(root: Path, config: str | Path | None = None) -> Path:
     path = default_config_path(root) if config is None else root / Path(config).expanduser()
-    if path.suffix.lower() != ".json":
-        raise DevtoolError("configuration must be a JSON file")
+    if path.suffix.lower() != ".toml":
+        raise DevtoolError("configuration must be a TOML file")
     return path
 
 
@@ -88,7 +85,7 @@ def read_identity(config: Path, *, root: Path | None = None, include_transfer_hi
     """Read only the project identity; history and direct commands need no providers."""
     root = (root or config.parent).resolve()
     config = config.resolve()
-    data = read_document(config)
+    data = read_document(config, root=root)
     project = Project(configuration_name(data, root), root, {}, {}, {}, config=config,
                       prefixes=parse_prefixes(data))
     if include_transfer_history:

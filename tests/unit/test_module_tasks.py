@@ -11,6 +11,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from devtool_core.profile import encode_document
 from devtool_core.cli import main
 from devtool_core.config import read_project
 from devtool_core.model import DevtoolError
@@ -24,7 +25,7 @@ class ModuleTasks(unittest.TestCase):
         self.base = Path(temporary.name)
         self.root = self.base / "project"
         self.root.mkdir()
-        self.config = self.root / "devtool.json"
+        self.config = self.root / "devtool.toml"
         env = patch.dict(os.environ, {"DEVTOOL_STATE_HOME": str(self.base / "state"),
                                      "GIT_ALLOW_PROTOCOL": "file",
                                      "PYTHONPATH": str(Path(__file__).resolve().parents[2] / "src")})
@@ -37,7 +38,7 @@ class ModuleTasks(unittest.TestCase):
         return code, out.getvalue(), err.getvalue()
 
     def load(self, config):
-        self.config.write_text(json.dumps(config))
+        self.config.write_bytes(encode_document(config))
         return read_project(self.config)
 
     def cli_plan(self, *args):

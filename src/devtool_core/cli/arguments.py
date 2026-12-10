@@ -71,7 +71,7 @@ def selected_action(argv):
 
 def project_arguments(parser):
     parser.add_argument("--project", metavar="DIR", help="project root directory (default: search upward)")
-    parser.add_argument("-c", "--config", metavar="FILE", help="JSON configuration file, relative to project root")
+    parser.add_argument("-c", "--config", metavar="FILE", help="TOML configuration file, relative to project root")
     parser.add_argument("--allow-providers", action="store_true", help="enable reviewed project-local Python providers")
 
 
@@ -83,7 +83,7 @@ def parser(extra_actions=(), options=(), *, remote=False):
     project_arguments(root)
     sub = root.add_subparsers(dest="command", required=True)
     selection = sub.add_parser("config", help="show or select the default project configuration")
-    selection.add_argument("file", nargs="?", help="JSON file to use as default (omit for interactive selection in a terminal)")
+    selection.add_argument("file", nargs="?", help="TOML file to use as default (omit for interactive selection in a terminal)")
     mode = selection.add_mutually_exclusive_group()
     mode.add_argument("--show", action="store_true", help="print the current configuration without selecting")
     mode.add_argument("--menu", action="store_true", help="show numbered selection even with redirected input")
@@ -103,7 +103,7 @@ def parser(extra_actions=(), options=(), *, remote=False):
     history.add_argument("--limit", type=int, default=20)
     show = sub.add_parser("show", help="show a single operation record")
     show.add_argument("operation")
-    init = sub.add_parser("init", help="create a minimal devtool.json without overwriting existing files")
+    init = sub.add_parser("init", help="create a minimal devtool.toml without overwriting existing files")
     init.add_argument("--name", default=None)
     return root
 

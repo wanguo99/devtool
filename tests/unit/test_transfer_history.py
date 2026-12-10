@@ -11,6 +11,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from devtool_core.profile import encode_document
 from devtool_core.cli import main
 from devtool_core.config import read_project
 from devtool_core.execution.runner import execute
@@ -39,14 +40,14 @@ class TransferHistoryTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
-        self.config = self.root / "devtool.json"
+        self.config = self.root / "devtool.toml"
         self.journal = self.root / "records/history.jsonl"
         env = patch.dict(os.environ, {"DEVTOOL_STATE_HOME": str(self.root / "state")})
         env.start()
         self.addCleanup(env.stop)
 
     def plan(self, body, task="sync", settings=SETTINGS):
-        self.config.write_text(json.dumps({**settings, **body}))
+        self.config.write_bytes(encode_document({**settings, **body}))
         return make_plan(read_project(self.config), task)
 
     def run_plan(self, plan, **kwargs):

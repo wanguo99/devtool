@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from devtool_core.profile import encode_document
 from devtool_core.artifacts.archive import pack_directory, unpack_directory, file_info
 from devtool_core.config import read_project
 from devtool_core.model import DevtoolError, Target
@@ -89,7 +90,7 @@ class PortableTests(unittest.TestCase):
         self.assertFalse(bundle.exists())
 
     def test_archive_and_oci_plans(self):
-        config=self.root/'devtool.json'; config.write_text(json.dumps({'schema': 1,
+        config=self.root/'devtool.toml'; config.write_bytes(encode_document({'schema': 1,
              'project': {'name': 'demo'},
              'targets': {'lab': {'kind': 'ssh', 'host': 'dev@example.invalid', 'workdir': '/srv/app'}},
              'tasks': {'export.all': {'transfers': [{'kind': 'archive-pack',

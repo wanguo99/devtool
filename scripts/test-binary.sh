@@ -9,194 +9,125 @@ trap 'rm -rf "$scratch"' EXIT HUP INT TERM
 cp "$binary" "$scratch/devtool"
 mkdir "$scratch/data"
 printf 'binary fixture\n' > "$scratch/data/text"
-cat > "$scratch/devtool.json" <<'JSON'
-{
-  "parameters": {
-    "mode": {
-      "default": "release"
-    }
-  },
-  "options": {
-    "debug": {
-      "parameter": "mode",
-      "value": "debug"
-    }
-  },
-  "commands": {
-    "inspect": [
-      "sh",
-      "-c",
-      "printf '%s\\n' \"$1\"",
-      "inspect",
-      "{{mode}}"
-    ],
-    "status": [
-      "sh",
-      "-c",
-      "printf 'binary works\\n'"
-    ],
-    "backup": [
-      "sh",
-      "-c",
-      "printf '%s\\n' \"$1\"",
-      "backup"
-    ]
-  },
-  "tasks": {
-    "export": {
-      "transfers": [
-        {
-          "kind": "archive-pack",
-          "source": "data",
-          "destination": "bundle.tar.gz"
-        }
-      ]
-    },
-    "import": {
-      "transfers": [
-        {
-          "kind": "archive-unpack",
-          "source": "bundle.tar.gz",
-          "destination": "restored"
-        }
-      ]
-    },
-    "fixture": {
-      "source": {
-        "url": "https://example.invalid/fixture.git"
-      }
-    }
-  }
-}
-JSON
-cat > "$scratch/prefixes.json" <<'JSON'
-{
-  "prefixes": {"workdir": "/srv", "image": "demo-image", "container": "demo-container"},
-  "commands": {
-    "doctor": ["sh", "-c", "test \"$DEVTOOL_PREFIX_WORKDIR\" = /srv && test \"$DEVTOOL_PREFIX_IMAGE\" = demo-image && test \"$DEVTOOL_PREFIX_CONTAINER\" = demo-container && test \"$DEVTOOL_USER_PREFIX_IMAGE\" = demo-image-\"$DEVTOOL_LOCAL_USER_KEY\" && test \"$DEVTOOL_USER_PREFIX_CONTAINER\" = demo-container-\"$DEVTOOL_LOCAL_USER_KEY\""]
-  }
-}
-JSON
-cat > "$scratch/scripted.json" <<'JSON'
-{
-  "tasks": {
-    "fixture": {
-      "source": {"url": "https://example.invalid/fixture.git", "branch": "main"}
-    },
-    "ran": {
-      "build_commands": [["sh", "recipe.sh"]],
-      "forward_args": true
-    }
-  }
-}
-JSON
+cat > "$scratch/devtool.toml" <<'TOML'
+[parameters]
+
+[parameters.mode]
+default = "release"
+
+[options]
+
+[options.debug]
+parameter = "mode"
+value = "debug"
+
+[commands]
+inspect = ["sh", "-c", "printf '%s\\n' \"$1\"", "inspect", "{{mode}}"]
+status = ["sh", "-c", "printf 'binary works\\n'"]
+backup = ["sh", "-c", "printf '%s\\n' \"$1\"", "backup"]
+
+[tasks]
+
+[tasks.export]
+transfers = [{"kind" = "archive-pack", "source" = "data", "destination" = "bundle.tar.gz"}]
+
+[tasks.import]
+transfers = [{"kind" = "archive-unpack", "source" = "bundle.tar.gz", "destination" = "restored"}]
+
+[tasks.fixture]
+
+[tasks.fixture.source]
+url = "https://example.invalid/fixture.git"
+TOML
+cat > "$scratch/prefixes.toml" <<'TOML'
+[prefixes]
+workdir = "/srv"
+image = "demo-image"
+container = "demo-container"
+
+[commands]
+doctor = ["sh", "-c", "test \"$DEVTOOL_PREFIX_WORKDIR\" = /srv && test \"$DEVTOOL_PREFIX_IMAGE\" = demo-image && test \"$DEVTOOL_PREFIX_CONTAINER\" = demo-container && test \"$DEVTOOL_USER_PREFIX_IMAGE\" = demo-image-\"$DEVTOOL_LOCAL_USER_KEY\" && test \"$DEVTOOL_USER_PREFIX_CONTAINER\" = demo-container-\"$DEVTOOL_LOCAL_USER_KEY\""]
+TOML
+cat > "$scratch/scripted.toml" <<'TOML'
+[tasks]
+
+[tasks.fixture]
+
+[tasks.fixture.source]
+url = "https://example.invalid/fixture.git"
+branch = "main"
+
+[tasks.ran]
+build_commands = [["sh", "recipe.sh"]]
+forward_args = true
+TOML
 cat > "$scratch/recipe.sh" <<'SH'
 printf '%s\n' "$@" > received.txt
 SH
-cat > "$scratch/transfer.json" <<'JSON'
-{
-  "transfer_history": {
-    "enabled": true,
-    "path": "transfers/history.jsonl",
-    "max_records": 1
-  },
-  "commands": {
-    "deploy.fixture": [
-      "sh",
-      "transfer.sh"
-    ]
-  }
-}
-JSON
+cat > "$scratch/transfer.toml" <<'TOML'
+[transfer_history]
+enabled = true
+path = "transfers/history.jsonl"
+max_records = 1
+
+[commands]
+"deploy.fixture" = ["sh", "transfer.sh"]
+TOML
 cat > "$scratch/transfer.sh" <<'SH'
 printf '%s\n' 'DEVTOOL_TRANSFER {"module":"fixture","sources":["data/"],"direction":"send"}'
 printf '%s\n' 'Number of files: 1' 'Total bytes sent: 1234' 'Total bytes received: 42' \
     'sent 1234 bytes  received 42 bytes  100.00 bytes/sec' 'total size is 1000  speedup is 0.78'
 SH
-cat > "$scratch/modules.json" <<'JSON'
-{
-  "tasks": {
-    "apps": {
-      "local": {
-        "source": {
-          "path": "data"
-        },
-        "build_commands": [
-          [
-            "sh",
-            "-c",
-            "printf module-build > data/build.out"
-          ]
-        ],
-        "clean_commands": [
-          [
-            "rm",
-            "--",
-            "data/build.out"
-          ]
-        ],
-        "deploy_commands": [
-          [
-            "sh",
-            "-c",
-            "cp data/build.out data/deployed.out"
-          ]
-        ]
-      }
-    },
-    "optional": {
-      "source": {
-        "url": "https://example.invalid/module.git",
-        "default": false
-      },
-      "build_commands": [
-        [
-          "echo",
-          "not a default module"
-        ]
-      ]
-    },
-    "builder": {
-      "source": {
-        "type": "docker",
-        "url": "registry.example.invalid/builder:1",
-        "platform": "linux/arm64",
-        "default": false
-      }
-    },
-    "retired": {
-      "status": "disabled",
-      "source": {
-        "url": "https://example.invalid/retired.git"
-      },
-      "build_commands": [
-        [
-          "false"
-        ]
-      ]
-    },
-    "recipe": {
-      "default": false,
-      "forward_args": true,
-      "build_commands": [
-        [
-          "sh",
-          "recipe.sh",
-          "build"
-        ]
-      ]
-    }
-  }
-}
-JSON
+cat > "$scratch/modules.toml" <<'TOML'
+[tasks]
+
+[tasks.apps]
+
+[tasks.apps.local]
+build_commands = [["sh", "-c", "printf module-build > data/build.out"]]
+clean_commands = [["rm", "--", "data/build.out"]]
+deploy_commands = [["sh", "-c", "cp data/build.out data/deployed.out"]]
+
+[tasks.apps.local.source]
+path = "data"
+
+[tasks.optional]
+build_commands = [["echo", "not a default module"]]
+
+[tasks.optional.source]
+url = "https://example.invalid/module.git"
+default = false
+
+[tasks.builder]
+
+[tasks.builder.source]
+type = "docker"
+url = "registry.example.invalid/builder:1"
+platform = "linux/arm64"
+default = false
+
+[tasks.retired]
+status = "disabled"
+build_commands = [["false"]]
+
+[tasks.retired.source]
+url = "https://example.invalid/retired.git"
+
+[tasks.recipe]
+default = false
+forward_args = true
+build_commands = [["sh", "recipe.sh", "build"]]
+TOML
 mkdir -p "$scratch/profile-demo/configs"
-cat > "$scratch/profile-demo/configs/a.json" <<'JSON'
-{"commands":{"test":["sh","-c","printf a > selected"]}}
-JSON
-cat > "$scratch/profile-demo/configs/b.json" <<'JSON'
-{"commands":{"test":["sh","-c","printf b > selected"]}}
-JSON
-ln -s configs/a.json "$scratch/profile-demo/devtool.json"
+cat > "$scratch/profile-demo/configs/a.toml" <<'TOML'
+[commands]
+test = ["sh", "-c", "printf a > selected"]
+TOML
+cat > "$scratch/profile-demo/configs/b.toml" <<'TOML'
+[commands]
+test = ["sh", "-c", "printf b > selected"]
+TOML
+ln -s configs/a.toml "$scratch/profile-demo/devtool.toml"
 mkdir "$scratch/local-profile-demo"
 cp -r "$scratch/profile-demo/configs" "$scratch/local-profile-demo/"
 # Regression: independent frozen invocations through ordinary project scripts.
@@ -214,12 +145,14 @@ printf '%s\n' 'sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 SH
     chmod +x "$scratch/mock-tools/$tool"
 done
-cat > "$scratch/cached.json" <<'JSON'
-{
-  "transfer_history": {"enabled": true, "path": "cached-transfers/history.jsonl"},
-  "commands": {"deploy.cached": ["sh", "cached.sh"]}
-}
-JSON
+cat > "$scratch/cached.toml" <<'TOML'
+[transfer_history]
+enabled = true
+path = "cached-transfers/history.jsonl"
+
+[commands]
+"deploy.cached" = ["sh", "cached.sh"]
+TOML
 cat > "$scratch/cached.sh" <<'SH'
 set -eu
 export PATH="/project/mock-tools:$PATH"
@@ -243,7 +176,7 @@ PATH="$scratch/bootstrap-tools:$PATH" "$scratch/devtool" --project "$scratch" re
 grep -q '"status": "installed"' "$scratch/remote-install.json"
 cmp "$scratch/devtool" "$scratch/remote workspace/devtool"
 test -f "$scratch/remote workspace/.devtool-bootstrap/owner.json"
-cp "$scratch/prefixes.json" "$scratch/remote workspace/devtool.json"
+cp "$scratch/prefixes.toml" "$scratch/remote workspace/devtool.toml"
 "$scratch/remote workspace/devtool" --project "$scratch/remote workspace" doctor
 PATH="$scratch/bootstrap-tools:$PATH" "$scratch/devtool" --project "$scratch" remote prepare \
     --host dev@example.invalid --workdir "$scratch/remote workspace" > "$scratch/remote-reuse.json"
@@ -258,25 +191,55 @@ set -eu
 printf '%s\n' "$DEVTOOL_LOCAL_USER" > deployment-ready
 SH
 chmod +x "$scratch/prepare-rollout.sh"
-cat > "$scratch/prepare-config.json" <<JSON
-{
-  "prefixes": {"workdir": "$scratch/bootstrap-prefix", "image": "demo", "container": "demo"},
-  "parameters": {"host": {"default": "dev@example.invalid"}, "workdir": {"default": ""}},
-  "options": {"host": "host", "workdir": "workdir"},
-  "targets": {"lab": {"kind": "ssh", "host": "{{host}}", "workdir": "{{workdir}}"}},
-  "tasks": {"all": {"deploy": {"target": "lab", "prepare": {"files": ["prepare-rollout.sh"], "dependencies": {"tools": ["sh"]}}, "commands": [["./prepare-rollout.sh"]]}}}
-}
-JSON
-PATH="$scratch/bootstrap-tools:$PATH" "$scratch/devtool" --project "$scratch" -c prepare-config.json plan deploy > "$scratch/prepare-plan.json"
+cat > "$scratch/prepare-config.toml" <<TOML
+[prefixes]
+workdir = "$scratch/bootstrap-prefix"
+image = "demo"
+container = "demo"
+
+[parameters]
+
+[parameters.host]
+default = "dev@example.invalid"
+
+[parameters.workdir]
+default = ""
+
+[options]
+host = "host"
+workdir = "workdir"
+
+[targets]
+
+[targets.lab]
+kind = "ssh"
+host = "{{host}}"
+workdir = "{{workdir}}"
+
+[tasks]
+
+[tasks.all]
+
+[tasks.all.deploy]
+target = "lab"
+commands = [["./prepare-rollout.sh"]]
+
+[tasks.all.deploy.prepare]
+files = ["prepare-rollout.sh"]
+
+[tasks.all.deploy.prepare.dependencies]
+tools = ["sh"]
+TOML
+PATH="$scratch/bootstrap-tools:$PATH" "$scratch/devtool" --project "$scratch" -c prepare-config.toml plan deploy > "$scratch/prepare-plan.json"
 test -z "$(find "$scratch/bootstrap-prefix/devtool-workdir" -mindepth 1 -print -quit)"
-PATH="$scratch/bootstrap-tools:$PATH" "$scratch/devtool" --project "$scratch" -c prepare-config.json deploy
+PATH="$scratch/bootstrap-tools:$PATH" "$scratch/devtool" --project "$scratch" -c prepare-config.toml deploy
 prepared=$(find "$scratch/bootstrap-prefix/devtool-workdir" -name deployment-ready -type f -print -quit)
 test -n "$prepared"
-test -f "$(dirname "$prepared")/devtool.json"
+test -f "$(dirname "$prepared")/devtool.toml"
 test ! -e "$(dirname "$prepared")/source"
-PATH="$scratch/bootstrap-tools:$PATH" "$scratch/devtool" --project "$scratch" -c prepare-config.json deploy
-sed 's/"tools": \["sh"\]/"tools": ["devtool-fixture-nonexistent-tool"]/' "$scratch/prepare-config.json" > "$scratch/prepare-fail.json"
-if PATH="$scratch/bootstrap-tools:$PATH" "$scratch/devtool" --project "$scratch" -c prepare-fail.json deploy --workdir "$scratch/failed-prepare"; then exit 1; fi
+PATH="$scratch/bootstrap-tools:$PATH" "$scratch/devtool" --project "$scratch" -c prepare-config.toml deploy
+sed 's/tools = \["sh"\]/tools = ["devtool-fixture-nonexistent-tool"]/' "$scratch/prepare-config.toml" > "$scratch/prepare-fail.toml"
+if PATH="$scratch/bootstrap-tools:$PATH" "$scratch/devtool" --project "$scratch" -c prepare-fail.toml deploy --workdir "$scratch/failed-prepare"; then exit 1; fi
 test ! -e "$scratch/failed-prepare/deployment-ready"
 # The host build environment normally has Python; the baseline container below
 # deliberately does not. Cover a Python caller as well as a shell caller.
@@ -339,12 +302,12 @@ docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp -e DEVTOO
     ./devtool --version
     ./devtool remote prepare --host dev@example.invalid --workdir /project/plan-only --dry-run >/tmp/remote-plan.json
     test ! -e /project/plan-only
-    ./devtool -c prefixes.json doctor
-    ./devtool -c prefixes.json remote prepare --host dev@example.invalid --workdir /project/plan-only --dry-run >/tmp/prefix-plan.json
+    ./devtool -c prefixes.toml doctor
+    ./devtool -c prefixes.toml remote prepare --host dev@example.invalid --workdir /project/plan-only --dry-run >/tmp/prefix-plan.json
     grep -q '"'"'"prefix": "/srv"'"'"' /tmp/prefix-plan.json
     ./devtool exec -- sh nested.sh /project/devtool
     test -d nested-stage
-    ./devtool -c cached.json deploy cached
+    ./devtool -c cached.toml deploy cached
     grep -q '"'"'"measurement":"skipped"'"'"' cached-transfers/history.jsonl
     grep -q '"'"'"module":"cached"'"'"' cached-transfers/history.jsonl
     grep -q '"'"'"total_bytes":0'"'"' cached-transfers/history.jsonl
@@ -368,62 +331,62 @@ docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp -e DEVTOO
     ./devtool artifact fetch --url file:///project/data/text --output cached.txt --sha256 "$digest"
     cmp data/text cached.txt
     ./devtool history --limit 1 >/tmp/history.json
-    ./devtool -c scripted.json validate >/tmp/scripted-config.json
-    ./devtool -c scripted.json plan download fixture >/tmp/scripted-plan.json
+    ./devtool -c scripted.toml validate >/tmp/scripted-config.json
+    ./devtool -c scripted.toml plan download fixture >/tmp/scripted-plan.json
     test ! -e received.txt
-    ./devtool -c scripted.json build ran --platform arm64 --jobs 8 --path "with spaces"
+    ./devtool -c scripted.toml build ran --platform arm64 --jobs 8 --path "with spaces"
     printf "%s\n" --platform arm64 --jobs 8 --path "with spaces" > expected.txt
     cmp received.txt expected.txt
-    ./devtool -c transfer.json validate >/tmp/transfer-config.json
-    ./devtool -c transfer.json plan deploy fixture >/tmp/transfer-plan.json
+    ./devtool -c transfer.toml validate >/tmp/transfer-config.json
+    ./devtool -c transfer.toml plan deploy fixture >/tmp/transfer-plan.json
     test ! -e transfers
-    ./devtool -c transfer.json deploy fixture
-    ./devtool -c transfer.json deploy fixture
+    ./devtool -c transfer.toml deploy fixture
+    ./devtool -c transfer.toml deploy fixture
     test "$(wc -l < transfers/history.jsonl)" -eq 1
     grep -q '"'"'"task":"deploy.fixture"'"'"' transfers/history.jsonl
     grep -q '"'"'"module":"fixture"'"'"' transfers/history.jsonl
     grep -q '"'"'"sent_bytes":1234'"'"' transfers/history.jsonl
     grep -q '"'"'"received_bytes":42'"'"' transfers/history.jsonl
     grep -q '"'"'"total_bytes":1276'"'"' transfers/history.jsonl
-    ./devtool -c modules.json validate >/tmp/modules-config.json
+    ./devtool -c modules.toml validate >/tmp/modules-config.json
     grep -q "disabled_tasks" /tmp/modules-config.json
-    if ./devtool -c modules.json plan download retired; then exit 1; fi
-    if ./devtool -c modules.json plan build retired; then exit 1; fi
-    ./devtool -c modules.json plan download optional >/tmp/module-download.json
-    ./devtool -c modules.json plan download builder >/tmp/image-download.json
+    if ./devtool -c modules.toml plan download retired; then exit 1; fi
+    if ./devtool -c modules.toml plan build retired; then exit 1; fi
+    ./devtool -c modules.toml plan download optional >/tmp/module-download.json
+    ./devtool -c modules.toml plan download builder >/tmp/image-download.json
     grep -q "registry.example.invalid/builder:1" /tmp/image-download.json
     grep -q "linux/arm64" /tmp/image-download.json
-    ./devtool -c modules.json build recipe --platform arm64
+    ./devtool -c modules.toml build recipe --platform arm64
     printf "%s\n" build --platform arm64 > expected.txt
     cmp received.txt expected.txt
-    ./devtool -c modules.json plan build apps >/tmp/module-build.json
+    ./devtool -c modules.toml plan build apps >/tmp/module-build.json
     test ! -e source/optional
     test ! -e data/build.out
-    ./devtool -c modules.json build
+    ./devtool -c modules.toml build
     test "$(cat data/build.out)" = module-build
-    ./devtool -c modules.json deploy local
+    ./devtool -c modules.toml deploy local
     cmp data/build.out data/deployed.out
-    ./devtool -c modules.json clean local
+    ./devtool -c modules.toml clean local
     test ! -e data/build.out
     test -e data/deployed.out
     ./devtool --project profile-demo test
     test "$(cat profile-demo/selected)" = a
-    ./devtool --project profile-demo -c configs/b.json test
+    ./devtool --project profile-demo -c configs/b.toml test
     test "$(cat profile-demo/selected)" = b
-    ./devtool --project profile-demo config configs/b.json
-    test "$(readlink profile-demo/devtool.json)" = configs/b.json
-    ./devtool --project profile-demo -c configs/a.json test
+    ./devtool --project profile-demo config configs/b.toml
+    test "$(readlink profile-demo/devtool.toml)" = configs/b.toml
+    ./devtool --project profile-demo -c configs/a.toml test
     test "$(cat profile-demo/selected)" = a
-    test "$(readlink profile-demo/devtool.json)" = configs/b.json
+    test "$(readlink profile-demo/devtool.toml)" = configs/b.toml
     ./devtool --project profile-demo test
     test "$(cat profile-demo/selected)" = b
     test ! -e profile-demo/configs/selected
     printf "2\n" | ./devtool --project local-profile-demo config --menu
-    test "$(readlink local-profile-demo/.devtool.json)" = configs/b.json
-    test ! -e local-profile-demo/devtool.json
+    test "$(readlink local-profile-demo/.devtool.toml)" = configs/b.toml
+    test ! -e local-profile-demo/devtool.toml
     ./devtool --project local-profile-demo config --show
     printf "0\n" | ./devtool --project local-profile-demo config --menu
-    test "$(readlink local-profile-demo/.devtool.json)" = configs/b.json
+    test "$(readlink local-profile-demo/.devtool.toml)" = configs/b.toml
     ./devtool --project local-profile-demo test
     test "$(cat local-profile-demo/selected)" = b
     echo "No-Python executable, remote preparation, module tasks, script argument forwarding, transfer history, nested frozen invocations and internal helpers: PASS"

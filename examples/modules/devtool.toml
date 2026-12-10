@@ -1,0 +1,39 @@
+[tasks]
+
+[tasks.apps]
+
+[tasks.apps.frontend]
+build_commands = [["pnpm", "--dir", "source/frontend", "install", "--frozen-lockfile"], ["pnpm", "--dir", "source/frontend", "build"]]
+clean_commands = [["pnpm", "--dir", "source/frontend", "clean"]]
+deploy_commands = [["rsync", "-az", "source/frontend/dist/", "dev@example.invalid:/srv/web/"]]
+source_dependencies = ["builder"]
+
+[tasks.apps.frontend.source]
+url = "https://example.invalid/frontend.git"
+path = "source/frontend"
+branch = "main"
+
+[tasks.apps.backend]
+build_commands = [["make", "-C", "source/backend", "-j8"]]
+clean_commands = [["make", "-C", "source/backend", "clean"]]
+test_commands = [["make", "-C", "source/backend", "test"]]
+deploy_commands = [["docker", "compose", "--project-directory", "source/backend", "up", "-d"]]
+
+[tasks.apps.backend.source]
+url = "https://example.invalid/backend.git"
+path = "source/backend"
+branch = "main"
+
+[tasks.builder]
+
+[tasks.builder.source]
+type = "docker"
+url = "registry.example.invalid/team/builder:1"
+platform = "linux/amd64"
+default = false
+
+[tasks.obsolete]
+status = "disabled"
+
+[tasks.obsolete.source]
+url = "https://example.invalid/retired.git"

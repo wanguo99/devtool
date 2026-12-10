@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 
+from devtool_core.profile import encode_document
 from devtool_core.cli import main
 from devtool_core.config import find_config, read_project
 from devtool_core.model import DevtoolError
@@ -21,10 +22,10 @@ class TempProject(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
-        self.config = self.root / 'devtool.json'
+        self.config = self.root / 'devtool.toml'
 
     def load(self, body):
-        self.config.write_text(json.dumps({**HEADER, **body}))
+        self.config.write_bytes(encode_document({**HEADER, **body}))
         return read_project(self.config)
 
     def test_dependency_order_and_deduplication(self):

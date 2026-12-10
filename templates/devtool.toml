@@ -1,0 +1,2 @@
+[commands]
+doctor = ["uname", "-m"]

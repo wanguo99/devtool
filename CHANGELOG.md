@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Read project configurations from TOML. A profile can include one project-local base and override tables, command arrays and scalars. Use the same reader for client planning and remote preparation, preserving the complete resolved configuration on the target.
+
 - Share Compose cleanup, deployment transaction records and verified revision restoration with project recipes.
 
 - Align onboarding and distribution instructions with hidden local configuration selection, project-owned lifecycle/cleanup scopes, and checksum-verified executable updates; add harmless preview-only lifecycle examples.

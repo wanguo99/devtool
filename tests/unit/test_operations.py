@@ -12,6 +12,7 @@ import time
 import unittest
 from unittest.mock import patch
 
+from devtool_core.profile import encode_document
 from devtool_core.artifacts import describe
 from devtool_core.cli import main
 from devtool_core.config import read_project
@@ -30,11 +31,11 @@ class Operations(unittest.TestCase):
         self.base = Path(base.name)
         self.root = self.base / 'project'
         self.root.mkdir()
-        self.config = self.root / 'devtool.json'
+        self.config = self.root / 'devtool.toml'
         self.store = StateStore(self.base / 'operations')
 
     def plan(self, commands, fields=None):
-        self.config.write_text(json.dumps({"schema": 1, "project": {"name": "demo"},
+        self.config.write_bytes(encode_document({"schema": 1, "project": {"name": "demo"},
                                            "tasks": {"x": {"commands": commands, **(fields or {})}}}))
         return make_plan(read_project(self.config), 'x')
 
@@ -254,7 +255,7 @@ raise SystemExit({finish_code})
             fake = self.root / "ssh"
             fake.write_text("#!/bin/sh\nexec " + __import__("shlex").join(commands[0]) + "\n")
             fake.chmod(0o700)
-        self.config.write_text(json.dumps(config))
+        self.config.write_bytes(encode_document(config))
         env = {**os.environ, "DEVTOOL_STATE_HOME": str(self.base / "state"),
                "PYTHONPATH": str(Path(__file__).resolve().parents[2] / "src")}
         if remote:

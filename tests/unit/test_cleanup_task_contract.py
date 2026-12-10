@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from devtool_core.profile import encode_document
 from devtool_core.cli import main
 
 
@@ -37,8 +38,8 @@ class CleanupTaskContract(unittest.TestCase):
                                        "clean.cache", "clean.workdir", "purge", "start")},
                 "transfer_history": {"enabled": True, "path": ".cache/transfers.jsonl"},
             }
-            (self.profiles / (name + ".json")).write_text(json.dumps(config))
-        (self.root / ".devtool.json").symlink_to("configs/alpha.json")
+            (self.profiles / (name + ".toml")).write_bytes(encode_document(config))
+        (self.root / ".devtool.toml").symlink_to("configs/alpha.toml")
 
     def call(self, *args):
         out, err = io.StringIO(), io.StringIO()
@@ -49,13 +50,13 @@ class CleanupTaskContract(unittest.TestCase):
 
     def test_cleanup_selection_and_opaque_business_options(self):
         for profile in ("alpha", "beta"):
-            selection = ("-c", "configs/beta.json") if profile == "beta" else ()
+            selection = ("-c", "configs/beta.toml") if profile == "beta" else ()
             for task in ("clean.containers", "clean.images", "clean.artifacts", "clean.cache", "purge", "start"):
                 for flags in ((), ("--tag", "default"), ("--tag", "trial"),
                               ("--tag", "a b; literal", "--apply", "--confirm-data-loss")):
                     with self.subTest(profile=profile, task=task, flags=flags):
                         result = self.call(*selection, "plan", *task.split("."), "--host", "user@example.invalid", *flags)
-                        self.assertEqual(result["config"], str(self.profiles / (profile + ".json")))
+                        self.assertEqual(result["config"], str(self.profiles / (profile + ".toml")))
                         self.assertEqual(len(result["steps"]), 1)
                         step = result["steps"][0]
                         self.assertEqual(step["argv"][0], "ssh")
@@ -63,7 +64,7 @@ class CleanupTaskContract(unittest.TestCase):
                         self.assertTrue(remote[1].startswith("/srv/devtool-workdir/"))
                         self.assertEqual(remote[remote.index("echo"):], ["echo", profile, task, *flags])
                         self.assertNotIn("prepare-remote", step["argv"])
-        self.assertEqual((self.root / ".devtool.json").readlink(), Path("configs/alpha.json"))
+        self.assertEqual((self.root / ".devtool.toml").readlink(), Path("configs/alpha.toml"))
         self.assertFalse(self.state.exists())
         self.assertFalse((self.root / ".cache").exists())
 

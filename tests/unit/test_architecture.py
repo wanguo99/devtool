@@ -8,6 +8,8 @@ import sys
 import tempfile
 import unittest
 
+from devtool_core.profile import encode_document
+
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 PACKAGE = ROOT / "src" / "devtool_core"
@@ -21,9 +23,9 @@ class ArchitectureTests(unittest.TestCase):
             "runtime": {"model"},
             "sources": {"model", "runtime"},
             "artifacts": {"model", "runtime"},
-            "delivery": {"model", "runtime", "artifacts"},
+            "delivery": {"model", "profile", "runtime", "artifacts"},
             "planning": {"model", "runtime", "delivery"},
-            "config": {"model", "planning", "sources"},
+            "config": {"model", "profile", "planning", "sources"},
             "execution": {"model", "runtime", "artifacts"},
             "cli": {"model", "runtime", "config", "planning", "execution", "artifacts", "delivery", "sources"},
         }
@@ -49,8 +51,8 @@ class ArchitectureTests(unittest.TestCase):
 
     def test_local_plan_does_not_load_optional_adapters(self):
         with tempfile.TemporaryDirectory() as directory:
-            config = pathlib.Path(directory) / "devtool.json"
-            config.write_text(json.dumps({'commands': {'status': ['echo', 'ready']}}))
+            config = pathlib.Path(directory) / "devtool.toml"
+            config.write_bytes(encode_document({'commands': {'status': ['echo', 'ready']}}))
             script = """
 from devtool_core.cli import main
 import json, sys

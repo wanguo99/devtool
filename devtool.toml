@@ -1,0 +1,52 @@
+schema = 1
+
+[project]
+name = "devtool"
+
+[prefixes]
+workdir = "/usr/local"
+image = "devtool"
+container = "devtool"
+
+[defaults]
+module = "all"
+
+[tasks]
+
+[tasks.all]
+build_commands = [["./scripts/build-binary.sh"]]
+
+[tasks.all.test]
+description = "Run the fast unit, architecture and local CLI regression tests"
+commands = [["python3", "-m", "unittest", "discover", "-s", "tests/unit", "-v"]]
+
+[tasks.all.test.env]
+PYTHONPATH = "src"
+PYTHONDONTWRITEBYTECODE = "1"
+
+[tasks.binary]
+default = false
+build_commands = [["./scripts/build-binary.sh"]]
+test_commands = [["./scripts/test-binary.sh"]]
+
+[tasks.wheel]
+default = false
+build_commands = [["python3", "-m", "pip", "wheel", "--no-deps", ".", "--wheel-dir", "dist"]]
+
+[tasks.docker]
+default = false
+
+[tasks.docker.test]
+description = "Opt-in real Docker 29 OCI save/rsync/reload integration (isolated scratch images only)"
+commands = [["python3", "tests/integration/oci_roundtrip.py"]]
+
+[tasks.docker.test.env]
+PYTHONPATH = "src"
+PYTHONDONTWRITEBYTECODE = "1"
+
+[tasks.check]
+description = "Check the repository and run the test suite"
+dependencies = ["test.all", "diff-check"]
+
+[commands]
+diff-check = "git diff --check"

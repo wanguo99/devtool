@@ -8,29 +8,26 @@ Devtool simplifies development and operations by running project-defined command
 
 Use the architecture-appropriate Linux executable. Build it with `./scripts/build-binary.sh` (Docker), or `./devtool build binary` in this source checkout. The output is `dist/linux-$(uname -m)/devtool`; see [binary distribution](docs/binary.md). Copy this single file into any project. The executable contains its Python runtime; configured external commands still require their project tools.
 
-For source development the repository launcher requires Python 3.11+; no runtime third-party Python dependencies are needed. The executable discovers a local `.devtool.json` selection or legacy `devtool.json` in the current directory or an ancestor (hidden selection takes precedence). `--project DIR` selects the project root, and `-c FILE` / `--config FILE` selects a JSON file relative to that root (or an absolute file). JSON is the only project configuration format; there is no TOML fallback. Python packaging metadata is unrelated.
+For source development the repository launcher requires Python 3.11+; no runtime third-party Python dependencies are needed. The executable discovers a local `.devtool.toml` selection or legacy `devtool.toml` in the current directory or an ancestor (hidden selection takes precedence). `--project DIR` selects the project root, and `-c FILE` / `--config FILE` selects a TOML file relative to that root (or an absolute file). Project configuration uses TOML.
 
 ## 2. Integrate Devtool into a project
 
-For a new project, place the matching executable and the [configuration template](templates/devtool.json) at its root:
+For a new project, place the matching executable and the [configuration template](templates/devtool.toml) at its root:
 
 ```sh
 DEVTOOL_REPO=/path/to/devtool
 cd /path/to/my-project
 cp -n "$DEVTOOL_REPO/dist/linux-$(uname -m)/devtool" ./devtool
-cp -n "$DEVTOOL_REPO/templates/devtool.json" ./devtool.json
+cp -n "$DEVTOOL_REPO/templates/devtool.toml" ./devtool.toml
 ```
 
-The template is a valid minimal JSON document with one harmless `doctor` command. Add only the objects and fields you need. Optional settings and illustrative values are documented in the [configuration reference](docs/configuration.md) and [complete example](examples/complete/devtool.json); JSON has no comments, and no real target or credential is configured. The copy commands do not overwrite existing files; for an existing project, review its current launcher and configuration before replacing them.
+The template is a valid minimal TOML document with one harmless `doctor` command. Add only the objects and fields you need. Optional settings and illustrative values are documented in the [configuration reference](docs/configuration.md) and [complete example](examples/complete/devtool.toml); The template contains no real target or credential. The copy commands do not overwrite existing files; for an existing project, review its current launcher and configuration before replacing them.
 
 The copied file contains:
 
-```json
-{
-  "commands": {
-    "doctor": ["uname", "-m"]
-  }
-}
+```toml
+[commands]
+doctor = ["uname", "-m"]
 ```
 
 Then check the result without running a build or deployment:
@@ -45,36 +42,36 @@ Then check the result without running a build or deployment:
 
 ### Multiple configurations in one source project
 
-One source checkout can support several product features or target variants. Keep each configuration in its own JSON file; the project directory and command working directories stay the same. For example:
+One source checkout can support several product features or target variants. Keep each configuration in its own TOML file; the project directory and command working directories stay the same. For example:
 
 ```text
 project/
   devtool
-  .devtool.json -> configs/config-a.json   # local selection, ignored by Git
-  configs/config-a.json
-  configs/config-b.json
+  .devtool.toml -> configs/config-a.toml   # local selection, ignored by Git
+  configs/config-a.toml
+  configs/config-b.toml
   scripts/
   source/
 ```
 
 ```sh
 ./devtool build                         # default file or symlink
-./devtool -c configs/config-b.json download
-./devtool -c configs/config-b.json build
-./devtool config configs/config-b.json  # validate and switch the default
+./devtool -c configs/config-b.toml download
+./devtool -c configs/config-b.toml build
+./devtool config configs/config-b.toml  # validate and switch the default
 ./devtool config                         # choose a configuration by number in a terminal
 ./devtool config --show                  # print the selected file
 ```
 
-Without a filename, a terminal displays numbered, validated JSON configurations from the project root and nested `configs/` directories, marks the current choice, and accepts 0 or an empty entry to cancel. Non-interactive calls print the current selection; `--menu` explicitly enables selection from redirected input. New default selections use `.devtool.json` (ignore it in Git); existing legacy defaults remain compatible. `config FILE` validates the file without executing its tasks, then atomically switches the default symlink. It does not overwrite a different regular `devtool.json`; move that file to a named configuration first if adopting profiles. `-c FILE` only affects the current invocation and does not change the default. Each configuration specifies its own commands, including ordinary script arguments such as a target platform. The engine does not interpret project features. The symlink's location or explicit `--project DIR` determines the project root, not the configuration's physical parent directory. Source paths, default command directories, providers and transfer-history paths remain relative to the project root. Local commands receive `DEVTOOL_CONFIG` (selected absolute JSON path) and `DEVTOOL_PROJECT_ROOT`; plans and operation records identify the selected file. Use the same project name for configurations sharing mutable resources and the same checkout. If different source branches must coexist, configure different source paths rather than automatically switching an existing checkout.
+Without a filename, a terminal displays numbered, validated TOML configurations from the project root and nested `configs/` directories, marks the current choice, and accepts 0 or an empty entry to cancel. Non-interactive calls print the current selection; `--menu` explicitly enables selection from redirected input. New default selections use `.devtool.toml` (ignore it in Git); existing legacy defaults remain compatible. `config FILE` validates the file without executing its tasks, then atomically switches the default symlink. It does not overwrite a different regular `devtool.toml`; move that file to a named configuration first if adopting profiles. `-c FILE` only affects the current invocation and does not change the default. Each configuration specifies its own commands, including ordinary script arguments such as a target platform. The engine does not interpret project features. The symlink's location or explicit `--project DIR` determines the project root, not the configuration's physical parent directory. Source paths, default command directories, providers and transfer-history paths remain relative to the project root. Local commands receive `DEVTOOL_CONFIG` (selected absolute JSON path) and `DEVTOOL_PROJECT_ROOT`; plans and operation records identify the selected file. Use the same project name for configurations sharing mutable resources and the same checkout. If different source branches must coexist, configure different source paths rather than automatically switching an existing checkout.
 
 ### Project-owned lifecycle and cleanup
 
-Build, deploy and service operations are independent tasks. Treat build identities as internal project state where the project supports automatic candidate selection; an instance selector such as `--tag` is a project option, not an engine-wide version or instance convention. Configure applicable cleanup tasks (for example `clean.containers`, `clean.images`, `clean.artifacts`, `clean.cache`, `purge`) as ordinary JSON commands. They should preview by default, verify ownership and current/rollback references, and require explicit confirmation for destructive data removal. Devtool forwards arguments to the project; it does not implement global Docker cleanup, infer resources from names, or translate omitted tags into a server-wide action.
+Build, deploy and service operations are independent tasks. Treat build identities as internal project state where the project supports automatic candidate selection; an instance selector such as `--tag` is a project option, not an engine-wide version or instance convention. Configure applicable cleanup tasks (for example `clean.containers`, `clean.images`, `clean.artifacts`, `clean.cache`, `purge`) as ordinary TOML commands. They should preview by default, verify ownership and current/rollback references, and require explicit confirmation for destructive data removal. Devtool forwards arguments to the project; it does not implement global Docker cleanup, infer resources from names, or translate omitted tags into a server-wide action.
 
 Compose projects can share the engine's implementation of stopped-container and network removal, cleanup journaling, and restoration of a saved Compose revision. Project recipes supply the resource names and readiness checks.
 
-See [lifecycle integration and update checklist](docs/integration.md#lifecycle-and-distribution-checklist) and the [complete example](examples/complete/devtool.json). Existing projects must retain their own deployment safeguards.
+See [lifecycle integration and update checklist](docs/integration.md#lifecycle-and-distribution-checklist) and the [complete example](examples/complete/devtool.toml). Existing projects must retain their own deployment safeguards.
 
 ### Prepare a persistent remote workspace
 
@@ -92,16 +89,13 @@ From the local project, explicitly prepare a remote workdir and upload the match
 ./devtool remote prepare --host user@example.invalid --workdir /srv/my-project --distribution /path/to/release
 ```
 
-Without `--workdir`, the result uses `<prefix>/devtool-workdir/<local-user>/workdir-<stable-id>`, with `/usr/local` as the default prefix. Configure the prefixes together in the selected JSON:
+Without `--workdir`, the result uses `<prefix>/devtool-workdir/<local-user>/workdir-<stable-id>`, with `/usr/local` as the default prefix. Configure the prefixes together in the selected TOML:
 
-```json
-{
-  "prefixes": {
-    "workdir": "/usr/local",
-    "image": "my-project",
-    "container": "my-project"
-  }
-}
+```toml
+[prefixes]
+workdir = "/usr/local"
+image = "my-project"
+container = "my-project"
 ```
 
 Changing `workdir` to `/srv` requires provisioning `/srv/devtool-workdir`. The explicitly configured `image` and `container` prefixes are passed as `DEVTOOL_PREFIX_IMAGE` and `DEVTOOL_PREFIX_CONTAINER` to local project scripts. Their derived forms, `DEVTOOL_USER_PREFIX_IMAGE` and `DEVTOOL_USER_PREFIX_CONTAINER`, append the originating local username (or a safe normalized key): e.g. `my-project-alice`. Projects append role/instance and version suffixes, and may apply the returned ownership labels. A private remote `owner.json` receipt preserves this origin across later operations even when the SSH login is a shared account; it is an attribution hint, not a security boundary. Devtool does not decide how applications name their images or runtime resources. The same local account, client host, project and SSH target/port reuse the same directory. Preparation returns JSON containing the resolved workdir and engine path; `--dry-run` resolves them without contacting the host. The command installs only Devtool (no project files, images or service activation). The engine validates the target architecture, local release checksum and transferred bytes, reuses matching executables and refuses to replace unrelated or locally modified files. See [remote workspace preparation](docs/advanced.md#persistent-remote-workspace-preparation).
@@ -110,163 +104,131 @@ Changing `workdir` to `/srv` requires provisioning `/srv/devtool-workdir`. The e
 
 Declare the SSH target, explicit management files and remote prerequisites in a deployment recipe. A configured `prepare` runs automatically before that task's artifact transfers and commands:
 
-```json
-{
-  "prefixes": {"workdir": "/usr/local", "image": "demo", "container": "demo"},
-  "parameters": {
-    "host": {"type": "string"},
-    "workdir": {"default": ""}
-  },
-  "options": {"host": "host", "workdir": "workdir"},
-  "targets": {"lab": {"kind": "ssh", "host": "{{host}}", "workdir": "{{workdir}}"}},
-  "tasks": {
-    "all": {
-      "build_commands": [["make", "-C", "source/app"]],
-      "deploy": {
-        "target": "lab",
-        "prepare": {
-          "files": ["scripts/deploy.sh"],
-          "dependencies": {"tools": ["sh", "docker"], "images": []}
-        },
-        "commands": [["./scripts/deploy.sh"]]
-      }
-    }
-  }
-}
+```toml
+[prefixes]
+workdir = "/usr/local"
+image = "demo"
+container = "demo"
+
+[parameters]
+
+[parameters.host]
+type = "string"
+
+[parameters.workdir]
+default = ""
+
+[options]
+host = "host"
+workdir = "workdir"
+
+[targets]
+
+[targets.lab]
+kind = "ssh"
+host = "{{host}}"
+workdir = "{{workdir}}"
+
+[tasks]
+
+[tasks.all]
+build_commands = [["make", "-C", "source/app"]]
+
+[tasks.all.deploy]
+target = "lab"
+commands = [["./scripts/deploy.sh"]]
+
+[tasks.all.deploy.prepare]
+files = ["scripts/deploy.sh"]
+
+[tasks.all.deploy.prepare.dependencies]
+tools = ["sh", "docker"]
+images = []
 ```
 
-`devtool plan deploy --host user@example.invalid` resolves the target without SSH; `devtool deploy --host user@example.invalid` creates the workdir, installs the matching engine, synchronizes the selected JSON and listed files, checks tools, pulls only missing declared images and executes the deployment recipe. The shared root must be provisioned as above if workdir is omitted. An explicit `--workdir` overrides the derived path. Declare artifact transfers separately (`rsync`, `oci-delta`, `registry`); preparation does not implicitly send build payloads, start containers or download project sources. See [deployment preparation](docs/advanced.md#automatic-deployment-preparation).
+`devtool plan deploy --host user@example.invalid` resolves the target without SSH; `devtool deploy --host user@example.invalid` creates the workdir, installs the matching engine, synchronizes the selected TOML and listed files, checks tools, pulls only missing declared images and executes the deployment recipe. The shared root must be provisioned as above if workdir is omitted. An explicit `--workdir` overrides the derived path. Declare artifact transfers separately (`rsync`, `oci-delta`, `registry`); preparation does not implicitly send build payloads, start containers or download project sources. See [deployment preparation](docs/advanced.md#automatic-deployment-preparation).
 
 `build` runs the configured local commands against the files currently in the project, including uncommitted edits when the build recipe uses those files. The engine never implicitly clones/fetches Git sources, checks out a version, requires a clean tree or selects a remote revision. `download` and `download --refresh` are explicit, independent source-management actions; an application's own scripts may deliberately enforce additional source policies.
 
 ## 3. Configure the project's existing commands
 
-If writing **`devtool.json`** from scratch, a typical web or service project could use:
+If writing **`devtool.toml`** from scratch, a typical web or service project could use:
 
-```json
-{
-  "commands": {
-    "build": "pnpm build",
-    "test": "pnpm test",
-    "deploy": "./scripts/deploy.sh",
-    "update": "./scripts/update-service.sh",
-    "start": "docker compose up -d",
-    "stop": "docker compose stop",
-    "status": "docker compose ps",
-    "logs": "docker compose logs --tail 100",
-    "backup": "./scripts/backup.sh"
-  }
-}
+```toml
+[commands]
+build = "pnpm build"
+test = "pnpm test"
+deploy = "./scripts/deploy.sh"
+update = "./scripts/update-service.sh"
+start = "docker compose up -d"
+stop = "docker compose stop"
+status = "docker compose ps"
+logs = "docker compose logs --tail 100"
+backup = "./scripts/backup.sh"
 ```
 
 These are example commands; replace them with the commands your project already uses. No `[project]` table, plugin, backend, or additional file is required. `devtool init` can generate a starter config without overwriting an existing file.
 
-### Describe each module in one JSON object
+### Describe each module in one TOML table
 
-For a project with several independently downloadable, buildable and deployable modules, keep their source and action recipes together in the same `devtool.json`. Every downloadable source, including a dependency or an image with no build command, is a named object in `tasks`. There is no separate top-level source catalog. No per-module file, Python backend or plugin is needed:
+For a project with several independently downloadable, buildable and deployable modules, keep their source and action recipes together in the same `devtool.toml`. Every downloadable source, including a dependency or an image with no build command, is a named object in `tasks`. There is no separate top-level source catalog. No per-module file, Python backend or plugin is needed:
 
-```json
-{
-  "tasks": {
-    "apps": {
-      "frontend": {
-        "source": {
-          "url": "https://example.invalid/frontend.git",
-          "branch": "main"
-        },
-        "build_commands": [
-          [
-            "pnpm",
-            "--dir",
-            "source/frontend",
-            "build"
-          ]
-        ],
-        "clean_commands": [
-          [
-            "pnpm",
-            "--dir",
-            "source/frontend",
-            "clean"
-          ]
-        ],
-        "deploy_commands": [
-          [
-            "rsync",
-            "-az",
-            "source/frontend/dist/",
-            "dev@example.invalid:/srv/web/"
-          ]
-        ]
-      },
-      "backend": {
-        "source": {
-          "url": "https://example.invalid/backend.git",
-          "branch": "main",
-          "path": "vendor/backend"
-        },
-        "build_commands": [
-          [
-            "make",
-            "-C",
-            "vendor/backend"
-          ]
-        ],
-        "clean_commands": [
-          [
-            "make",
-            "-C",
-            "vendor/backend",
-            "clean"
-          ]
-        ],
-        "deploy_commands": [
-          [
-            "bash",
-            "scripts/deploy-backend.sh"
-          ]
-        ]
-      }
-    }
-  }
-}
+```toml
+[tasks]
+
+[tasks.apps]
+
+[tasks.apps.frontend]
+build_commands = [["pnpm", "--dir", "source/frontend", "build"]]
+clean_commands = [["pnpm", "--dir", "source/frontend", "clean"]]
+deploy_commands = [["rsync", "-az", "source/frontend/dist/", "dev@example.invalid:/srv/web/"]]
+
+[tasks.apps.frontend.source]
+url = "https://example.invalid/frontend.git"
+branch = "main"
+
+[tasks.apps.backend]
+build_commands = [["make", "-C", "vendor/backend"]]
+clean_commands = [["make", "-C", "vendor/backend", "clean"]]
+deploy_commands = [["bash", "scripts/deploy-backend.sh"]]
+
+[tasks.apps.backend.source]
+url = "https://example.invalid/backend.git"
+branch = "main"
+path = "vendor/backend"
 ```
 
 The commands above are illustrative recipes; substitute the project's actual Git URLs and build/deploy tools. The nesting under `tasks.apps` defines group membership; no `groups` field is needed. Git downloads go to `source/<task-name>` by default, or exactly to the project-relative directory specified by `source.path`. Group nesting never changes that path. All module recipes run in the project root; pass an explicit directory argument to the command when needed.
 
-**Keep recipes as simple as the operation allows.** A plain `make` or `make clean` belongs directly in JSON; for a component in another directory use `make -C path/to/component`. If deployment needs substantial platform-specific logic, use an ordinary project script (shell, Python, compiled executable, or another language) for that operation, rather than recreating its logic as JSON parameters or conditional steps:
+**Keep recipes as simple as the operation allows.** A plain `make` or `make clean` belongs directly in TOML; for a component in another directory use `make -C path/to/component`. If deployment needs substantial platform-specific logic, use an ordinary project script (shell, Python, compiled executable, or another language) for that operation, rather than recreating its logic as TOML parameters or conditional steps:
 
-```json
-{
-  "tasks": {
-    "service": {
-      "source": {"path": "service"},
-      "build_commands": [["make", "-C", "service"]],
-      "clean_commands": [["make", "-C", "service", "clean"]],
-      "deploy_commands": [["bash", "scripts/deploy.sh"]],
-      "forward_args": true
-    }
-  }
-}
+```toml
+[tasks]
+
+[tasks.service]
+build_commands = [["make", "-C", "service"]]
+clean_commands = [["make", "-C", "service", "clean"]]
+deploy_commands = [["bash", "scripts/deploy.sh"]]
+forward_args = true
+
+[tasks.service.source]
+path = "service"
 ```
 
 Here `scripts/deploy.sh` is relative to the project root. Devtool selects the module and action, runs the configured command and records its outcome. The script implements only that deployment, including any project-specific arguments, validation and rollback. It does not need to implement a second task dispatcher. No module-level `cwd` is needed. `devtool plan deploy service` shows the script invocation; it does not inspect or run the script.
 
 Source downloaders are selected by `source.type`: omitted or `"git"` uses Git; `"docker"` pulls an explicitly tagged or digest-pinned image into the local Docker engine. Docker sources do not create a checkout directory, and their commands default to the project root.
 
-```json
-{
-  "tasks": {
-    "build-image": {
-      "source": {
-        "type": "docker",
-        "url": "registry.example.invalid/team/builder:1",
-        "platform": "linux/amd64",
-        "default": false
-      }
-    }
-  }
-}
+```toml
+[tasks]
+
+[tasks.build-image]
+
+[tasks.build-image.source]
+type = "docker"
+url = "registry.example.invalid/team/builder:1"
+platform = "linux/amd64"
+default = false
 ```
 
 `./devtool download build-image` runs `docker pull --platform linux/amd64 registry.example.invalid/team/builder:1`. Each Git source uses one canonical, non-symlink checkout path. For a project-specific submodule mirror or other special preparation, define a separate named module with its own `build_commands`. Use `"forward_args": true` for a single-command recipe that parses its own business options.
@@ -282,30 +244,33 @@ Source downloaders are selected by `source.type`: omitted or `"git"` uses Git; `
 
 Download-only dependencies are also ordinary task objects. Reference their task names in `source_dependencies`; use `"status": "disabled"` to turn off obsolete or temporarily unused tasks, or `"default": false` to keep a valid task available for explicit selection without including it in the default operation.
 
-```json
-{
-  "tasks": {
-    "app": {
-      "source": {"url": "https://example.invalid/app.git"},
-      "source_dependencies": ["library"],
-      "build_commands": [["make", "-C", "source/app"]]
-    },
-    "library": {
-      "source": {"url": "https://example.invalid/library.git"}
-    },
-    "old-app": {
-      "status": "disabled",
-      "source": {"url": "https://example.invalid/old.git"}
-    }
-  }
-}
+```toml
+[tasks]
+
+[tasks.app]
+source_dependencies = ["library"]
+build_commands = [["make", "-C", "source/app"]]
+
+[tasks.app.source]
+url = "https://example.invalid/app.git"
+
+[tasks.library]
+
+[tasks.library.source]
+url = "https://example.invalid/library.git"
+
+[tasks.old-app]
+status = "disabled"
+
+[tasks.old-app.source]
+url = "https://example.invalid/old.git"
 ```
 
 Disabled tasks do not generate executable operations or source downloads; they appear in `list` and `validate`. Declaring an enabled task's source dependency as disabled is an error.
 
 The dedicated engineering commands are config, download, build, deploy, start, stop and update. `update` executes a configured service-update recipe (`update_commands`); it never implicitly fetches sources or restarts anything. Use `download --refresh` for source refresh. Additional operations (clean, status, tests, logs, maintenance) are configured tasks, available by name or through `task NAME`. Planning, validation and history remain generic inspection utilities.
 
-Download, build, clean and deployment are separate phases, not implicit dependencies. Tasks can share source entries and use the existing dependency, target, artifact and transfer controls. See [module-oriented tasks](docs/configuration.md#module-oriented-tasks) for the complete fields and [example](examples/modules/devtool.json).
+Download, build, clean and deployment are separate phases, not implicit dependencies. Tasks can share source entries and use the existing dependency, target, artifact and transfer controls. See [module-oriented tasks](docs/configuration.md#module-oriented-tasks) for the complete fields and [example](examples/modules/devtool.toml).
 
 Projects do not need a project-wide action parser, task planner, or executor.
 
@@ -343,14 +308,11 @@ Additional arguments go only to the requested single-command task, not to its de
 
 Enable an optional journal in the project configuration to analyze deployment and file-transfer activity:
 
-```json
-{
-  "transfer_history": {
-    "enabled": true,
-    "path": ".devtool/transfer-history.jsonl",
-    "max_records": 1000
-  }
-}
+```toml
+[transfer_history]
+enabled = true
+path = ".devtool/transfer-history.jsonl"
+max_records = 1000
 ```
 
 | Setting | Default | Purpose |
@@ -375,19 +337,16 @@ See [transfer history](docs/configuration.md#transfer-history) for the complete 
 
 Simple commands still terminate their owned process group on interruption. A long-running task can explicitly opt in to draining its current command rather than immediately signalling it. For example, a module deployment can set:
 
-```json
-{
-  "tasks": {
-    "api": {
-      "deploy": {
-        "commands": [["./scripts/deploy-api.sh"]],
-        "interrupt_policy": "drain",
-        "termination_grace_seconds": 30,
-        "timeout": 1800
-      }
-    }
-  }
-}
+```toml
+[tasks]
+
+[tasks.api]
+
+[tasks.api.deploy]
+commands = [["./scripts/deploy-api.sh"]]
+interrupt_policy = "drain"
+termination_grace_seconds = 30
+timeout = 1800
 ```
 
 The first Ctrl-C or SIGTERM stops scheduling subsequent commands, but lets the current command finish while retaining the resource locks and streaming its output. A second interruption forces termination; the configured timeout continues to apply. The default `terminate` policy sends SIGTERM and allows three seconds (or the configured grace) before SIGKILL. The operation record distinguishes the cancellation/timeout from the observed process result and potentially unknown external outcomes. No automatic retry or rollback follows an interruption. See [interruption policy](docs/configuration.md#interruption-policy).
@@ -396,22 +355,16 @@ The first Ctrl-C or SIGTERM stops scheduling subsequent commands, but lets the c
 
 A command may use a shell-like string, an explicit argument array, or multiple argument arrays. Strings are split into words, **not** evaluated by a shell. For pipelines or redirections, use a project script or explicitly specify `['sh', '-c', '...']` as an argument array.
 
-```json
-{
-  "commands": {
-    "test": [
-      ["pnpm", "check"],
-      ["pnpm", "test"]
-    ],
-    "build": ["pnpm", "build"],
-    "deploy": "./scripts/deploy.sh"
-  },
-  "tasks": {
-    "release": {
-      "dependencies": ["test", "build", "deploy"]
-    }
-  }
-}
+```toml
+[commands]
+test = [["pnpm", "check"], ["pnpm", "test"]]
+build = ["pnpm", "build"]
+deploy = "./scripts/deploy.sh"
+
+[tasks]
+
+[tasks.release]
+dependencies = ["test", "build", "deploy"]
 ```
 
 ```sh
@@ -421,18 +374,15 @@ A command may use a shell-like string, an explicit argument array, or multiple a
 
 Tasks execute once in dependency order and stop on the first failure. With more complex projects, add named modules, parameters, working directories or outputs only where required:
 
-```json
-{
-  "commands": {
-    "build.frontend": "pnpm build",
-    "build.backend": "./mvnw package"
-  },
-  "tasks": {
-    "build.all": {
-      "dependencies": ["build.frontend", "build.backend"]
-    }
-  }
-}
+```toml
+[commands]
+"build.frontend" = "pnpm build"
+"build.backend" = "./mvnw package"
+
+[tasks]
+
+[tasks."build.all"]
+dependencies = ["build.frontend", "build.backend"]
 ```
 
 Then use `devtool build frontend`, `devtool build backend`, or `devtool build`. See [configuration reference](docs/configuration.md) for the complete syntax and [integration guide](docs/integration.md) for migrating an existing project.
@@ -455,7 +405,7 @@ The implementation is divided by responsibility rather than by application:
 | Directory in `src/devtool_core/` | Responsibility |
 | --- | --- |
 | `cli/` | Argument parsing, command dispatch, helper entry points |
-| `config/` | Project discovery, JSON decoding, validation and providers |
+| `config/` | Project discovery, TOML decoding, validation and providers |
 | `planning/` | Dependency graph, parameters and read-only execution plans |
 | `execution/` | Process execution, preflight, logs, locks and operation state |
 | `runtime/` | System-command, SSH, Docker and packaged-runtime adapters |
@@ -478,7 +428,7 @@ This repository also uses Devtool for its own checks:
 
 Run an explicitly supplied local command, even without a project config, with `devtool exec -- COMMAND [ARG...]`. CI and external schedulers can call any configured task and use its exit code or JSON result.
 
-The fast suite checks the minimal JSON template, the complete example and optional extensions with valid, read-only plans.
+The fast suite checks the minimal TOML template, the complete example and optional extensions with valid, read-only plans.
 
 For changes affecting image delivery or the executable, run the corresponding opt-in checks:
 
@@ -491,7 +441,7 @@ For changes affecting image delivery or the executable, run the corresponding op
 
 Use the [existing-project compatibility matrix](docs/validation.md) to check changes against Smart Alarm, ZipPOS and NTN workspace without replacing their launchers or contacting a deployment host.
 
-- [Reusable configuration template](templates/devtool.json)
+- [Reusable configuration template](templates/devtool.toml)
 - [Executable distribution and builds](docs/binary.md)
 - [Source architecture and module boundaries](docs/architecture.md)
 - [Migration coverage and ownership](docs/migration-coverage.md)
@@ -501,7 +451,7 @@ Use the [existing-project compatibility matrix](docs/validation.md) to check cha
 - [Source groups, artifact manifests and strip](docs/sources-artifacts.md)
 - [Advanced execution and delivery capabilities](docs/advanced.md)
 - [Integration guide](docs/integration.md)
-- [Simple example](examples/simple/devtool.json)
+- [Simple example](examples/simple/devtool.toml)
 - [Change history](CHANGELOG.md)
 
 Only execute configurations from projects you trust. Logs and history are private per-checkout operation records, not build artifacts. Do not pass credentials as command arguments; use the project's existing secret mechanism.

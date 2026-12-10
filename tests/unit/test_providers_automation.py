@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from devtool_core.profile import encode_document
 from devtool_core.cli import main
 from devtool_core.config import read_project
 from devtool_core.model import DevtoolError
@@ -18,11 +19,11 @@ class ProvidersAutomation(unittest.TestCase):
     def setUp(self):
         temp=tempfile.TemporaryDirectory();self.addCleanup(temp.cleanup)
         self.base=Path(temp.name);self.root=self.base/'project';self.root.mkdir()
-        self.config=self.root/'devtool.json'
+        self.config=self.root/'devtool.toml'
         env=patch.dict(os.environ,{'DEVTOOL_STATE_HOME':str(self.base/'state')});env.start();self.addCleanup(env.stop)
 
     def write_provider(self,source,extra=None):
-        self.config.write_text(json.dumps({'schema': 1, 'providers': ['provider.py'], 'project': {'name': 'demo'}, **(extra or {})}))
+        self.config.write_bytes(encode_document({'schema': 1, 'providers': ['provider.py'], 'project': {'name': 'demo'}, **(extra or {})}))
         (self.root/'provider.py').write_text(source)
 
     def call(self,*args):
@@ -47,7 +48,7 @@ class ProvidersAutomation(unittest.TestCase):
         self.write_provider('def provide(context):\n return {"tasks":{"broken":{"dependencies":["missing"]}}}\n')
         with self.assertRaisesRegex(DevtoolError,'unknown task'):
             read_project(self.config,allow_providers=True)
-        self.config.write_text(json.dumps({'schema': 1, 'providers': ['../outside.py'], 'project': {'name': 'demo'}}))
+        self.config.write_bytes(encode_document({'schema': 1, 'providers': ['../outside.py'], 'project': {'name': 'demo'}}))
         (self.base/'outside.py').write_text('raise RuntimeError("must not run")')
         with self.assertRaisesRegex(DevtoolError,'invalid provider path'):
             read_project(self.config,allow_providers=True)
@@ -83,7 +84,7 @@ class ProvidersAutomation(unittest.TestCase):
         self.assertEqual(self.call('history')[0],0)
 
     def test_list_and_validate_json(self):
-        self.config.write_text(json.dumps({'schema': 1, 'project': {'name': 'demo'}, 'tasks': {'test.all': {'commands': [['true']]}}}))
+        self.config.write_bytes(encode_document({'schema': 1, 'project': {'name': 'demo'}, 'tasks': {'test.all': {'commands': [['true']]}}}))
         for args in (('list','--json'),('validate',)):
             code,out,_=self.call(*args);self.assertEqual(code,0)
             self.assertEqual(json.loads(out)['tasks'][0]['name'],'test.all')

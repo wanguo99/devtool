@@ -11,6 +11,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from devtool_core.profile import encode_document
 from devtool_core.cli import main
 from devtool_core.config import read_project
 from devtool_core.delivery import bootstrap
@@ -28,7 +29,7 @@ class DeployPreparationTests(unittest.TestCase):
         self.state = patch.dict(os.environ, {"DEVTOOL_STATE_HOME": str(Path(tmp.name) / "state")})
         self.state.start()
         self.addCleanup(self.state.stop)
-        self.config = self.root / "devtool.json"
+        self.config = self.root / "devtool.toml"
         self.script = self.root / "rollout.sh"
         self.script.write_text("#!/bin/sh\nprintf ready\\n\n")
         self.script.chmod(0o755)
@@ -43,7 +44,7 @@ class DeployPreparationTests(unittest.TestCase):
                     "images": [{"image": self.image, "platform": "linux/arm64"}]}},
                 "transfers": [{"kind": "rsync", "target": "lab", "source": "dist/payload", "destination": "payload"}],
                 "commands": [["./rollout.sh"]]}}}}
-        self.config.write_text(json.dumps(self.data))
+        self.config.write_bytes(encode_document(self.data))
 
     def call(self, *args):
         out, err = io.StringIO(), io.StringIO()
@@ -80,7 +81,7 @@ class DeployPreparationTests(unittest.TestCase):
         task["target"] = "local"
         task["prepare"]["target"] = "lab"
         task["commands"] = [["echo", "deploy"]]
-        self.config.write_text(json.dumps(self.data))
+        self.config.write_bytes(encode_document(self.data))
         plan = make_plan(read_project(self.config), "deploy.all")
         env = plan.steps[-1].env
         self.assertIn("DEVTOOL_REMOTE_WORKDIR", env)
@@ -88,7 +89,7 @@ class DeployPreparationTests(unittest.TestCase):
         self.assertEqual(env["DEVTOOL_REMOTE_ENGINE"], env["DEVTOOL_REMOTE_WORKDIR"] + "/devtool")
         self.assertEqual(len(env["DEVTOOL_WORKSPACE_ID"]), 64)
         task["forward_args"] = True
-        self.config.write_text(json.dumps(self.data))
+        self.config.write_bytes(encode_document(self.data))
         rc, out, err = self.call("plan", "deploy", "--host", "other@example.invalid", "--workdir", "/srv/other", "--tag", "candidate")
         self.assertEqual(rc, 0, err)
         planned = json.loads(out)["steps"][-1]
@@ -110,7 +111,7 @@ class DeployPreparationTests(unittest.TestCase):
     def test_bundle_install_reuse_update_and_preserve_private_files(self):
         root, identity = self.setup_target()
         (root / "private").write_text("preserve")
-        nested = self.root / "profiles" / "lab.json"
+        nested = self.root / "profiles" / "lab.toml"
         nested.parent.mkdir()
         nested.write_text(self.config.read_text())
         def install():
@@ -119,18 +120,18 @@ class DeployPreparationTests(unittest.TestCase):
             return bootstrap.install_files(root, files, identity)
         self.assertEqual(install(), 3)
         self.assertEqual(install(), 0)
-        self.assertEqual((root / "profiles/lab.json").read_bytes(), nested.read_bytes())
-        self.assertEqual((root / "devtool.json").read_bytes(), nested.read_bytes())
+        self.assertEqual((root / "profiles/lab.toml").read_bytes(), nested.read_bytes())
+        self.assertEqual((root / "devtool.toml").read_bytes(), nested.read_bytes())
         self.assertEqual((root / "rollout.sh").stat().st_mode & 0o777, 0o755)
         self.script.write_text("#!/bin/sh\nprintf changed\\n\n")
         self.assertEqual(install(), 1)
         self.assertEqual((root / "private").read_text(), "preserve")
         (root / "rollout.sh").write_text("private change")
-        nested.write_text("{}")
-        old = (root / "devtool.json").read_bytes()
+        nested.write_text('[commands]\ndoctor = "true"\n')
+        old = (root / "devtool.toml").read_bytes()
         with self.assertRaisesRegex(DevtoolError, "refusing to overwrite"):
             install()
-        self.assertEqual((root / "devtool.json").read_bytes(), old)
+        self.assertEqual((root / "devtool.toml").read_bytes(), old)
         self.assertEqual((root / "rollout.sh").read_text(), "private change")
 
     def test_preparation_rejects_unmanaged_links_git_and_missing_sources(self):
@@ -142,7 +143,7 @@ class DeployPreparationTests(unittest.TestCase):
         (root / "rollout.sh").symlink_to(self.script)
         with self.assertRaises(DevtoolError):
             bootstrap.install_files(root, files, identity)
-        self.assertFalse((root / "devtool.json").exists())
+        self.assertFalse((root / "devtool.toml").exists())
         (root / "rollout.sh").unlink()
         (root / ".git").mkdir()
         with self.assertRaisesRegex(DevtoolError, "non-Git"):
@@ -185,7 +186,7 @@ class DeployPreparationTests(unittest.TestCase):
         subprocess.run(["git", "-C", str(source), "-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "fixture"], check=True)
         subprocess.run(["git", "-C", str(source), "remote", "add", "origin", "file:///does-not-exist"], check=True)
         (source / "input").write_text("local uncommitted edit")
-        self.config.write_text(json.dumps({"tasks": {"app": {"source": {"url": "file:///does-not-exist"},
+        self.config.write_bytes(encode_document({"tasks": {"app": {"source": {"url": "file:///does-not-exist"},
             "build_commands": [["cp", "source/app/input", "output"]]}}}))
         with patch.dict(os.environ, {"GIT_ALLOW_PROTOCOL": "file"}):
             rc, out, err = self.call("build", "app")

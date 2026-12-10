@@ -11,6 +11,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from devtool_core.profile import encode_document
 from devtool_core.cli import main
 from devtool_core.config import read_project
 from devtool_core.model import DevtoolError
@@ -32,8 +33,8 @@ class RemoteWorkspaceTests(unittest.TestCase):
         self.shared.mkdir(parents=True)
         self.shared.chmod(0o1777)
         self.dist = self.root / "dist"
-        self.config = self.root / "devtool.json"
-        self.config.write_text(json.dumps({"commands": {"doctor": ["echo", "ok"]},
+        self.config = self.root / "devtool.toml"
+        self.config.write_bytes(encode_document({"commands": {"doctor": ["echo", "ok"]},
                                            "prefixes": {"workdir": str(self.prefix), "image": "demo-image", "container": "demo-container"}}))
         self.arch = os.uname().machine
         self.calls = []
@@ -87,13 +88,13 @@ class RemoteWorkspaceTests(unittest.TestCase):
             self.assertEqual(plan["workspace_id"], naming.workspace_origin(self.root, target, origin).workspace_id)
             self.assertNotEqual(self.target(port=2222)[0].workdir, target.workdir)
             self.assertNotEqual(self.target(host="other@example.invalid")[0].workdir, target.workdir)
-            self.config.write_text(json.dumps({"commands": {"doctor": ["echo", "ok"]}}))
+            self.config.write_bytes(encode_document({"commands": {"doctor": ["echo", "ok"]}}))
             code, output, error = self.invoke("remote", "prepare", "--host", "lab@example.invalid", "--dry-run")
             self.assertEqual(code, 0, error)
             self.assertTrue(json.loads(output)["workdir"].startswith("/usr/local/devtool-workdir/"))
             self.assertEqual(read_project(self.config).remote_workspace_prefix, "/usr/local")
-            alt = self.root / "other.json"
-            alt.write_text(json.dumps({"commands": {"doctor": ["echo", "ok"]}, "prefixes": {"workdir": "/srv"}}))
+            alt = self.root / "other.toml"
+            alt.write_bytes(encode_document({"commands": {"doctor": ["echo", "ok"]}, "prefixes": {"workdir": "/srv"}}))
             code, output, error = self.invoke("-c", str(alt), "remote", "prepare", "--host", "lab@example.invalid", "--dry-run")
             self.assertEqual(code, 0, error)
             self.assertTrue(json.loads(output)["workdir"].startswith("/srv/devtool-workdir/"))
@@ -122,7 +123,7 @@ class RemoteWorkspaceTests(unittest.TestCase):
                                    "import os; print(os.environ['DEVTOOL_PREFIX_IMAGE'])")
         self.assertEqual(rc, 0, err)
         self.assertIn("demo-image", err)
-        self.config.write_text(json.dumps({"commands": {"doctor": ["echo", "ok"]}, "prefixes": {"label": "literal {{value}}"}}))
+        self.config.write_bytes(encode_document({"commands": {"doctor": ["echo", "ok"]}, "prefixes": {"label": "literal {{value}}"}}))
         rc, out, err = self.invoke("plan", "doctor")
         self.assertEqual(rc, 0, err)
         self.assertEqual(json.loads(out)["steps"][0]["env"]["DEVTOOL_PREFIX_LABEL"], "literal {{value}}")
@@ -142,13 +143,13 @@ class RemoteWorkspaceTests(unittest.TestCase):
                      {"defaults": {"env": {"DEVTOOL_LOCAL_USER": "override"}}},
                      {"defaults": {"env": {"DEVTOOL_USER_PREFIX_CONTAINER": "override"}}},
                      {"tasks": {"sample": {"commands": [["true"]], "secret_env": {"DEVTOOL_PREFIX_IMAGE": "SOME_SECRET"}}}}):
-            self.config.write_text(json.dumps({"commands": {"doctor": ["echo", "ok"]}, **data}))
+            self.config.write_bytes(encode_document({"commands": {"doctor": ["echo", "ok"]}, **data}))
             with self.subTest(data=data), self.assertRaises(DevtoolError):
                 read_project(self.config)
 
     def test_invalid_prefix_and_target(self):
         for prefix in ("relative", "/srv/../tmp", "//srv", "/srv\npath", 42):
-            self.config.write_text(json.dumps({"commands": {"doctor": ["echo", "ok"]}, "prefixes": {"workdir": prefix}}))
+            self.config.write_bytes(encode_document({"commands": {"doctor": ["echo", "ok"]}, "prefixes": {"workdir": prefix}}))
             with self.subTest(prefix=prefix), self.assertRaises(DevtoolError):
                 read_project(self.config)
         for workdir in ("relative", "/", "/srv/../other"):
@@ -189,7 +190,7 @@ class RemoteWorkspaceTests(unittest.TestCase):
         with patch.object(remote, "run_checked", side_effect=self.ssh_fixture):
             self.assertEqual(remote.prepare(self.root, target, shared, userdir, None, owner)["status"], "installed")
             remote_root = Path(target.workdir)
-            cfg = remote_root / "devtool.json"
+            cfg = remote_root / "devtool.toml"
             cfg.write_text(self.config.read_text())
             with patch.object(naming, "local_origin", return_value=naming.Origin("remote-login", "remote-login")):
                 self.assertEqual(naming.project_origin(remote_root), owner)

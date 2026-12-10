@@ -6,7 +6,7 @@ Devtool is a project-neutral task engine. Application build and rollout policy b
 
 ```text
 devtool                         Source-checkout launcher
-devtool.json                    This repository's own engineering tasks
+devtool.toml                    This repository's own engineering tasks
 src/devtool_core/
   model.py                      Shared configuration and plan contracts
   cli/                          CLI syntax, command dispatch and internal helpers

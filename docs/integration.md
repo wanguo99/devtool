@@ -6,20 +6,17 @@ The shared package is an orchestration layer. Preserve existing build scripts, c
 
 Install Devtool in an isolated environment, or use the absolute path to this checkout's `devtool`. In a project with a pre-existing local `./devtool`, **keep that entry point initially** and invoke the new command by its installed or absolute path. This avoids recursive dispatch.
 
-With a `devtool.json` in the existing project root:
+With a `devtool.toml` in the existing project root:
 
-```json
-{
-  "commands": {
-    "test": ["./devtool", "test", "all"],
-    "build": ["./devtool", "build", "all"]
-  },
-  "tasks": {
-    "check-build": {
-      "dependencies": ["test", "build"]
-    }
-  }
-}
+```toml
+[commands]
+test = ["./devtool", "test", "all"]
+build = ["./devtool", "build", "all"]
+
+[tasks]
+
+[tasks.check-build]
+dependencies = ["test", "build"]
 ```
 
 Run the common tool, not the legacy repository-local launcher:
@@ -64,7 +61,7 @@ Before switching, replace any task that calls `./devtool` with the retained lega
 
 Use the same reviewed engine source state for the executables bundled by integrating projects. Verify the architecture and matching SHA-256 sidecar before installing or replacing an existing binary; a version string alone does not identify a source revision. Keep the existing project configuration, local hidden selection and operation data intact. A project using a distinct application-specific tool requires a separate compatibility migration, not a binary drop-in.
 
-- List/validate every supported configuration and preview its build, deployment and cleanup tasks with `plan`. Explicit `-c` does not switch the user's default profile. Track ordinary JSON recipes; ignore only the local `.devtool.json` selection and runtime state.
+- List/validate every supported configuration and preview its build, deployment and cleanup tasks with `plan`. Explicit `-c` does not switch the user's default profile. Track ordinary JSON recipes; ignore only the local `.devtool.toml` selection and runtime state.
 - Declare persistent workdir and naming prefixes together if the application uses them. Check system prerequisites; only install explicitly authorized dependencies. Do not treat preparation as permission to modify the host or deploy a service.
 - Use current local source files for build recipes unless an explicit reproduction policy selects a pinned revision. Keep automatic build/candidate identity separate from instance identity.
 - Make `deploy` create an intended service and `update` execute the project's explicit service-update task. Resource ownership, rollback, data preservation, tag omission and cleanup eligibility are project policies. The engine does not supply automatic container/image pruning.

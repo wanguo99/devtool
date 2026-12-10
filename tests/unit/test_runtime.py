@@ -6,6 +6,7 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
+from devtool_core.profile import encode_document
 from devtool_core.config import read_project
 from devtool_core.planning.planner import make_plan
 from devtool_core.runtime import external_environment, helper_command
@@ -34,7 +35,7 @@ class RuntimeTests(unittest.TestCase):
 
     def test_frozen_transfer_plan_uses_binary_on_both_ends(self):
         with tempfile.TemporaryDirectory() as directory:
-            config=Path(directory)/'devtool.json';config.write_text(json.dumps({'targets': {'lab': {'kind': 'ssh', 'host': 'dev@example.invalid', 'workdir': '/srv/demo'}},
+            config=Path(directory)/'devtool.toml';config.write_bytes(encode_document({'targets': {'lab': {'kind': 'ssh', 'host': 'dev@example.invalid', 'workdir': '/srv/demo'}},
              'tasks': {'stage': {'transfers': [{'kind': 'rsync',
                                                 'target': 'lab',
                                                 'source': 'dist',
