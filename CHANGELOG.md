@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.13.1
+
+- Install an independently resolved TOML snapshot at both selected profile paths in a prepared workspace.
+- Report the Python 3.11 requirement when a consumer reads TOML without `tomllib`.
+
 ## Unreleased
 
 - Read project configurations from TOML. A profile can include one project-local base and override tables, command arrays and scalars. Use the same reader for client planning and remote preparation, preserving the complete resolved configuration on the target.

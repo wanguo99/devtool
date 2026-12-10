@@ -52,10 +52,40 @@ class Profiles(unittest.TestCase):
         with self.assertRaisesRegex(DevtoolError, "standalone"):
             read_profile(self.selected, root=self.root)
 
-    def test_remote_bundle_has_resolved_default_and_original_profiles(self):
-        data = bundle(self.root, self.selected, ())
+    def transfer(self, selected, remote):
+        data = bundle(self.root, selected, ())
         files = decode_bundle(data, digest(data))
+        for name, (content, _, _) in files.items():
+            destination = remote / name
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes(content)
+        return files
+
+    def test_remote_bundle_has_independent_default_and_named_profiles(self):
+        remote = self.root / "remote"
+        files = self.transfer(self.selected, remote)
         self.assertEqual(set(files), {"devtool.toml", "base.toml", "configs/variant.toml"})
-        default = self.root / "devtool.toml"
-        default.write_bytes(files["devtool.toml"][0])
-        self.assertEqual(read_profile(default).document, read_profile(self.selected, root=self.root).document)
+        expected = read_profile(self.selected, root=self.root).document
+        self.assertEqual(read_profile(remote / "devtool.toml").document, expected)
+        self.assertEqual(read_profile(remote / "configs/variant.toml").document, expected)
+
+    def test_preparing_two_profiles_that_include_the_default(self):
+        self.base.rename(self.root / "devtool.toml")
+        self.selected.write_text(self.selected.read_text().replace("../base.toml", "../devtool.toml"))
+        other = self.selected.with_name("other.toml")
+        other.write_text('include = "../devtool.toml"\n[tasks.b]\nbuild_commands = [["echo", "other"]]\n')
+        remote = self.root / "remote"
+        self.transfer(self.selected, remote)
+        self.transfer(other, remote)
+        self.assertEqual(read_profile(remote / "configs/variant.toml").document,
+                         read_profile(self.selected, root=self.root).document)
+        self.assertEqual(read_profile(remote / "devtool.toml").document,
+                         read_profile(other, root=self.root).document)
+
+    def test_named_snapshot_supports_local_include_symlink(self):
+        (self.root / "alias.toml").symlink_to(self.base.name)
+        self.selected.write_text(self.selected.read_text().replace("../base.toml", "../alias.toml"))
+        remote = self.root / "remote"
+        self.transfer(self.selected, remote)
+        self.assertEqual(read_profile(remote / "configs/variant.toml").document,
+                         read_profile(self.selected, root=self.root).document)

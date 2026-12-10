@@ -34,7 +34,10 @@ def _check_values(value, label):
 
 def _read_toml(path):
     # Bundle consumers can still run on Python 3.10 without reading a profile.
-    from tomllib import TOMLDecodeError, loads
+    try:
+        from tomllib import TOMLDecodeError, loads
+    except ModuleNotFoundError as error:
+        raise DevtoolError("Reading a TOML configuration requires Python 3.11 or newer") from error
 
     if path.suffix.lower() != ".toml":
         raise DevtoolError("configuration must be a TOML file")

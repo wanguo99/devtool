@@ -76,7 +76,7 @@ def bundle(root: Path, config: Path, files):
         if path.is_relative_to(root) and path != root / CONFIG:
             name = file_path(path.relative_to(root).as_posix())
             selected[name] = path
-            snapshots[name] = data
+            snapshots[name] = snapshots[CONFIG] if path == config else data
     for name in files:
         name = file_path(name)
         source = safe_file(root, name)
