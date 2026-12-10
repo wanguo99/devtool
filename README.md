@@ -72,6 +72,8 @@ Without a filename, a terminal displays numbered, validated JSON configurations 
 
 Build, deploy and service operations are independent tasks. Treat build identities as internal project state where the project supports automatic candidate selection; an instance selector such as `--tag` is a project option, not an engine-wide version or instance convention. Configure applicable cleanup tasks (for example `clean.containers`, `clean.images`, `clean.artifacts`, `clean.cache`, `purge`) as ordinary JSON commands. They should preview by default, verify ownership and current/rollback references, and require explicit confirmation for destructive data removal. Devtool forwards arguments to the project; it does not implement global Docker cleanup, infer resources from names, or translate omitted tags into a server-wide action.
 
+Compose projects can share the engine's implementation of stopped-container and network removal, cleanup journaling, and restoration of a saved Compose revision. Project recipes supply the resource names and readiness checks.
+
 See [lifecycle integration and update checklist](docs/integration.md#lifecycle-and-distribution-checklist) and the [complete example](examples/complete/devtool.json). Existing projects must retain their own deployment safeguards.
 
 ### Prepare a persistent remote workspace

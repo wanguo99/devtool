@@ -38,12 +38,14 @@ dist/                           Generated wheel/executables (not source-controll
 | `model.py` | Configuration/plan data contracts, shared validation primitives | IO, CLI, external processes |
 | `config/` | Select JSON and independently resolve the project root; validate identity, parameters, targets, commands, tasks; enable reviewed providers; assemble the task graph | Running commands or preparing releases |
 | `planning/` | Topological ordering, per-plan parameter resolution and template rendering, argument vectors, artifact paths, conditional steps | Command execution; SSH connections |
-| `execution/` | Preflight, task sequence, process groups, bounded redacted logs, resource locks, recovery, persisted outcomes and optional transfer-history journal | Project deployment policy and transfer protocol implementations |
+| `execution/` | Preflight, task sequence, process groups, bounded redacted logs, resource locks, recovery, persisted outcomes, Compose release and cleanup transactions, optional transfer-history journal | Project deployment policy and transfer protocol implementations |
 | `runtime/` | Source/frozen helper commands, subprocess environment, SSH and Docker command adapters | Task graph, record lifecycle, archive formats |
 | `artifacts/` | File/tree identities, portable directory archives, verified manifests, pinned cache files, ELF stripping | Remote transport, service activation |
 | `delivery/` | Translate transfer declarations into helper argv; stage and verify rsync files or registry/OCI/offline images | Activation, application migrations or rollback policy |
 | `sources/` | Expand Git/Docker source groups into ordinary tasks; validate checkout paths and image references; clone/fetch and initialize missing submodules; Docker pull | Resetting existing user checkouts or running application code |
 | `cli/` | Parse arguments, choose a project/task, invoke planning/execution or explicit helper commands, present output | Domain implementation details |
+
+Declared Compose projects can reuse the runtime's container and network cleanup and revision restoration operations. The execution layer keeps the deployment ledger and the cleanup journal. The project supplies the service names, dependency graph, version data, data-retention policy, and readiness callback. These modules use the existing project commands and do not add commands or configuration fields.
 
 The normal flow is:
 

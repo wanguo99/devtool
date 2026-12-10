@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Share Compose cleanup, deployment transaction records and verified revision restoration with project recipes.
+
 - Align onboarding and distribution instructions with hidden local configuration selection, project-owned lifecycle/cleanup scopes, and checksum-verified executable updates; add harmless preview-only lifecycle examples.
 
 - Add numbered configuration selection in terminals, explicit --show/--menu, and a local hidden .devtool.json selection with legacy default compatibility.
