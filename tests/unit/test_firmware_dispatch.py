@@ -53,3 +53,7 @@ class AdapterDispatch(unittest.TestCase):
         (self.package/"manifest.json").write_text(json.dumps({"adapter":{"path":"adapter","sha256":self.sha}}))
         with self.assertRaises(DevtoolError):
             firmware.declared_adapter(self.package,self.sha)
+
+    def test_cli_dispatch_without_project(self):
+        from devtool_core.cli import main
+        self.assertEqual(main(["deploy","--image",str(self.package),"--adapter-sha256",self.sha,"--plan-only"]),0)

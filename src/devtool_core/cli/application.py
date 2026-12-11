@@ -92,6 +92,10 @@ def finish_plan(plan, *, display=False, check=False, json_output=False):
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     index=command_index(argv)
+    if index < len(argv) and any(word.split('=',1)[0] in ('--adapter-sha256','--adapter') for word in argv[index+1:]):
+        from .firmware import explicit, main as firmware_main
+        if explicit(argv[index], argv[index+1:]):
+            return firmware_main(argv[index], argv[index+1:])
     if index<len(argv) and argv[index]=="artifact":
         from .artifact import main as artifact_main
         global_parser = argparse.ArgumentParser(add_help=False)
