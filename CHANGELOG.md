@@ -1,5 +1,9 @@
 # Changelog
 
+## Firmware delivery work branch
+
+- Add explicitly SHA-256-pinned portable adapter dispatch and its offline tests; shared CLI registration remains with the output-layout integration branch.
+
 ## 0.13.1
 
 - Install an independently resolved TOML snapshot at both selected profile paths in a prepared workspace.
