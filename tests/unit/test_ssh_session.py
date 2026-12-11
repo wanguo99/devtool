@@ -127,3 +127,17 @@ class SSHSessionTests(unittest.TestCase):
                 self.assertNotIn('DEVTOOL_ASKPASS_SOCKET',os.environ)
         for thread in futures:thread.join(5)
         for server in servers:server.close()
+
+    def test_private_password_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            f=Path(directory)/'password';f.write_text('fixture-secret\n');f.chmod(0o600)
+            clean,host,chosen,pw=ssh.command_options(['deploy','--host','user@host','--passwd-file',str(f)])
+            self.assertEqual((clean,host,chosen,pw),(['deploy','--host','user@host'],'user@host',True,'fixture-secret'))
+            f.chmod(0o644)
+            with self.assertRaisesRegex(DevtoolError,'owned only'):
+                ssh.read_password_file(f)
+            f.chmod(0o400);link=f.with_name('link');link.symlink_to(f)
+            with self.assertRaises(DevtoolError):ssh.read_password_file(link)
+            with self.assertRaises(DevtoolError):ssh.command_options(['deploy','--host','user@host','--passwd-file',str(f),'--passwd','x'])
+            f.chmod(0o600);f.write_text('line1\nline2\n')
+            with self.assertRaises(DevtoolError):ssh.command_options(['deploy','--host','user@host','--passwd-file',str(f)])

@@ -63,6 +63,26 @@ def session_options(host, *, port=22, environment=None):
     return ["-S", private_socket(socket), "-o", "ControlMaster=no", "-o", "ProxyCommand=false"]
 
 
+def read_password_file(path):
+    """Read one private password line without following a symlink or FIFO."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+                raise DevtoolError("Password file must be a regular file owned only by the current user (chmod 600 or 400)")
+            data = stream.read(4097)
+    except OSError as exc:
+        raise DevtoolError("Cannot read private password file") from exc
+    if len(data) > 4096:
+        raise DevtoolError("Password file exceeds the allowed size")
+    try:
+        value = data.decode("utf-8")
+    except UnicodeError as exc:
+        raise DevtoolError("Password file must contain a UTF-8 password") from exc
+    return value.removesuffix("\n").removesuffix("\r")
+
+
 def command_options(argv):
     """Consume local auth options before forwarding or recording any command."""
     clean, selected = [], {}
@@ -72,7 +92,7 @@ def command_options(argv):
         if word == "--":
             clean.extend(argv[i:]); break
         flag = word.split("=", 1)[0]
-        if flag not in ("--ssh-auth", "--passwd"):
+        if flag not in ("--ssh-auth", "--passwd", "--passwd-file"):
             clean.append(word); i += 1; continue
         if flag in selected:
             raise DevtoolError("Duplicate SSH authentication option")
@@ -85,12 +105,16 @@ def command_options(argv):
         selected[flag] = value
     if not selected:
         return clean, None, False, None
+    if "--passwd" in selected and "--passwd-file" in selected:
+        raise DevtoolError("Use either --passwd or --passwd-file, not both")
     password = selected.get("--passwd")
+    if "--passwd-file" in selected:
+        password = read_password_file(selected["--passwd-file"])
     mode = selected.get("--ssh-auth", "password" if password is not None else "key")
     if mode not in ("key", "password"):
         raise DevtoolError("--ssh-auth accepts only key or password (not a password value)")
     if password is not None and (mode != "password" or not password or any(c in password for c in "\0\r\n")):
-        raise DevtoolError("Invalid --passwd value or incompatible key authentication")
+        raise DevtoolError("Invalid password value or incompatible key authentication")
     if mode == "key":
         return clean, None, True, None
     limit = clean.index("--") if "--" in clean else len(clean)
@@ -121,7 +145,7 @@ def password_session(host, password=None):
             try:
                 fd = os.open("/dev/tty", os.O_RDWR | os.O_NOCTTY)
             except OSError as exc:
-                raise DevtoolError("Password SSH needs a controlling terminal; use --passwd or key authentication for unattended execution") from exc
+                raise DevtoolError("Password SSH needs a controlling terminal; use --passwd-file or key authentication for unattended execution") from exc
             tty = resources.enter_context(os.fdopen(fd, "rb+", buffering=0))
             if not os.isatty(tty.fileno()) or os.tcgetpgrp(tty.fileno()) != os.getpgrp():
                 raise DevtoolError("Password SSH requires the foreground terminal")

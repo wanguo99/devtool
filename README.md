@@ -497,7 +497,9 @@ confirmation); verify the fingerprint independently. Alternatively, `--passwd
 '<password>'` or `--passwd='<password>'` selects one-shot non-interactive
 password authentication of a previously verified host. The literal CLI may
 be exposed in local process arguments and shell history: prefer the interactive
-form. The value is stripped before task planning/dispatch and delivered only
+form or `--passwd-file /path/to/private-password` (regular file, current user,
+mode 0600/0400, one UTF-8 line, optional final newline). The file path and
+value are stripped before task planning/dispatch and delivered only
 to the local OpenSSH askpass pipe; never to child argv, logs, configuration,
 firmware, or a credential file. Read-only plans and `--plan-only` never
 open the password session. Remote dry-run/preflight operations that actually
