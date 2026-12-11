@@ -19,15 +19,13 @@ import tempfile
 
 from ..model import DevtoolError
 from ..runtime import external_environment
-from ..runtime.ssh_session import HOST_ENV, SOCKET_ENV, password_session, session_options
+from ..runtime.ssh_session import HOST_ENV, SOCKET_ENV, PORT_ENV, password_session, session_options
 
 HASH = re.compile(r"[0-9a-f]{64}\Z")
 OPERATIONS = frozenset({
     "deploy", "update", "start", "stop", "status", "logs", "rollback",
     "recover", "clean", "clean-images", "clean-cache", "cancel-transfer", "restore-retired",
-    "adapter-upgrade", "adapter-rollback", "adapter-recover",
 })
-MIGRATIONS = frozenset({"adapter-upgrade", "adapter-rollback", "adapter-recover"})
 LIMIT = 16 * 1024 * 1024
 
 
@@ -135,8 +133,6 @@ def dispatch(operation, argv, *, root=None, password_host=None, password=None):
     options.add_argument("--adapter-sha256",required=True)
     options.add_argument("--adapter",type=Path)
     options.add_argument("--image",type=Path)
-    options.add_argument("--peer-adapter",type=Path)
-    options.add_argument("--peer-adapter-sha256")
     options.add_argument("--plan-only",action="store_true")
     options.add_argument("--dry-run",action="store_true")
     a, forwards=options.parse_known_args(argv)
@@ -157,25 +153,9 @@ def dispatch(operation, argv, *, root=None, password_host=None, password=None):
     else:
         path=regular(Path(root or cache_root())/sha)
     verified(path,sha)
-    peer=None
-    if operation in MIGRATIONS:
-        if not a.peer_adapter_sha256 or not HASH.fullmatch(a.peer_adapter_sha256) or a.peer_adapter_sha256==sha:
-            raise DevtoolError("Supply a distinct independently approved peer adapter SHA-256")
-        if a.plan_only:
-            raise DevtoolError("Adapter migration preview requires target state; use --dry-run")
-        peer=regular(a.peer_adapter or Path(root or cache_root())/a.peer_adapter_sha256)
-        verified(peer,a.peer_adapter_sha256)
-    elif a.peer_adapter or a.peer_adapter_sha256:
-        raise DevtoolError("Peer adapter is only valid for explicit migration")
-    # Migration preview is read-only locally as well as on target.
-    mutation=operation not in MIGRATIONS or "--apply" in forwards
-    if mutation and not (a.plan_only or a.dry_run):
+    if not (a.plan_only or a.dry_run):
         path=cache_adapter(path,sha,root=root)
     arguments=[*forwards,"--adapter-sha256",sha]
-    if peer is not None:
-        if mutation and not a.dry_run:
-            peer=cache_adapter(peer,a.peer_adapter_sha256,root=root)
-        arguments.extend(("--peer-adapter",str(peer),"--peer-adapter-sha256",a.peer_adapter_sha256))
     if a.image:arguments.extend(("--image",str(a.image.absolute())))
     if a.plan_only:arguments.append("--plan-only")
     if a.dry_run:arguments.append("--dry-run")
@@ -183,7 +163,7 @@ def dispatch(operation, argv, *, root=None, password_host=None, password=None):
     # Use the ordinary explicitly required Python interpreter.
     def launch():
         command = ["python3", str(path), "firmware", operation, *arguments]
-        if not a.plan_only and (HOST_ENV in os.environ or SOCKET_ENV in os.environ):
+        if not a.plan_only and any(k in os.environ for k in (HOST_ENV, SOCKET_ENV, PORT_ENV)):
             # The adapter must explicitly accept the protocol, so a frozen
             # legacy adapter cannot silently fall back to another connection.
             hosts = [word.split("=", 1)[1] if word.startswith("--host=") else
@@ -193,7 +173,9 @@ def dispatch(operation, argv, *, root=None, password_host=None, password=None):
                 raise DevtoolError("SSH password session requires its exact adapter destination")
             command.extend(("--ssh-auth", "password"))
         return subprocess.run(command, check=False, env=external_environment()).returncode
-    if password_host and not a.plan_only:
+    if password_host is not None and not a.plan_only:
+        if not password_host:
+            raise DevtoolError("Portable password SSH requires explicit --host")
         with password_session(password_host, password):
             return launch()
     return launch()

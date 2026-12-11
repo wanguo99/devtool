@@ -155,8 +155,12 @@ def run_step(step: Step, stream, redactor, log_limit, console=None, observer=Non
     if missing_tools:
         raise DevtoolError("missing transport tools: " + ", ".join(missing_tools))
     output = BoundedOutput(stream, redactor, log_limit, console, observer)
+    argv = step.argv
+    if step.target_kind == "ssh":
+        from ..runtime.ssh_session import native_argv
+        argv = native_argv(argv, env)
     with interruption_requests() as requests:
-        process = subprocess.Popen(step.argv, cwd=step.cwd, env=external_environment(env, executable=step.argv[0]),
+        process = subprocess.Popen(argv, cwd=step.cwd, env=external_environment(env, executable=step.argv[0]),
                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
         started = time.monotonic()
         settled = None

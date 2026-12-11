@@ -21,8 +21,7 @@ class SSHSessionTests(unittest.TestCase):
                          (['deploy','--host','user@host'], 'user@host', True, None))
         self.assertEqual(ssh.command_options(['deploy','--host=user@host','--ssh-auth=key']),
                          (['deploy','--host=user@host'], None, True, None))
-        for argv in (['deploy','--ssh-auth','password'],
-                     ['deploy','--host','user@host','--host','other@host','--ssh-auth=password'],
+        for argv in (['deploy','--host','user@host','--host','other@host','--ssh-auth=password'],
                      ['deploy','--host','-user@host','--ssh-auth=password'],
                      ['deploy','--host','user@host','--ssh-auth=secret']):
             with self.subTest(argv=argv), self.assertRaises(DevtoolError):
@@ -33,7 +32,7 @@ class SSHSessionTests(unittest.TestCase):
     def test_private_socket_binding_and_expiry(self):
         with tempfile.TemporaryDirectory(prefix='devtool-ssh-',dir='/tmp') as root:
             path=Path(root)/'control'
-            env={ssh.HOST_ENV:'user@host',ssh.SOCKET_ENV:str(path)}
+            env={ssh.HOST_ENV:'user@host',ssh.SOCKET_ENV:str(path),ssh.PORT_ENV:'22'}
             with socket.socket(socket.AF_UNIX) as server:
                 server.bind(str(path))
                 options=ssh.session_options('user@host',environment=env)
@@ -86,7 +85,7 @@ class SSHSessionTests(unittest.TestCase):
             for srv in sockets:srv.close()
 
     def test_forwarded_offline_plan_does_not_open_session(self):
-        plan=MagicMock();plan.public.return_value={}
+        plan=MagicMock();plan.public.return_value={};plan.ssh_targets=()
         with patch.object(application,'password_session') as auth, patch.object(application,'secret_values') as redactor, patch('builtins.print'):
             redactor.return_value.data.return_value={}
             self.assertEqual(application.finish_plan(plan,display=True,password_host='user@host'),0)
@@ -141,3 +140,31 @@ class SSHSessionTests(unittest.TestCase):
             with self.assertRaises(DevtoolError):ssh.command_options(['deploy','--host','user@host','--passwd-file',str(f),'--passwd','x'])
             f.chmod(0o600);f.write_text('line1\nline2\n')
             with self.assertRaises(DevtoolError):ssh.command_options(['deploy','--host','user@host','--passwd-file',str(f)])
+
+    def test_native_target_resolution_and_execution_only_socket(self):
+        from devtool_core.model import Plan
+        plan=MagicMock();plan.ssh_targets=(("user@host",2222),)
+        self.assertEqual(ssh.endpoint(plan,""),("user@host",2222))
+        with self.assertRaises(DevtoolError):ssh.endpoint(plan,"other@host")
+        plan.ssh_targets=(("user@host",22),("second@host",22))
+        with self.assertRaises(DevtoolError):ssh.endpoint(plan,"")
+        with tempfile.TemporaryDirectory(prefix='devtool-ssh-',dir='/tmp') as root, socket.socket(socket.AF_UNIX) as server:
+            path=Path(root)/'control';server.bind(str(path))
+            env={ssh.HOST_ENV:'user@host',ssh.SOCKET_ENV:str(path),ssh.PORT_ENV:'2222'}
+            original=('ssh','-o','BatchMode=yes','-p','2222','--','user@host','true')
+            executed=ssh.native_argv(original,env)
+            self.assertIn(str(path),executed);self.assertNotIn(str(path),original)
+            with self.assertRaises(DevtoolError):ssh.native_argv((*original[:6],'other@host','true'),env)
+
+    def test_native_configured_endpoint_without_host_option(self):
+        from contextlib import nullcontext
+        from devtool_core.config import read_project
+        from devtool_core.planning.planner import make_plan
+        with tempfile.TemporaryDirectory() as root:
+            p=Path(root)/'devtool.toml';p.write_text('schema = 1\n[project]\nname = "probe"\n[targets.remote]\nkind = "ssh"\nhost = "user@host"\nport = 2222\nworkdir = "/tmp/probe"\n[tasks.probe]\ntarget = "remote"\ncommands = [["true"]]\n')
+            project=read_project(p,root=Path(root));plan=make_plan(project,'probe')
+            self.assertEqual(plan.ssh_targets,(("user@host",2222),))
+            self.assertNotIn('ControlMaster',str(plan.public()))
+            with patch.object(application,'password_session',return_value=nullcontext()) as auth,patch.object(application,'execute',return_value=0):
+                self.assertEqual(application.main(['--project',root,'-c',str(p),'probe','--passwd','fixture']),0)
+                auth.assert_called_once_with('user@host','fixture',port=2222)

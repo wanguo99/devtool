@@ -224,6 +224,7 @@ class Plan:
     transfer_history: TransferHistory = field(default_factory=TransferHistory)
     config: Path | None = None
     effective_config: bytes | None = None
+    ssh_targets: tuple[tuple[str, int], ...] = ()
 
     def all_steps(self):
         return (*self.steps, *(step for steps in self.recovery_steps.values() for step in steps),

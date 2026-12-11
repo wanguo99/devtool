@@ -16,7 +16,7 @@ from ..execution.runner import execute
 from ..execution.preflight import inspect_plan
 from ..execution.state import StateStore, state_directory
 from ..execution.secrets import secret_values
-from ..runtime.ssh_session import command_options, password_session
+from ..runtime.ssh_session import command_options, password_session, endpoint
 from .arguments import ACTIONS, CORE_COMMANDS, command_index, selected_action, parser, overrides, forwarded_arguments, project_arguments
 
 
@@ -87,8 +87,9 @@ def finish_plan(plan, *, display=False, check=False, json_output=False, password
             status = 0 if not missing_paths and not missing_tools and all(item["cwd_exists"] and item["command_available"] and not item["missing_secret_references"] and not item["missing_tools"] for item in checks) else 1
         print(json.dumps(secret_values(plan).data(data), indent=2, ensure_ascii=False))
         return status
-    if password_host:
-        with password_session(password_host, password):
+    if password_host is not None:
+        host, port = endpoint(plan, password_host)
+        with password_session(host, password, port=port):
             return execute(plan, json_output=json_output)
     return execute(plan, json_output=json_output)
 
@@ -167,16 +168,16 @@ def main(argv=None):
                 return finish_plan(plan, display=planned or controls.dry_run,
                                    check=controls.check, json_output=controls.json,
                                    password_host=None if "--plan-only" in (*business, *forwarded) else password_host, password=password)
-        if auth_selected:
-            raise DevtoolError("--ssh-auth is for explicit remote adapter or forwarded task operations")
         args=parser(extra,preloaded.options if preloaded else {}, remote=action == "remote").parse_args(argv)
         if args.command == "remote":
             if forwarded:
                 raise DevtoolError("remote prepare does not accept forwarded arguments")
             from .remote import main as remote_main
-            return remote_main(args)
+            return remote_main(args, password_host=password_host, password=password)
         if forwarded and action in {"config", "init", "list", "validate", "history", "show"}:
             raise DevtoolError("arguments after -- are only for project tasks or exec")
+        if auth_selected and action in ("config", "init", "list", "validate", "history", "show", "exec"):
+            raise DevtoolError("SSH authentication options require a native SSH task or cooperating remote adapter")
         if args.command == "config":
             if args.file:
                 if args.menu or args.show or args.migrate:
@@ -237,7 +238,7 @@ def main(argv=None):
                     supplied.append(f"{option.parameter}={value}")
             plan = make_plan(project, requested, overrides(supplied), forwarded=forwarded)
         return finish_plan(plan, display=args.command == "plan" or args.dry_run,
-                           check=args.check, json_output=args.json)
+                           check=args.check, json_output=args.json, password_host=password_host, password=password)
     except KeyboardInterrupt:
         print("devtool: interrupted", file=sys.stderr)
         return 130

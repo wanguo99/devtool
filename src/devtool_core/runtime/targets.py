@@ -58,26 +58,29 @@ def resolve_target(target: Target, render, root: Path, prefix=DEFAULT_REMOTE_PRE
     return target
 
 
-def ssh_base(target: Target):
+def ssh_base(target: Target, *, session=True):
     if target.kind != "ssh" or not SSH_HOST.fullmatch(target.host) or not 1 <= target.port <= 65535:
         raise DevtoolError("invalid SSH target")
     cmd = ["ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=10", "-p", str(target.port)]
     if target.identity:
         cmd += ["-i", target.identity]
+    if session:
+        from .ssh_session import session_options
+        cmd += session_options(target.host, port=target.port)
     return cmd
 
 
-def ssh_command(target: Target, argv, *, cwd=None, env=None):
+def ssh_command(target: Target, argv, *, cwd=None, env=None, session=True):
     env = env or {}
     command = ["env", "--", *[f"{key}={value}" for key, value in sorted(env.items())], *argv]
     script = "cd " + shlex.quote(absolute_remote(cwd or target.workdir)) + " && exec " + shlex.join(command)
-    return (*ssh_base(target), "--", target.host, script)
+    return (*ssh_base(target,session=session), "--", target.host, script)
 
 
 def target_command(target: Target, argv, cwd, env):
     folder = remote_child(target.workdir, cwd, allow_root=True)
     if target.kind == "ssh":
-        return ssh_command(target, argv, cwd=folder, env=env)
+        return ssh_command(target, argv, cwd=folder, env=env, session=False)
     command = ["docker", "exec", "--workdir", folder]
     for key, value in sorted(env.items()):
         command += ["--env", f"{key}={value}"]

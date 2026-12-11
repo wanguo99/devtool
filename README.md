@@ -511,5 +511,9 @@ explicitly accept `--ssh-auth password` at portable adapter dispatch; historical
 adapters without this protocol are not silently used. A private mode-0700 Unix
 socket is scoped to the command and removed after exit/failure. Host-key
 verification stays enabled; a dead socket fails closed, not another login.
-This does not change configured native SSH targets yet or require a remote
-Devtool installation.
+Native SSH target tasks and the generic remote preparation/transfer runtime
+use the same controller-side session. A native task resolves its host and
+port from the selected configuration; a single password session is scoped
+to exactly one endpoint. Password authentication does not itself install
+Devtool on a remote host. Cross-version portable adapter migration is not
+provided: retire the old instance and install a newly sealed package.

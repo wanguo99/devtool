@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Add optional interactive password SSH sessions for cooperating remote adapters and forwarded tasks; no credential storage and no changes to offline plans or default key authentication.
+- Unify native SSH command/transfer/remote preparation with the same endpoint-bound session; remove dedicated cross-version peer-adapter migration dispatch.
 
 ## 0.14.3
 

@@ -43,28 +43,11 @@ class AdapterDispatch(unittest.TestCase):
             run.assert_not_called()
         self.assertFalse(self.cache.exists())
 
-    def test_explicit_dual_approval_migration(self):
-        peer=self.base/"old-adapter"
-        peer.write_bytes(b"historical")
-        peer_sha=hashlib.sha256(peer.read_bytes()).hexdigest()
-        argv=["--adapter",str(self.adapter),"--adapter-sha256",self.sha,
-              "--peer-adapter",str(peer),"--peer-adapter-sha256",peer_sha]
-        self.assertTrue(firmware.explicit("adapter-upgrade",argv))
-        with patch.object(firmware.subprocess,"run") as run:
-            run.return_value.returncode=0
-            self.assertEqual(firmware.dispatch("adapter-upgrade",argv,root=self.cache),0)
-            self.assertFalse(self.cache.exists())
-            self.assertIn(str(peer),run.call_args.args[0])
-            self.assertEqual(firmware.dispatch("adapter-upgrade",argv+["--apply"],root=self.cache),0)
-            self.assertTrue((self.cache/self.sha).is_file())
-            self.assertTrue((self.cache/peer_sha).is_file())
-        with patch.object(firmware.subprocess,"run") as run:
-            with self.assertRaisesRegex(DevtoolError,"distinct"):
-                firmware.dispatch("adapter-rollback",argv[:-1]+[self.sha],root=self.cache)
-            peer.write_bytes(b"tampered")
-            with self.assertRaisesRegex(DevtoolError,"SHA-256"):
-                firmware.dispatch("adapter-recover",argv,root=self.cache)
-            run.assert_not_called()
+    def test_cross_version_adapter_dispatch_removed(self):
+        for operation in ("adapter-upgrade", "adapter-rollback", "adapter-recover"):
+            self.assertFalse(firmware.explicit(operation,["--adapter-sha256",self.sha]))
+            with self.assertRaisesRegex(DevtoolError,"Unsupported firmware operation"):
+                firmware.dispatch(operation,["--adapter-sha256",self.sha],root=self.cache)
 
     def test_outside_path_and_symlink(self):
         for path in ("../adapter","/adapter"):

@@ -22,7 +22,7 @@ def add_parser(sub):
     p.add_argument("--dry-run", action="store_true", help="resolve the remote path without SSH or file changes")
 
 
-def main(args):
+def main(args, *, password_host=None, password=None):
     root = project_root(args.project)
     try:
         selection = find_config(args.project, config=args.config)
@@ -44,7 +44,14 @@ def main(args):
         result.update(status="planned", architecture=None, sha256=None)
     else:
         try:
-            result.update(prepare(root, target, shared, userdir, distribution, owner))
+            if password_host is not None:
+                from ..runtime.ssh_session import password_session
+                if password_host and password_host != target.host:
+                    raise DevtoolError("Password session destination differs from remote target")
+                with password_session(target.host, password, port=target.port):
+                    result.update(prepare(root, target, shared, userdir, distribution, owner))
+            else:
+                result.update(prepare(root, target, shared, userdir, distribution, owner))
         except subprocess.CalledProcessError as exc:
             print(f"devtool remote: preparation failed (exit {exc.returncode})", file=sys.stderr)
             return 255 if exc.returncode == 255 else 1

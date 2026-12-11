@@ -23,6 +23,7 @@ from . import external_environment
 HOST = re.compile(r"[A-Za-z0-9_.-]+@[A-Za-z0-9][A-Za-z0-9.-]*\Z")
 HOST_ENV = "DEVTOOL_SSH_SESSION_HOST"
 SOCKET_ENV = "DEVTOOL_SSH_SESSION_SOCKET"
+PORT_ENV = "DEVTOOL_SSH_SESSION_PORT"
 
 
 def valid_host(host):
@@ -55,10 +56,10 @@ def session_options(host, *, port=22, environment=None):
     another connection. ProxyCommand=false is only used on mux clients.
     """
     env = os.environ if environment is None else environment
-    bound, socket = env.get(HOST_ENV), env.get(SOCKET_ENV)
-    if bound is None and socket is None:
+    bound, socket, bound_port = env.get(HOST_ENV), env.get(SOCKET_ENV), env.get(PORT_ENV)
+    if bound is None and socket is None and bound_port is None:
         return []
-    if bound != valid_host(host) or not socket or port != 22:
+    if bound != valid_host(host) or not socket or bound_port != str(port):
         raise DevtoolError("SSH password session does not match the requested target")
     return ["-S", private_socket(socket), "-o", "ControlMaster=no", "-o", "ProxyCommand=false"]
 
@@ -124,9 +125,9 @@ def command_options(argv):
             hosts.append(clean[i + 1] if i + 1 < limit else "")
         elif arg.startswith("--host="):
             hosts.append(arg.split("=", 1)[1])
-    if len(hosts) != 1:
-        raise DevtoolError("Password SSH requires exactly one explicit --host")
-    return clean, valid_host(hosts[0]), True, password
+    if len(hosts) > 1:
+        raise DevtoolError("Password SSH accepts only one explicit --host")
+    return clean, valid_host(hosts[0]) if hosts else "", True, password
 
 
 # This static helper contains no credentials. OpenSSH captures its stdout in
@@ -135,10 +136,12 @@ ASKPASS = '#!/usr/bin/env python3\nimport os, socket, sys\nif os.environ.get("SS
 
 
 @contextmanager
-def password_session(host, password=None):
+def password_session(host, password=None, *, port=22):
     """Keep one OpenSSH master alive, interactive or one-shot local askpass."""
     valid_host(host)
-    if HOST_ENV in os.environ or SOCKET_ENV in os.environ:
+    if not 1 <= port <= 65535:
+        raise DevtoolError("Invalid SSH session port")
+    if any(k in os.environ for k in (HOST_ENV, SOCKET_ENV, PORT_ENV)):
         raise DevtoolError("Nested SSH password sessions are not supported")
     with ExitStack() as resources:
         if password is None:
@@ -177,7 +180,7 @@ def password_session(host, password=None):
                    "-o", "ConnectTimeout=10", "-o", "NumberOfPasswordPrompts=1",
                    "-o", "PreferredAuthentications=" + ("password,keyboard-interactive" if tty else "password"),
                    "-o", "PubkeyAuthentication=no", "-o", "ClearAllForwardings=yes",
-                   "-o", "ForwardAgent=no", "-o", "ForwardX11=no", "--", host]
+                   "-o", "ForwardAgent=no", "-o", "ForwardX11=no", "-p", str(port), "--", host]
         master = subprocess.Popen(command, stdin=tty if tty else subprocess.DEVNULL,
                                   stdout=tty, stderr=tty, env=env,
                                   start_new_session=tty is None)
@@ -207,10 +210,12 @@ def password_session(host, password=None):
                 listener.close()
             os.environ[HOST_ENV] = host
             os.environ[SOCKET_ENV] = socket
+            os.environ[PORT_ENV] = str(port)
             yield
         finally:
             os.environ.pop(HOST_ENV, None)
             os.environ.pop(SOCKET_ENV, None)
+            os.environ.pop(PORT_ENV, None)
             if master.poll() is None:
                 master.terminate()
                 try:
@@ -218,3 +223,30 @@ def password_session(host, password=None):
                 except subprocess.TimeoutExpired:
                     master.kill()
                     master.wait()
+
+
+def endpoint(plan, explicit_host):
+    """Resolve exactly one password destination from a reviewed native plan."""
+    targets = set(plan.ssh_targets)
+    if targets:
+        if len(targets) != 1:
+            raise DevtoolError("One password session may only address one SSH endpoint; execute targets separately")
+        host, port = next(iter(targets))
+        if explicit_host and explicit_host != host:
+            raise DevtoolError("Password session destination differs from the planned target")
+        return valid_host(host), port
+    if explicit_host:
+        return valid_host(explicit_host), 22
+    raise DevtoolError("Password SSH requires a resolved SSH target or an explicit --host")
+
+
+def native_argv(argv, environment):
+    """Add session options at execution only, leaving the recorded plan intact."""
+    if not any(k in environment for k in (HOST_ENV, SOCKET_ENV, PORT_ENV)):
+        return argv
+    if not argv or argv[0] != "ssh" or "--" not in argv or "-p" not in argv:
+        raise DevtoolError("Invalid native SSH execution plan")
+    sep = argv.index("--")
+    if sep + 1 >= len(argv):
+        raise DevtoolError("Invalid native SSH destination")
+    return (*argv[:sep], *session_options(argv[sep+1], port=int(argv[argv.index("-p")+1]), environment=environment), *argv[sep:])
