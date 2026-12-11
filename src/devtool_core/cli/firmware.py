@@ -23,7 +23,7 @@ from ..runtime import external_environment
 HASH = re.compile(r"[0-9a-f]{64}\Z")
 OPERATIONS = frozenset({
     "deploy", "update", "start", "stop", "status", "logs", "rollback",
-    "recover", "clean", "clean-images", "clean-cache", "cancel-transfer",
+    "recover", "clean", "clean-images", "clean-cache", "cancel-transfer", "restore-retired",
 })
 LIMIT = 16 * 1024 * 1024
 
