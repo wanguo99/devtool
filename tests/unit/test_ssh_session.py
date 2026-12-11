@@ -133,7 +133,9 @@ class SSHSessionTests(unittest.TestCase):
             clean,host,chosen,pw=ssh.command_options(['deploy','--host','user@host','--passwd-file',str(f)])
             self.assertEqual((clean,host,chosen,pw),(['deploy','--host','user@host'],'user@host',True,'fixture-secret'))
             f.chmod(0o644)
-            with self.assertRaisesRegex(DevtoolError,'owned only'):
+            self.assertEqual(ssh.read_password_file(f), 'fixture-secret')
+            f.chmod(0o666)
+            with self.assertRaisesRegex(DevtoolError,'not writable'):
                 ssh.read_password_file(f)
             f.chmod(0o400);link=f.with_name('link');link.symlink_to(f)
             with self.assertRaises(DevtoolError):ssh.read_password_file(link)
