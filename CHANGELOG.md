@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.14.2
+
+- Route an explicitly approved adapter restore-retired operation using the same portable dispatch.
+
 ## 0.14.1
 
 - Integrate explicitly SHA-256-pinned portable firmware adapter dispatch without loading project configuration for explicit firmware operations.
