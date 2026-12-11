@@ -70,8 +70,8 @@ def read_password_file(path):
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         with os.fdopen(fd, "rb") as stream:
             info = os.fstat(stream.fileno())
-            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
-                raise DevtoolError("Password file must be a regular file owned by the current user and not writable by group or others")
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o002:
+                raise DevtoolError("Password file must be a regular file owned by the current user and not writable by everyone")
             data = stream.read(4097)
     except OSError as exc:
         raise DevtoolError("Cannot read private password file") from exc

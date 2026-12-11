@@ -4,7 +4,7 @@
 
 - Add optional interactive password SSH sessions for cooperating remote adapters and forwarded tasks; no credential storage and no changes to offline plans or default key authentication.
 - Unify native SSH command/transfer/remote preparation with the same endpoint-bound session; remove dedicated cross-version peer-adapter migration dispatch.
-- Accept owner-controlled, non-group/world-writable password files from normal Git checkouts, retaining regular-file and no-symlink checks.
+- Accept owner-controlled, non-world-writable password files from normal Git checkouts, retaining regular-file and no-symlink checks.
 
 ## 0.14.3
 

@@ -134,6 +134,8 @@ class SSHSessionTests(unittest.TestCase):
             self.assertEqual((clean,host,chosen,pw),(['deploy','--host','user@host'],'user@host',True,'fixture-secret'))
             f.chmod(0o644)
             self.assertEqual(ssh.read_password_file(f), 'fixture-secret')
+            f.chmod(0o664)
+            self.assertEqual(ssh.read_password_file(f), 'fixture-secret')
             f.chmod(0o666)
             with self.assertRaisesRegex(DevtoolError,'not writable'):
                 ssh.read_password_file(f)
