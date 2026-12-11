@@ -69,7 +69,7 @@ class TransferHistoryTests(unittest.TestCase):
         disabled = self.plan(body, settings={'transfer_history': {'enabled': False}})
         self.assertEqual(plain.public(), disabled.public())
         self.assertEqual(disabled.transfer_history.max_records, 1000)
-        self.assertEqual(disabled.transfer_history.path, self.root / ".devtool/transfer-history.jsonl")
+        self.assertEqual(disabled.transfer_history.path, self.root / "output/state/transfer-history.jsonl")
         enabled = self.plan(body)
         self.assertEqual(enabled.public()["transfer_history"]["path"], str(self.journal))
         self.assertEqual(enabled.steps[0].transfer_info["direction"], "send")

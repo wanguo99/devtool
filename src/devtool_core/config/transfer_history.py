@@ -4,6 +4,7 @@ import sys
 
 from ..model import DevtoolError, TransferHistory, text
 from .schema import fields
+from ..runtime.output import output_root
 
 
 def parse_transfer_history(data, root: Path):
@@ -16,7 +17,7 @@ def parse_transfer_history(data, root: Path):
     if type(maximum) is not int or not 1 <= maximum <= sys.maxsize:
         raise DevtoolError("transfer_history.max_records must be a positive integer within the platform range")
     try:
-        path = Path(text(value.get("path", str(defaults.path)), "transfer_history.path")).expanduser()
+        path = Path(text(value.get("path", str(output_root(root) / "state" / "transfer-history.jsonl")), "transfer_history.path")).expanduser()
     except RuntimeError as exc:
         raise DevtoolError("transfer_history.path has an unknown home directory") from exc
     # Keep the final path component unresolved so the writer can reject symlinks.

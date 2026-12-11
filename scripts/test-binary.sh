@@ -296,7 +296,7 @@ for mode in ("pid", "group", "group-force"):
 PY
     )
 fi
-docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp -e DEVTOOL_STATE_HOME=/tmp/state \
+docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp -e DEVTOOL_STATE_HOME=/tmp/state -e DEVTOOL_OUTPUT_ROOT=/project/container-output -e DEVTOOL_OUTPUT_PROJECT_ROOT=/project \
     --mount "type=bind,source=$scratch,target=/project" --workdir /project debian:bullseye-slim sh -eu -c '
     if command -v python3 >/dev/null; then echo "Test image unexpectedly contains Python" >&2; exit 1; fi
     ./devtool --version
@@ -374,19 +374,19 @@ docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp -e DEVTOO
     ./devtool --project profile-demo -c configs/b.toml test
     test "$(cat profile-demo/selected)" = b
     ./devtool --project profile-demo config configs/b.toml
-    test "$(readlink profile-demo/devtool.toml)" = configs/b.toml
+    test "$(readlink profile-demo/output/.devtool.toml)" = ../configs/b.toml
     ./devtool --project profile-demo -c configs/a.toml test
     test "$(cat profile-demo/selected)" = a
-    test "$(readlink profile-demo/devtool.toml)" = configs/b.toml
+    test "$(readlink profile-demo/output/.devtool.toml)" = ../configs/b.toml
     ./devtool --project profile-demo test
     test "$(cat profile-demo/selected)" = b
     test ! -e profile-demo/configs/selected
     printf "2\n" | ./devtool --project local-profile-demo config --menu
-    test "$(readlink local-profile-demo/.devtool.toml)" = configs/b.toml
+    test "$(readlink local-profile-demo/output/.devtool.toml)" = ../configs/b.toml
     test ! -e local-profile-demo/devtool.toml
     ./devtool --project local-profile-demo config --show
     printf "0\n" | ./devtool --project local-profile-demo config --menu
-    test "$(readlink local-profile-demo/.devtool.toml)" = configs/b.toml
+    test "$(readlink local-profile-demo/output/.devtool.toml)" = ../configs/b.toml
     ./devtool --project local-profile-demo test
     test "$(cat local-profile-demo/selected)" = b
     echo "No-Python executable, remote preparation, module tasks, script argument forwarding, transfer history, nested frozen invocations and internal helpers: PASS"

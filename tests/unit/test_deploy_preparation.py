@@ -187,9 +187,9 @@ class DeployPreparationTests(unittest.TestCase):
         subprocess.run(["git", "-C", str(source), "remote", "add", "origin", "file:///does-not-exist"], check=True)
         (source / "input").write_text("local uncommitted edit")
         self.config.write_bytes(encode_document({"tasks": {"app": {"source": {"url": "file:///does-not-exist"},
-            "build_commands": [["cp", "source/app/input", "output"]]}}}))
+            "build_commands": [["cp", "source/app/input", "result.txt"]]}}}))
         with patch.dict(os.environ, {"GIT_ALLOW_PROTOCOL": "file"}):
             rc, out, err = self.call("build", "app")
         self.assertEqual(rc, 0, err)
-        self.assertEqual((self.root / "output").read_text(), "local uncommitted edit")
+        self.assertEqual((self.root / "result.txt").read_text(), "local uncommitted edit")
         self.assertIn(" M input", subprocess.check_output(["git", "-C", str(source), "status", "--short"], text=True))

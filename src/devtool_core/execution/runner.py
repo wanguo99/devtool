@@ -25,6 +25,13 @@ class UnknownOutcome(DevtoolError):
 def execute(plan: Plan, *, state_root: Path | None = None, log_limit=LOG_LIMIT, json_output=False) -> int:
     if log_limit < 0:
         raise DevtoolError("log limit must be nonnegative")
+    from ..runtime.output import prepare_output, output_environment, secure_child
+    # Explicit old state roots remain usable for existing automation. New
+    # operations use output/state and keep temporary files/logs in build.
+    legacy = state_root is not None or bool(os.environ.get('DEVTOOL_STATE_HOME'))
+    output = prepare_output(plan.root)
+    env = output_environment(plan.root)
+    tmp = secure_child(output / 'build' / 'cache' / 'tmp')
     store = StateStore(state_root or state_directory(plan.project, plan.root))
     redactor = secret_values(plan)
     # Resolve every explicit reference before any command can mutate the project.
@@ -32,6 +39,18 @@ def execute(plan: Plan, *, state_root: Path | None = None, log_limit=LOG_LIMIT, 
         resolve_environment(step)
     with store.acquire(plan.resources):
         directory, record = store.create(redactor.data(plan.public()))
+        if not legacy:
+            directory = secure_child(output / 'build' / 'logs' / store.root.name / record['id'])
+            record['log_directory'] = str(directory)
+            store.save(record)
+        if plan.effective_config is not None:
+            snapshot = directory / 'effective-config.toml'
+            fd = os.open(snapshot, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o400)
+            with os.fdopen(fd, 'wb') as stream:
+                stream.write(plan.effective_config)
+            env['DEVTOOL_EFFECTIVE_CONFIG'] = str(snapshot)
+        else:
+            env['DEVTOOL_EFFECTIVE_CONFIG'] = ''
         print(f"[devtool] operation {record['id']}", file=sys.stderr, flush=True)
         code = 0
         current = None
@@ -58,6 +77,8 @@ def execute(plan: Plan, *, state_root: Path | None = None, log_limit=LOG_LIMIT, 
             steps_by_task.setdefault(step.task, []).append(step)
         def logged(step,phase="command"):
             nonlocal current, capture, current_step, receipts
+            if step.target_kind != 'ssh':
+                step = replace(step, env={**step.env, **env, 'TMPDIR': str(tmp)})
             label=f"{len(record['steps'])+1:03d}-{step.task}-{phase}-{step.index}.log"
             current={"task":step.task,"index":step.index,"phase":phase,"status":"RUNNING","started_at":now(),"log":label}
             current_step = step

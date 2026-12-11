@@ -4,6 +4,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from pathlib import Path
+import os
+from ..runtime.output import output_root
 
 from ..model import DevtoolError, Project, identifier
 from .schema import fields
@@ -13,12 +15,12 @@ from ..profile import CONFIG, LOCAL_CONFIG, read_document
 
 
 def default_config_path(root: Path, *, new=LOCAL_CONFIG) -> Path:
-    """Prefer the local hidden selection; continue accepting legacy projects."""
-    for name in (LOCAL_CONFIG, CONFIG):
-        path = root / name
+    """Read new selection first; preserve old choices until explicit migration."""
+    selected = output_root(root) / LOCAL_CONFIG
+    for path in (selected, root / LOCAL_CONFIG, root / '.devtool.json', root / CONFIG):
         if path.exists() or path.is_symlink():
             return path
-    return root / new
+    return root / new if new == CONFIG else selected
 
 
 class ConfigNotFound(DevtoolError):
@@ -39,7 +41,9 @@ def project_root(project: str | Path | None = None, cwd: Path | None = None) -> 
         return root
     start = (cwd or Path.cwd()).resolve()
     for directory in (start, *start.parents):
-        candidate = default_config_path(directory)
+        candidate = directory / "output" / LOCAL_CONFIG
+        if not (candidate.exists() or candidate.is_symlink()):
+            candidate = next((directory / name for name in (LOCAL_CONFIG, ".devtool.json", CONFIG) if (directory / name).exists() or (directory / name).is_symlink()), candidate)
         # An explicit default link anchors the workspace even if its target is
         # missing. Never unexpectedly discover a different parent configuration.
         if candidate.exists() or candidate.is_symlink():
@@ -50,6 +54,9 @@ def project_root(project: str | Path | None = None, cwd: Path | None = None) -> 
 def config_path(root: Path, config: str | Path | None = None) -> Path:
     path = default_config_path(root) if config is None else root / Path(config).expanduser()
     if path.suffix.lower() != ".toml":
+        if config is None and path.name == ".devtool.json":
+            original = os.readlink(path) if path.is_symlink() else str(path)
+            raise DevtoolError(f"legacy JSON selection {path} -> {original}; explicitly select an existing TOML with devtool config FILE")
         raise DevtoolError("configuration must be a TOML file")
     return path
 

@@ -160,11 +160,16 @@ def main(argv=None):
             raise DevtoolError("arguments after -- are only for project tasks or exec")
         if args.command == "config":
             if args.file:
-                if args.menu or args.show:
+                if args.menu or args.show or args.migrate:
                     raise DevtoolError("config FILE cannot be combined with --menu or --show")
                 if args.config is not None:
                     raise DevtoolError("choose either -c for a temporary selection or config FILE for the default")
                 selection = select_default(args.project, args.file, allow_providers=args.allow_providers)
+            elif args.migrate:
+                if args.config is not None:
+                    raise DevtoolError("config --migrate cannot be combined with -c")
+                old = find_config(args.project)
+                selection = select_default(old.root, old.path, allow_providers=args.allow_providers)
             elif args.menu or (not args.show and args.config is None and sys.stdin.isatty()):
                 if args.config is not None:
                     raise DevtoolError("config --menu cannot be combined with -c")

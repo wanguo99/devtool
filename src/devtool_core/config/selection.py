@@ -9,23 +9,24 @@ from pathlib import Path
 from ..model import DevtoolError
 from .identity import default_config_path, find_config, project_root
 from .loader import read_project
+from ..runtime.output import prepare_output, output_root
 
 
 def select_default(project, filename, *, allow_providers=False):
     """Validate a configuration, then atomically publish the default link."""
     selection = find_config(project, config=filename)
     read_project(selection.path, root=selection.root, allow_providers=allow_providers)
-    default = default_config_path(selection.root)
-    # Selecting the currently active file is harmless, including a regular
-    # devtool.toml in a project with only one configuration.
-    if default.is_file() and default.resolve() == selection.path:
+    default = output_root(selection.root) / '.devtool.toml'
+    # A regular old configuration remains untouched; the new selection is a
+    # different file, and may explicitly select that regular TOML.
+    if default.is_file() and default.resolve() == selection.path and default.is_symlink():
         return selection
     if default.exists() and not default.is_symlink():
-        raise DevtoolError(
-            f"{default.name} is a regular file; move it to a named configuration before switching the default")
-    with tempfile.TemporaryDirectory(prefix=".devtool-config-", dir=selection.root) as temporary:
+        raise DevtoolError(f"{default} is a regular file; refusing to overwrite")
+    prepare_output(selection.root)
+    with tempfile.TemporaryDirectory(prefix=".devtool-config-", dir=default.parent) as temporary:
         link = Path(temporary) / default.name
-        link.symlink_to(os.path.relpath(selection.path, selection.root))
+        link.symlink_to(os.path.relpath(selection.path, default.parent))
         if default.exists() and not default.is_symlink():
             raise DevtoolError(f"{default.name} became a regular file; refusing to overwrite it")
         os.replace(link, default)
@@ -44,7 +45,7 @@ def configuration_choices(root):
             dirs[:] = sorted(d for d in dirs if not d.startswith(".") and not (Path(parent)/d).is_symlink())
             candidates.extend(Path(parent)/f for f in files if f.endswith(".toml"))
     default = default_config_path(root)
-    current = default.resolve() if default.is_file() else None
+    current = default.resolve() if default.suffix == ".toml" and default.is_file() else None
     if current is not None:
         candidates.append(current)
     result = set()
@@ -70,7 +71,7 @@ def select_interactive(project, *, allow_providers=False):
     if not choices:
         raise DevtoolError("no valid configurations found in the project root or configs/; use config FILE")
     default = default_config_path(root)
-    current = default.resolve() if default.is_file() else None
+    current = default.resolve() if default.suffix == ".toml" and default.is_file() else None
     print("Select project configuration (0 = cancel):", flush=True)
     for number, path in enumerate(choices, 1):
         marker = " * (current)" if path == current else ""

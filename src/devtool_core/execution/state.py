@@ -22,8 +22,9 @@ def now():
 
 
 def state_directory(project: str, root: Path) -> Path:
-    base = Path(os.environ.get("DEVTOOL_STATE_HOME") or
-                (Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "devtool")).expanduser()
+    from ..runtime.output import output_root
+    legacy = os.environ.get("DEVTOOL_STATE_HOME")
+    base = Path(legacy).expanduser() if legacy else output_root(root) / "state" / "devtool" / str(os.getuid())
     if not base.is_absolute():
         raise DevtoolError("DEVTOOL_STATE_HOME/XDG_STATE_HOME must be absolute")
     key = hashlib.sha256(os.fsencode(root.resolve())).hexdigest()[:16]

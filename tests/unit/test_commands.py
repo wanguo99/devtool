@@ -101,7 +101,7 @@ class Commands(unittest.TestCase):
             self.assertEqual(json.loads(out.getvalue())["root"], str(self.root))
 
     def test_config_command_selects_default_and_preserves_temporary_override(self):
-        self.config = self.root / ".devtool.toml"
+        self.config = self.root / "output/.devtool.toml"
         profiles = self.root / "configs"
         profiles.mkdir()
         first, second = profiles / "a.toml", profiles / "b.toml"
@@ -110,12 +110,12 @@ class Commands(unittest.TestCase):
         self.assertEqual(self.call("config", "configs/a.toml")[0], 0)
         self.assertTrue(self.config.is_symlink())
         self.assertFalse((self.root/"devtool.toml").exists())
-        self.assertEqual(self.config.readlink(), Path("configs/a.toml"))
+        self.assertEqual(self.config.readlink(), Path("../configs/a.toml"))
         self.assertEqual(self.call("config")[1].strip(), str(first))
         self.assertEqual(self.call("-c", "configs/b.toml", "config")[1].strip(), str(second))
         self.assertEqual(self.config.resolve(), first)
         self.assertEqual(self.call("config", "configs/b.toml")[0], 0)
-        self.assertEqual(self.config.readlink(), Path("configs/b.toml"))
+        self.assertEqual(self.config.readlink(), Path("../configs/b.toml"))
         code, out, err = self.call("plan", "test")
         self.assertEqual(code, 0, err)
         self.assertEqual(json.loads(out)["steps"][0]["argv"], ["echo", "b"])
@@ -138,7 +138,7 @@ class Commands(unittest.TestCase):
         (self.root/"source").mkdir()
         (self.root/"source/ignored.toml").write_text(first.read_text())
         (directory/"links").symlink_to(self.root/"source",target_is_directory=True)
-        hidden = self.root/".devtool.toml"
+        hidden = self.root/"output/.devtool.toml"
         with patch("sys.stdin",io.StringIO("90\nwrong\n2\n")):
             code,out,err=self.call("config","--menu")
         self.assertEqual(code,0,err)
@@ -170,7 +170,7 @@ class Commands(unittest.TestCase):
         self.assertNotEqual(self.call("config","--show")[0],0)
         with patch("sys.stdin",io.StringIO("1\n")):
             self.assertEqual(self.call("config","--menu")[0],0)
-        self.assertEqual(hidden.resolve(),self.config)
+        self.assertEqual((self.root/"output/.devtool.toml").resolve(),self.config)
         self.assertFalse(self.config.is_symlink())
 
     def test_config_never_overwrites_regular_configuration(self):
@@ -179,8 +179,8 @@ class Commands(unittest.TestCase):
         alternate = self.root / "alternate.toml"
         alternate.write_bytes(encode_document({"commands": {"test": ["false"]}}))
         code, _, error = self.call("config", "alternate.toml")
-        self.assertNotEqual(code, 0)
-        self.assertIn("regular file", error)
+        self.assertEqual(code, 0, error)
+        self.assertEqual((self.root/"output/.devtool.toml").resolve(), alternate)
         self.assertEqual(self.config.read_bytes(), original)
         self.assertFalse(self.config.is_symlink())
         self.assertEqual(self.call("config", "devtool.toml")[0], 0)
@@ -264,7 +264,7 @@ class Commands(unittest.TestCase):
         code, out, err = self.call('plan', 'doctor')
         self.assertEqual(code, 0, err)
         self.assertEqual(json.loads(out)['transfer_history'],
-                         {'enabled': True, 'path': str(self.root / '.devtool/transfer-history.jsonl'),
+                         {'enabled': True, 'path': str(self.root / 'output/state/transfer-history.jsonl'),
                           'max_records': 1000})
         self.assertFalse((self.root / '.devtool').exists())
         complete = tomllib.loads((base / 'examples/complete/devtool.toml').read_text())

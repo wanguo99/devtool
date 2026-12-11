@@ -10,7 +10,7 @@ devtool.toml                    This repository's own engineering tasks
 src/devtool_core/
   model.py                      Shared configuration and plan contracts
   cli/                          CLI syntax, command dispatch and internal helpers
-  config/                       JSON discovery, schema, options, task parsing
+  config/                       TOML discovery, schema, options, task parsing
   planning/                     Task dependency graph and parameter resolution
   execution/                    Plan orchestration, subprocesses, logs and state
   runtime/                      System-command environment, SSH/Docker adapters
@@ -36,7 +36,7 @@ dist/                           Generated wheel/executables (not source-controll
 | Area | Owns | Does not own |
 | --- | --- | --- |
 | `model.py` | Configuration/plan data contracts, shared validation primitives | IO, CLI, external processes |
-| `config/` | Select JSON and independently resolve the project root; validate identity, parameters, targets, commands, tasks; enable reviewed providers; assemble the task graph | Running commands or preparing releases |
+| `config/` | Select TOML and independently resolve the project root; validate identity, parameters, targets, commands, tasks; enable reviewed providers; assemble the task graph | Running commands or preparing releases |
 | `planning/` | Topological ordering, per-plan parameter resolution and template rendering, argument vectors, artifact paths, conditional steps | Command execution; SSH connections |
 | `execution/` | Preflight, task sequence, process groups, bounded redacted logs, resource locks, recovery, persisted outcomes, Compose release and cleanup transactions, optional transfer-history journal | Project deployment policy and transfer protocol implementations |
 | `runtime/` | Source/frozen helper commands, subprocess environment, SSH and Docker command adapters | Task graph, record lifecycle, archive formats |
@@ -107,3 +107,5 @@ From the repository root:
 ```
 
 Use the [three-project compatibility matrix](validation.md) for packaged-binary integration with existing application checkouts. It is read-only and does not deploy or replace their launchers.
+
+Local output path validation is shared by configuration selection and execution in `runtime/output.py`; this is the only runtime import for configuration. Resolution is read-only; execution and explicit selection record a workspace/user marker.

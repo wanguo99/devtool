@@ -335,3 +335,7 @@ Each downloadable task object generates grouped download/refresh operations. Ful
 ## Advanced workflows
 
 Projects can define native CLI option names via `[options]`, computed defaults via `derive`, conditional tasks/steps via `when`, independent step tables and explicit failure/cleanup commands. See [workflow reference](workflows.md).
+
+### Output location
+
+`DEVTOOL_OUTPUT_ROOT` defaults to `output` relative to the project. It may name a dedicated absolute directory. `config --migrate` preserves a valid legacy TOML link and writes the new selection. Explicit `-c` never modifies selection. Default transfer history is `output/state/transfer-history.jsonl` (an explicit `path` remains unchanged).

@@ -156,4 +156,4 @@ def make_plan(project: Project, requested: str, overrides: dict[str,str] | None=
     return Plan(project.name,project.root,requested,tuple(task.name for task in ordered),tuple(steps),parameters.used,
                 tuple(sorted(resources)),artifacts,required_paths=required_paths,verify_manifests=verify_manifests,
                 manifest_outputs=manifest_outputs,images=images,required_tools=required_tools,
-                recovery_steps=recovery_steps,cleanup_steps=cleanup_steps,transfer_history=project.transfer_history,config=project.config)
+                recovery_steps=recovery_steps,cleanup_steps=cleanup_steps,transfer_history=project.transfer_history,config=project.config,effective_config=project.effective_config)

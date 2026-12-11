@@ -25,7 +25,7 @@ class ArchitectureTests(unittest.TestCase):
             "artifacts": {"model", "runtime"},
             "delivery": {"model", "profile", "runtime", "artifacts"},
             "planning": {"model", "runtime", "delivery"},
-            "config": {"model", "profile", "planning", "sources"},
+            "config": {"model", "profile", "planning", "sources", "runtime"},
             "execution": {"model", "runtime", "artifacts"},
             "cli": {"model", "runtime", "config", "planning", "execution", "artifacts", "delivery", "sources"},
         }
@@ -48,6 +48,8 @@ class ArchitectureTests(unittest.TestCase):
                     dependency = name.split(".")[1]
                     with self.subTest(module=str(path.relative_to(PACKAGE)), dependency=name):
                         self.assertIn(dependency, allowed[area] | {area})
+                        if area == "config" and dependency == "runtime":
+                            self.assertEqual(name, "devtool_core.runtime.output")
 
     def test_local_plan_does_not_load_optional_adapters(self):
         with tempfile.TemporaryDirectory() as directory:

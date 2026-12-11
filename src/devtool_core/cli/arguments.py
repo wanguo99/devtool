@@ -85,6 +85,7 @@ def parser(extra_actions=(), options=(), *, remote=False):
     selection = sub.add_parser("config", help="show or select the default project configuration")
     selection.add_argument("file", nargs="?", help="TOML file to use as default (omit for interactive selection in a terminal)")
     mode = selection.add_mutually_exclusive_group()
+    mode.add_argument("--migrate", action="store_true", help="explicitly copy a valid legacy TOML choice into output without removing old link")
     mode.add_argument("--show", action="store_true", help="print the current configuration without selecting")
     mode.add_argument("--menu", action="store_true", help="show numbered selection even with redirected input")
     action_parsers(sub, extra_actions,options)

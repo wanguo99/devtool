@@ -165,6 +165,7 @@ class Project:
     disabled_tasks: tuple[str, ...] = ()
     config: Path | None = None
     prefixes: dict[str, str] = field(default_factory=dict)
+    effective_config: bytes | None = None
 
     @property
     def remote_workspace_prefix(self):
@@ -222,6 +223,7 @@ class Plan:
     cleanup_steps: dict[str, tuple[Step, ...]] = field(default_factory=dict)
     transfer_history: TransferHistory = field(default_factory=TransferHistory)
     config: Path | None = None
+    effective_config: bytes | None = None
 
     def all_steps(self):
         return (*self.steps, *(step for steps in self.recovery_steps.values() for step in steps),

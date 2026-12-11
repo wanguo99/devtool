@@ -8,7 +8,7 @@ Devtool simplifies development and operations by running project-defined command
 
 Use the architecture-appropriate Linux executable. Build it with `./scripts/build-binary.sh` (Docker), or `./devtool build binary` in this source checkout. The output is `dist/linux-$(uname -m)/devtool`; see [binary distribution](docs/binary.md). Copy this single file into any project. The executable contains its Python runtime; configured external commands still require their project tools.
 
-For source development the repository launcher requires Python 3.11+; no runtime third-party Python dependencies are needed. The executable discovers a local `.devtool.toml` selection or legacy `devtool.toml` in the current directory or an ancestor (hidden selection takes precedence). `--project DIR` selects the project root, and `-c FILE` / `--config FILE` selects a TOML file relative to that root (or an absolute file). Project configuration uses TOML.
+For source development the repository launcher requires Python 3.11+; no runtime third-party Python dependencies are needed. The executable discovers a local `output/.devtool.toml` selection or legacy `.devtool.toml` / `devtool.toml` in the current directory or an ancestor (hidden selection takes precedence). `--project DIR` selects the project root, and `-c FILE` / `--config FILE` selects a TOML file relative to that root (or an absolute file). Project configuration uses TOML.
 
 ## 2. Integrate Devtool into a project
 
@@ -40,6 +40,24 @@ Then check the result without running a build or deployment:
 
 `validate` checks the configuration and dependency graph; for configured build or deploy tasks, `--check` also checks local prerequisites. The minimal template validates immediately. An empty object has no configured tasks and does not validate. The sample script commands require the corresponding project scripts to exist. Alternatively, run `./devtool init` in a project without an existing config to generate a small active starter configuration.
 
+### Local output layout
+
+By default local selection, state and temporary work live under `output/`.
+`DEVTOOL_OUTPUT_ROOT=/absolute/dedicated/path` (or a project-relative directory)
+selects an independent output root; use separate roots for different users and
+checkouts. For discovery with a custom root specify `--project DIR`. Devtool
+validates the owner and workspace marker, never follows output symlinks, and
+never overwrites a regular configuration file. `config --migrate` explicitly
+copies a valid old TOML selection while preserving the old link. A legacy JSON
+link requires explicit selection of an existing TOML. Planning is read-only.
+Commands receive `DEVTOOL_OUTPUT_ROOT`, `DEVTOOL_BUILD_ROOT`,
+`DEVTOOL_TARGET_ROOT`, `DEVTOOL_IMAGE_ROOT`, `DEVTOOL_STATE_ROOT`; local
+scratch `TMPDIR` is under `output/build/cache/tmp`. Engine records are stored
+in `output/state/devtool/<uid>/<project-key>`, logs under `output/build/logs`.
+Explicit `DEVTOOL_STATE_HOME` remains a legacy override. Clearing build/cache
+and logs does not erase operation records or selected configuration. Projects
+that previously used a file named `output` must select a different output root.
+
 ### Multiple configurations in one source project
 
 One source checkout can support several product features or target variants. Keep each configuration in its own TOML file; the project directory and command working directories stay the same. For example:
@@ -47,7 +65,7 @@ One source checkout can support several product features or target variants. Kee
 ```text
 project/
   devtool
-  .devtool.toml -> configs/config-a.toml   # local selection, ignored by Git
+  output/.devtool.toml -> ../configs/config-a.toml   # local selection, ignored by Git
   configs/config-a.toml
   configs/config-b.toml
   scripts/

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.14.0
+
+- Introduce configurable project output roots, safe explicit selection migration, execution output environment and separate durable state and temporary logs. Retain explicit legacy state override and read-only plans.
+
 ## 0.13.1
 
 - Install an independently resolved TOML snapshot at both selected profile paths in a prepared workspace.
