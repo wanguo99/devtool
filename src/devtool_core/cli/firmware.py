@@ -18,6 +18,7 @@ import sys
 import tempfile
 
 from ..model import DevtoolError
+from ..runtime import external_environment
 
 HASH = re.compile(r"[0-9a-f]{64}\Z")
 OPERATIONS = frozenset({
@@ -159,7 +160,7 @@ def dispatch(operation, argv, *, root=None):
     if a.dry_run:arguments.append("--dry-run")
     # sys.executable is the frozen engine in binary installs, not Python.
     # Use the ordinary explicitly required Python interpreter.
-    return subprocess.run(["python3",str(path),"firmware",operation,*arguments],check=False).returncode
+    return subprocess.run(["python3",str(path),"firmware",operation,*arguments],check=False,env=external_environment()).returncode
 
 
 def main(operation, argv):
