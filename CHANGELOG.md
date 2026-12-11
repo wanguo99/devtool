@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.14.1
+
+- Integrate explicitly SHA-256-pinned portable firmware adapter dispatch without loading project configuration for explicit firmware operations.
+
 ## 0.14.0
 
 - Introduce configurable project output roots, safe explicit selection migration, execution output environment and separate durable state and temporary logs. Retain explicit legacy state override and read-only plans.

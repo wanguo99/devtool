@@ -473,3 +473,16 @@ Use the [existing-project compatibility matrix](docs/validation.md) to check cha
 - [Change history](CHANGELOG.md)
 
 Only execute configurations from projects you trust. Logs and history are private per-checkout operation records, not build artifacts. Do not pass credentials as command arguments; use the project's existing secret mechanism.
+
+### Portable firmware adapter dispatch (integration module)
+
+The optional generic firmware dispatcher consumes an independent adapter
+SHA-256 approval and a portable firmware directory (or an already cached
+adapter for lifecycle operations). It does not interpret application roles or
+perform deployment itself. Explicit dispatch is separate from ordinary
+configured tasks. The shared CLI registration is integrated with the output
+layout work; the handler is `devtool_core.cli.firmware.main(operation, argv)`.
+An adapter is invoked via the ordinary Python interpreter with
+`firmware OPERATION` and the explicit user arguments. The cache is private,
+content-addressed and reverified before use. Plan-only and dry-run never write
+the cache. A digest claimed only by the package is not trust.

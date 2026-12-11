@@ -109,3 +109,8 @@ From the repository root:
 Use the [three-project compatibility matrix](validation.md) for packaged-binary integration with existing application checkouts. It is read-only and does not deploy or replace their launchers.
 
 Local output path validation is shared by configuration selection and execution in `runtime/output.py`; this is the only runtime import for configuration. Resolution is read-only; execution and explicit selection record a workspace/user marker.
+The optional firmware dispatch module (`cli/firmware.py`) verifies a portable
+adapter against independently supplied SHA-256 and caches verified bytes
+privately. It does not implement product manifests, SSH policy, Compose
+topology, or lifecycle logic. The explicit adapter entry point is not consulted
+on ordinary configured task plans.
