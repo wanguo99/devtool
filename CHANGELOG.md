@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.14.3
+
+- Independently approve both portable adapters for explicit migration operations, retaining the ordinary configured task path.
+
 ## 0.14.2
 
 - Route an explicitly approved adapter restore-retired operation using the same portable dispatch.
