@@ -16,6 +16,7 @@ from ..execution.runner import execute
 from ..execution.preflight import inspect_plan
 from ..execution.state import StateStore, state_directory
 from ..execution.secrets import secret_values
+from ..runtime.ssh_session import command_options, password_session
 from .arguments import ACTIONS, CORE_COMMANDS, command_index, selected_action, parser, overrides, forwarded_arguments, project_arguments
 
 
@@ -72,7 +73,7 @@ def direct_plan(project, args):
                 transfer_history=project.transfer_history, config=project.config)
 
 
-def finish_plan(plan, *, display=False, check=False, json_output=False):
+def finish_plan(plan, *, display=False, check=False, json_output=False, password_host=None, password=None):
     if display or check:
         data = plan.public()
         status = 0
@@ -86,16 +87,27 @@ def finish_plan(plan, *, display=False, check=False, json_output=False):
             status = 0 if not missing_paths and not missing_tools and all(item["cwd_exists"] and item["command_available"] and not item["missing_secret_references"] and not item["missing_tools"] for item in checks) else 1
         print(json.dumps(secret_values(plan).data(data), indent=2, ensure_ascii=False))
         return status
+    if password_host:
+        with password_session(password_host, password):
+            return execute(plan, json_output=json_output)
     return execute(plan, json_output=json_output)
 
 
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
+    try:
+        argv, password_host, auth_selected, password = command_options(argv)
+    except DevtoolError as exc:
+        print(f"devtool: {exc}", file=sys.stderr)
+        return 2
     index=command_index(argv)
     if index < len(argv) and any(word.split('=',1)[0] in ('--adapter-sha256','--adapter') for word in argv[index+1:]):
         from .firmware import explicit, main as firmware_main
         if explicit(argv[index], argv[index+1:]):
-            return firmware_main(argv[index], argv[index+1:])
+            return firmware_main(argv[index], argv[index+1:], password_host=password_host, password=password)
+    if auth_selected and (index >= len(argv) or argv[index] in ("artifact", "_internal")):
+        print("devtool: --ssh-auth is for explicit remote adapter or forwarded task operations", file=sys.stderr)
+        return 2
     if index<len(argv) and argv[index]=="artifact":
         from .artifact import main as artifact_main
         global_parser = argparse.ArgumentParser(add_help=False)
@@ -153,7 +165,10 @@ def main(argv=None):
                 plan = make_plan(preloaded, requested, overrides(supplied),
                                  forwarded=(*business[int(selected is not None):], *forwarded))
                 return finish_plan(plan, display=planned or controls.dry_run,
-                                   check=controls.check, json_output=controls.json)
+                                   check=controls.check, json_output=controls.json,
+                                   password_host=None if "--plan-only" in (*business, *forwarded) else password_host, password=password)
+        if auth_selected:
+            raise DevtoolError("--ssh-auth is for explicit remote adapter or forwarded task operations")
         args=parser(extra,preloaded.options if preloaded else {}, remote=action == "remote").parse_args(argv)
         if args.command == "remote":
             if forwarded:

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Add optional interactive password SSH sessions for cooperating remote adapters and forwarded tasks; no credential storage and no changes to offline plans or default key authentication.
+
 ## 0.14.3
 
 - Independently approve both portable adapters for explicit migration operations, retaining the ordinary configured task path.

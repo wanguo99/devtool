@@ -19,6 +19,7 @@ import tempfile
 
 from ..model import DevtoolError
 from ..runtime import external_environment
+from ..runtime.ssh_session import HOST_ENV, SOCKET_ENV, password_session, session_options
 
 HASH = re.compile(r"[0-9a-f]{64}\Z")
 OPERATIONS = frozenset({
@@ -127,7 +128,7 @@ def cache_adapter(path, sha, *, root=None):
         tmp.unlink(missing_ok=True)
 
 
-def dispatch(operation, argv, *, root=None):
+def dispatch(operation, argv, *, root=None, password_host=None, password=None):
     if operation not in OPERATIONS:
         raise DevtoolError("Unsupported firmware operation")
     options=argparse.ArgumentParser(add_help=False,allow_abbrev=False)
@@ -180,12 +181,30 @@ def dispatch(operation, argv, *, root=None):
     if a.dry_run:arguments.append("--dry-run")
     # sys.executable is the frozen engine in binary installs, not Python.
     # Use the ordinary explicitly required Python interpreter.
-    return subprocess.run(["python3",str(path),"firmware",operation,*arguments],check=False,env=external_environment()).returncode
+    def launch():
+        command = ["python3", str(path), "firmware", operation, *arguments]
+        if not a.plan_only and (HOST_ENV in os.environ or SOCKET_ENV in os.environ):
+            # The adapter must explicitly accept the protocol, so a frozen
+            # legacy adapter cannot silently fall back to another connection.
+            hosts = [word.split("=", 1)[1] if word.startswith("--host=") else
+                     forwards[i + 1] if i + 1 < len(forwards) else ""
+                     for i, word in enumerate(forwards) if word == "--host" or word.startswith("--host=")]
+            if len(hosts) != 1 or not session_options(hosts[0]):
+                raise DevtoolError("SSH password session requires its exact adapter destination")
+            command.extend(("--ssh-auth", "password"))
+        return subprocess.run(command, check=False, env=external_environment()).returncode
+    if password_host and not a.plan_only:
+        with password_session(password_host, password):
+            return launch()
+    return launch()
 
 
-def main(operation, argv):
+def main(operation, argv, *, password_host=None, password=None):
     try:
-        return dispatch(operation,argv)
+        return dispatch(operation,argv,password_host=password_host,password=password)
+    except KeyboardInterrupt:
+        print("devtool: interrupted", file=sys.stderr)
+        return 130
     except (DevtoolError,OSError,ValueError,KeyError,TypeError) as exc:
         print("devtool:",exc,file=sys.stderr)
         return 2

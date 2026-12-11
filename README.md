@@ -486,3 +486,28 @@ An adapter is invoked via the ordinary Python interpreter with
 `firmware OPERATION` and the explicit user arguments. The cache is private,
 content-addressed and reverified before use. Plan-only and dry-run never write
 the cache. A digest claimed only by the package is not trust.
+
+### Interactive SSH authentication for cooperating remote adapters
+
+The existing key/agent authentication remains the default. For an explicitly
+selected adapter or forwarded remote task using `--host user@host`, append
+`--ssh-auth password` to open a single foreground OpenSSH master connection.
+OpenSSH prompts on the controlling terminal (including first-use host-key
+confirmation); verify the fingerprint independently. Alternatively, `--passwd
+'<password>'` or `--passwd='<password>'` selects one-shot non-interactive
+password authentication of a previously verified host. The literal CLI may
+be exposed in local process arguments and shell history: prefer the interactive
+form. The value is stripped before task planning/dispatch and delivered only
+to the local OpenSSH askpass pipe; never to child argv, logs, configuration,
+firmware, or a credential file. Read-only plans and `--plan-only` never
+open the password session. Remote dry-run/preflight operations that actually
+query the host can authenticate.
+
+Cooperating local adapters consume `runtime.ssh_session.session_options(host)`
+for both SSH and rsync, using the exact bound default-port target. They must
+explicitly accept `--ssh-auth password` at portable adapter dispatch; historical
+adapters without this protocol are not silently used. A private mode-0700 Unix
+socket is scoped to the command and removed after exit/failure. Host-key
+verification stays enabled; a dead socket fails closed, not another login.
+This does not change configured native SSH targets yet or require a remote
+Devtool installation.
