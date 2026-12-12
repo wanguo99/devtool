@@ -64,6 +64,15 @@ class Devices(unittest.TestCase):
             with self.assertRaises(DevtoolError):
                 read_project(self.project)
 
+    def test_cache_source_is_explicit_and_deploy_only(self):
+        flags = ("-c", "project.toml", "--device-config", "host.toml")
+        with patch("devtool_core.delivery.managed._call", side_effect=AssertionError("offline")):
+            self.invoke(*flags, "deploy", "--dry-run", "--cache-from", "/remote/previous")
+            for root in ("", "/", "relative", "/root/../other", "/a//b", "host:/remote"):
+                self.invoke(*flags, "deploy", "--dry-run", "--cache-from", root, fail=True)
+            for op in ("status", "update", "device-check"):
+                self.invoke(*flags, op, "--cache-from", "/remote/previous", fail=True)
+
     def test_unbound_managed_commands_never_fall_back(self):
         self.invoke("-c", "project.toml", "plan", "deploy", fail=True)
         self.invoke("-c", "project.toml", "plan", "deploy", "--device-config", "host.toml")

@@ -89,6 +89,8 @@ def main():
                 return worker.execute(copy.deepcopy(request))
 
         def copy_files(target, images, missing, key):
+            if Path(target.workdir) == root / "second":
+                assert missing == {}, "Identical retired content should skip the entire transfer"
             for digest, members in missing.items():
                 destination = Path(target.workdir) / "incoming" / key / digest[7:]
                 for member in members:
@@ -96,15 +98,16 @@ def main():
                     path.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copyfile(images[digest] / member, path)
 
-        def run(operation, **args):
+        def run(operation, *, second=False, **args):
             with patch.object(managed, "_call", local), patch.object(managed, "_send", copy_files):
-                return managed.run(operation, root=root / "instance", project=project, host="test@example.invalid",
-                                   **args)
+                return managed.run(operation, root=root / ("second" if second else "instance"),
+                                   project=project + ("second" if second else ""), host="test@example.invalid", **args)
 
-        def review(operation):
-            plan = run(operation)
+        def review(operation, *, second=False):
+            plan = run(operation, second=second)
             assert plan["mode"] == "preview"
-            return run(operation, apply=True, expected_revision=plan["revision"], plan_sha256=plan["plan_sha256"])
+            return run(operation, second=second, apply=True, expected_revision=plan["revision"],
+                       plan_sha256=plan["plan_sha256"])
 
         try:
             docker("build", "--network=none", "--pull=false", "--provenance=false", "--quiet",
@@ -181,6 +184,21 @@ def main():
                 assert worker.inspect("container", init) is None
                 assert worker.inspect("network", project + "_test") is None
                 assert all(worker.inspect("volume", project + "_" + v) for v in ("data", "config"))
+            else:
+                # Force a real import from the retired cache under another project.
+                source = root / "instance"
+                receipt = (source / "ledger.json").read_bytes()
+                assert worker.inspect("image", tag)["Config"]["Labels"].get(label) == token
+                docker("image", "rm", tag)
+                copied = run("deploy", second=True, cache_from=source, **candidate)
+                assert copied["observed_state"] == "READY" and copied["cache_from_bytes"] > 0
+                assert (source / "ledger.json").read_bytes() == receipt
+                assert run("stop", second=True)["observed_state"] == "STOPPED"
+                assert review("clean", second=True)["state"] == "RETIRED"
+                assert review("restore-retired")["observed_state"] == "READY"
+                assert run("stop")["observed_state"] == "STOPPED"
+                assert review("clean")["state"] == "RETIRED"
+                print("Retired cache imported with no transfer. Original instance restored.")
             print("Managed Compose isolated lifecycle passed")
         finally:
             for container_name in (name, init):

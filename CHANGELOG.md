@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.15.5
+
+- Add optional `deploy --cache-from REMOTE_ROOT` for managed installations. A new transfer may copy matching OCI content from a retired project on the same host and account. The destination verifies and owns its copies, and can resume independently.
+
 ## 0.15.4
 
 - Recognize Docker's distinct missing network, volume, container and image responses. Other inspection errors still block deployment.

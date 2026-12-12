@@ -115,13 +115,54 @@ accounts can invalidate ownership checks. Unknown resources are never
 adopted. No global prune or automatic retries run. Existing deployments
 under a different protocol require their original approved tooling.
 
+## Reuse a retired instance's OCI cache
+
+When installing a different managed project on the same SSH endpoint,
+name one retired instance explicitly. Supply its absolute instance root.
+The worker finds the private cache below that root.
+
+```sh
+./devtool -c project.toml deploy --device-config host.toml \
+  --cache-from /srv/previous-instance --request-id install-2
+```
+
+This option is specific to managed `deploy`. All normal package approval,
+device, grant, capacity and activation checks apply. Offline plans only
+check path syntax. A probe never copies files. Without this option the
+worker never searches for other projects.
+
+The source and destination must have separate roots and project names.
+Use a trusted login account. Processes running as that account share its
+permissions. The worker requires a private source directory, ledger and
+cache owned by the target user. The ledger must describe that root in
+`RETIRED` state without outstanding work. Only single-link regular files
+named by the retirement receipt and needed by the approved image inventory
+are eligible. Missing entries use the ordinary transfer. An unsafe file or
+an incorrect length or SHA-256 blocks preparation. The source stays read-only.
+
+The worker reserves the transfer, copies and verifies entries into the
+destination's independent cache, then saves the reduced transfer list
+before rsync. Budget for the full local cache and import space. The
+activation receipt reports `cache_from_bytes` for the saved copies and
+`rsync_bytes` for the transport. A cache hit still requires image import
+when the approved tag is absent.
+
+After an interruption, inspect `status`. Once the original process and
+transfer have stopped, resume the same request with identical deployment
+inputs or review `cancel-transfer`. A reserved transfer uses its recorded
+list without reopening the source. An interruption during local copying
+can leave the full list reserved. Cleanup and restoration remain local to
+each instance.
+
 
 ## Isolated integration test
 
 Run `PYTHONPATH=src python3 -B tests/integration/managed_compose.py --run`
 on a dedicated Docker host with a static C compiler. The test builds a unique
 scratch image, saves it, removes its own tag, imports it through the worker
-and verifies the lifecycle through retirement and restoration. The container
+and verifies the lifecycle through retirement and restoration. By default it
+also imports the image into a second project entirely from the retired cache
+and restores the original instance. The container
 uses isolated networking without bind mounts. Only objects with the generated
 fixture label are eligible for final cleanup. The test uses local request and
 file delivery in place of SSH and rsync.

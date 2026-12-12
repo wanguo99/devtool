@@ -47,12 +47,13 @@ def secure(folder):
             "Private directory required")
 
 
-def publish(file, data):
+@contextlib.contextmanager
+def atomic_output(file):
     secure(file.parent)
     fd, name = tempfile.mkstemp(dir=file.parent)
     try:
         with os.fdopen(fd, "wb") as stream:
-            stream.write(data)
+            yield stream
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(name, file)
@@ -63,6 +64,11 @@ def publish(file, data):
             os.close(handle)
     finally:
         Path(name).unlink(missing_ok=True)
+
+
+def publish(file, data):
+    with atomic_output(file) as stream:
+        stream.write(data)
 
 
 def checksum(path):
@@ -500,6 +506,82 @@ def cached_files(root, images):
     return missing, size
 
 
+def valid_cache_root(value):
+    return (isinstance(value, str) and re.fullmatch(r"/[a-zA-Z0-9_./-]+", value)
+            and value == str(Path(value)) and ".." not in Path(value).parts and not value.startswith("//"))
+
+
+@contextlib.contextmanager
+def source_file(directory, name, *, private=False):
+    try:
+        info = os.stat(name, dir_fd=directory, follow_symlinks=False)
+    except FileNotFoundError:
+        # An image already imported at the source might have no cached bytes.
+        require(not private, "Missing retired ledger")
+        yield None
+        return
+    require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_uid == os.getuid()
+            and not info.st_mode & (0o077 if private else 0o022), "Unsafe cache source file")
+    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+    with os.fdopen(fd, "rb") as stream:
+        require(os.path.samestat(info, os.fstat(fd)), "Cache source changed")
+        yield stream
+
+
+@contextlib.contextmanager
+def retired_cache(value, root, project):
+    """Open only the retired ledger and its private cache under the target-user lock."""
+    source = Path(value)
+    require(not source.is_relative_to(root) and not root.is_relative_to(source)
+            and source.resolve() == source, "Cache source must be an independent instance")
+    with contextlib.ExitStack() as stack:
+        def directory(name, parent=None):
+            fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+            stack.callback(os.close, fd)
+            info = os.fstat(fd)
+            require(info.st_uid == os.getuid() and not info.st_mode & 0o077, "Private cache source required")
+            return fd
+
+        try:
+            base = directory(source)
+            with source_file(base, "ledger.json", private=True) as stream:
+                doc = json.load(stream)
+            require(doc["schema"] == 1 and doc["root"] == value and doc["project"] != project
+                    and re.fullmatch(r"[a-z0-9][a-z0-9_-]*", doc["project"])
+                    and re.fullmatch(r"[0-9a-f]{32}", doc["owner"]) and doc["state"] == "RETIRED"
+                    and all(doc.get(k) is None for k in ("current", "staged", "pending", "transfer", "failed")),
+                    "Expected an idle retired cache source")
+            blobs = doc["retired"]["blobs"]
+            require(all(isinstance(group, list) and all(SHA.fullmatch(sha) for sha in group)
+                        for group in blobs.values()), "Invalid retired image inventory")
+            cache = directory("cache", base)
+        except (OSError, ValueError, KeyError, AttributeError, TypeError):
+            raise Rejected("Invalid retired cache source") from None
+        yield cache, {sha for group in blobs.values() for sha in group}
+
+
+def seed_cache(root, source, archives, missing):
+    """Publish independent files. An interruption leaves the full transfer reserved."""
+    directory, allowed = source
+    remaining, reused = {}, 0
+    for key, paths in missing.items():
+        for path in paths:
+            sha, size = archives[key]["entries"][path]
+            with source_file(directory, sha) if sha in allowed else contextlib.nullcontext() as stream:
+                if stream is None:
+                    remaining.setdefault(key, []).append(path)
+                    continue
+                require(os.fstat(stream.fileno()).st_size == size, "Cache source size differs")
+                with atomic_output(root / "cache" / sha) as output:
+                    digest = hashlib.sha256()
+                    while piece := stream.read(1024 * 1024):
+                        digest.update(piece)
+                        output.write(piece)
+                    require(output.tell() == size and digest.hexdigest() == sha, "Cache source digest differs")
+                reused += size
+    return remaining, reused
+
+
 def promote(root, request_id, archives, missing):
     for key, paths in missing.items():
         for path in paths:
@@ -700,14 +782,20 @@ class Transaction:
         if request["phase"] == "probe":
             return result
         if request["phase"] == "prepare":
-            if not reserved:
-                require(not (self.root / "incoming" / key).exists(), "Previously reserved request")
+            source = request.get("cache_from") if not reserved else None
+            with retired_cache(source, self.root, self.project) if source else contextlib.nullcontext() as donor:
+                if not reserved:
+                    require(not (self.root / "incoming" / key).exists(), "Previously reserved request")
+                    reserved = dict(request_id=key, revision=self.rev, signature=signature, missing=missing)
+                    self.write(transfer=reserved)
                 for path in ("cache", "incoming/" + key):
                     secure(self.root / path)
-                for name in missing:
+                if donor:
+                    remaining, reused = seed_cache(self.root, donor, archives, missing)
+                    reserved = dict(reserved, missing=remaining, cache_from_bytes=reused)
+                    self.write(transfer=reserved)
+                for name in reserved["missing"]:
                     secure(self.root / "incoming" / key / name[7:])
-                reserved = dict(request_id=key, revision=self.rev, signature=signature, missing=missing)
-                self.write(transfer=reserved)
             return {**result, "missing": reserved["missing"]}
         require(request["phase"] == "activate" and reserved, "Expected matching transfer")
         promote(self.root, key, archives, reserved["missing"])
@@ -751,7 +839,10 @@ class Transaction:
         else:
             status, changes = "STAGED", dict(staged=record)
         self.state.setdefault("completed", {})[key] = signature
-        return {**self.finish(status, **changes), "capacity": measured, "request_id": key, "unchanged": status == "STOPPED"}
+        receipt = self.finish(status, **changes)
+        if "cache_from_bytes" in reserved:
+            receipt["cache_from_bytes"] = reserved["cache_from_bytes"]
+        return {**receipt, "capacity": measured, "request_id": key, "unchanged": status == "STOPPED"}
 
     def install_bindings(self, spec, objects):
         # An explicit null denotes a planned volume not created before the failure.
@@ -956,6 +1047,9 @@ def execute(request):
     project = request["project"]
     require(re.fullmatch("[a-z0-9][a-z0-9_-]*", project), "Invalid project")
     require(root.is_absolute() and root.resolve() == root and root != Path("/"), "Unsafe instance root")
+    if "cache_from" in request:
+        require(request["operation"] == "deploy" and valid_cache_root(request["cache_from"]),
+                "Invalid deployment cache source")
     require(not request["apply"] or request["operation"] in REVIEW and not request["dry_run"], "Invalid apply")
     # Serialize reservations and resource inspection across controllers for this user.
     with contextlib.ExitStack() as stack:
@@ -977,8 +1071,6 @@ def execute(request):
             require(not root.exists() or not any(root.iterdir()), "Unknown instance directory")
             state = dict(project=project, root=str(root), revision="absent", state="EMPTY",
                          owner=uuid.uuid4().hex, schema=1)
-            if request["operation"] == "deploy" and request.get("phase") == "prepare":
-                secure(root)
         return Transaction(root, project, state).action(request)
 
 

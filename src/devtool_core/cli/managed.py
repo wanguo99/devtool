@@ -28,6 +28,8 @@ def add_options(parser):
         parser.add_argument("--" + flag)
     for flag in ("plan-only", "allow-test-only", "apply"):
         parser.add_argument("--" + flag, action="store_true")
+    parser.add_argument("--cache-from", metavar="REMOTE_ROOT",
+                        help="reuse matching OCI entries from a retired instance on the deploy target")
     parser.add_argument("--tail", type=int)
     parser.add_argument("--grant", action="append", default=[])
     parser.add_argument("--ssh-auth", choices=("key", "password"))
@@ -160,6 +162,8 @@ def operate(args, root, declaration, device, profiles):
             if result.returncode or json.loads(result.stdout)["manifest_sha256"] != args.expected_root:
                 raise DevtoolError("could not protect the approved release")
         call = dict(spec=spec, images=images, files=private if operation == "deploy" else None)
+        if args.cache_from is not None:
+            call["cache_from"] = args.cache_from
     elif operation not in LEDGER or args.action or any((args.build_id, args.image, args.verifier, args.expected_root,
             args.verifier_sha256, (args.request_id and operation != "cancel-transfer"), args.allow_test_only, args.existing, args.existing_root, args.plan_only)):
         raise DevtoolError("unsupported operation or delivery options on a ledger action")

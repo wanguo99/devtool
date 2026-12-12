@@ -267,6 +267,103 @@ class ManagedTests(unittest.TestCase):
         self.apply("clean-cache")
         self.assertEqual((self.root / "cache" / sha).read_bytes(), contents)
 
+    def retired_source(self, contents=b"shared"):
+        self.daemon.objects["image"].pop("v1")
+        source = self.root.parent / "retired"
+        source.mkdir(mode=0o700)
+        cache = source / "cache"
+        cache.mkdir(mode=0o700)
+        sha = hashlib.sha256(contents).hexdigest()
+        self.archives[IMAGE]["entries"] = {"blobs/sha256/" + sha: [sha, len(contents)]}
+        blob = cache / sha
+        blob.write_bytes(contents)
+        blob.chmod(0o644)
+        ledger = dict(schema=1, project="previous", root=str(source), owner="f" * 32, state="RETIRED",
+                      retired={"blobs": {IMAGE: [sha]}})
+        target.publish(source / "ledger.json", json.dumps(ledger).encode())
+        return source, blob
+
+    def test_retired_cache_only_sends_unmatched_entries_and_resumes_without_source(self):
+        source, blob = self.retired_source()
+        ledger = (source / "ledger.json").read_bytes()
+        other = b"not in retirement receipt"
+        sha = hashlib.sha256(other).hexdigest()
+        (source / "cache" / sha).write_bytes(other)
+        self.archives[IMAGE]["entries"]["manifest.json"] = [sha, len(other)]
+        options = dict(request_id="reuse", cache_from=source)
+        self.deploy(dry_run=True, **options)
+        self.assertFalse(self.root.exists())
+        with patch.object(managed, "_send", side_effect=DevtoolError("interrupted")) as send:
+            with self.assertRaises(DevtoolError):
+                self.deploy(**options)
+        self.assertEqual(send.call_args.args[2], {IMAGE: ["manifest.json"]})
+        self.assertEqual((source / "ledger.json").read_bytes(), ledger)
+        duplicate = self.root / "cache" / blob.name
+        self.assertFalse(blob.samefile(duplicate))
+        self.assertEqual(duplicate.read_bytes(), blob.read_bytes())
+        source.rename(source.with_name("moved"))
+
+        def transfer(client, images, missing, key):
+            self.assertEqual(missing, {IMAGE: ["manifest.json"]})
+            (self.root / "incoming" / key / IMAGE[7:] / "manifest.json").write_bytes(other)
+            return {"sent": 70, "received": 19}
+
+        def load(*args):
+            self.daemon.objects["image"]["v1"] = {"Id": IMAGE}
+            return IMAGE
+
+        with patch.object(managed, "_send", transfer), patch.object(target, "load", load):
+            result = self.deploy(**options)
+        self.assertEqual(result["state"], "READY")
+        self.assertEqual(result["cache_from_bytes"], len(b"shared"))
+        self.assertEqual(result["rsync_bytes"], {"sent": 70, "received": 19})
+        self.assertEqual((self.root / "cache" / sha).read_bytes(), other)
+
+    def test_retired_cache_rejects_invalid_sources_before_reserving(self):
+        source, _ = self.retired_source()
+        link = source.with_name("link")
+        link.symlink_to(source)
+        for path in (link, self.root.parent, self.root, self.root / "sub", source / "absent"):
+            with self.subTest(path=path), self.assertRaises(target.Rejected):
+                self.deploy(cache_from=path)
+        ledger = source / "ledger.json"
+        doc = json.loads(ledger.read_bytes())
+        for change in ({"state": "READY"}, {"pending": {}}, {"transfer": {"request_id": "other"}},
+                       {"project": APP}, {"root": "/other"}, {"owner": ""}, {"retired": {}}):
+            ledger.write_text(json.dumps({**doc, **change}))
+            with self.subTest(change=change), self.assertRaises(target.Rejected):
+                self.deploy(cache_from=source)
+        ledger.write_text(json.dumps(doc))
+        source.chmod(0o755)
+        with self.assertRaises(target.Rejected):
+            self.deploy(cache_from=source)
+        self.assertFalse(self.root.exists())
+
+    def test_retired_cache_rejects_corrupt_and_unsafe_files_without_publishing(self):
+        source, blob = self.retired_source()
+        original = blob.with_name("original")
+        blob.rename(original)
+        for key, create in (
+            ("link", lambda: blob.symlink_to(original)),
+            ("hardlink", lambda: blob.hardlink_to(original)),
+            ("pipe", lambda: os.mkfifo(blob)),
+            ("digest", lambda: blob.write_bytes(b"tamper")),
+            ("size", lambda: blob.write_bytes(b"short")),
+        ):
+            create()
+            if key in ("size", "digest"):
+                blob.chmod(0o600)
+            with self.subTest(key=key), self.assertRaises(target.Rejected):
+                self.deploy(cache_from=source, request_id=key)
+            self.assertEqual(list((self.root / "cache").iterdir()), [])
+            self.assertEqual(self.call("status")["transfer"], key)
+            self.apply("cancel-transfer", request_id=key)
+            blob.unlink()
+        with patch.object(managed, "_send", side_effect=DevtoolError("missing")) as send:
+            with self.assertRaises(DevtoolError):
+                self.deploy(cache_from=source)
+            self.assertEqual(send.call_args.args[2], {IMAGE: ["blobs/sha256/" + blob.name]})
+
     def test_private_paths_and_preflight(self):
         for field in ({"network_mode": "host"}, {"volumes": ["./data/../dir:/etc:rw"]},
                       {"volumes": ["./secrets/key:/secret:rw"]}, {"build": "."}):

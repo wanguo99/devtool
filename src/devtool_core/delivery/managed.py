@@ -14,7 +14,7 @@ import uuid
 from ..model import DevtoolError, Target
 from ..runtime import external_environment
 from ..runtime.targets import absolute_remote, ssh_base
-from .managed_target import digest
+from .managed_target import digest, valid_cache_root
 from .oci_layout import read_json, verify_docker_manifest
 from .rsync import rsync_options
 
@@ -117,7 +117,7 @@ def _send(target, images, missing, request_id):
 
 def run(operation, *, host, root, project, spec=None, images=None, files=None, port=22,
         expected_revision=None, request_id=None, apply=False, plan_sha256=None,
-        grants=(), service=None, tail=100, dry_run=False):
+        grants=(), service=None, tail=100, dry_run=False, cache_from=None):
     """Use only after verifying the release root and all project bindings."""
     target = Target("managed", "ssh", absolute_remote(str(root)), host=host, port=port)
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", project) or not re.fullmatch(r"/[a-zA-Z0-9_./-]+", target.workdir):
@@ -125,6 +125,10 @@ def run(operation, *, host, root, project, spec=None, images=None, files=None, p
     request = dict(operation=operation, root=target.workdir, project=project, expected_revision=expected_revision,
                    grants=list(grants), apply=apply, plan_sha256=plan_sha256, service=service, tail=tail,
                    dry_run=dry_run, request_id=request_id)
+    if cache_from is not None:
+        if operation != "deploy" or not valid_cache_root(str(cache_from)):
+            raise DevtoolError("Invalid deployment cache source")
+        request["cache_from"] = str(cache_from)
     if operation not in ("deploy", "update"):
         if any(v is not None for v in (spec, images, files)):
             raise DevtoolError("Existing instances use their recorded configuration")

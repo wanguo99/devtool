@@ -50,6 +50,10 @@ def main(argv):
     ledger = any((args.apply, args.plan_sha256, args.request_id, args.expected_revision,
                   args.instance_root, args.instance_project, args.service, args.tail is not None))
     offline = args.operation in {"device-check", "device-export", "plan"} or args.dry_run or args.plan_only
+    if args.cache_from is not None:
+        from ..delivery.managed_target import valid_cache_root
+        if args.operation != "deploy" or not valid_cache_root(args.cache_from):
+            raise DevtoolError("--cache-from requires deploy and a canonical absolute remote root")
     if offline and (auth or ledger):
         raise DevtoolError("offline checks take no authentication, authorization or transaction options")
     if args.plan_only and (args.dry_run or args.operation not in {"deploy", "update"}):
