@@ -2,6 +2,7 @@
 
 ## Next release
 
+- Share ordered dependency traversal with profile consumers. Each module visits a common transitive source once.
 - Allow modules to declare required Git dependencies and bind a build argument to a downloaded image digest. Report missing dependencies before a checkout or command runs.
 - Reject unused command parts declared in the selected TOML profile and suggest nearby names. Shared base profiles can still supply optional arguments for other variants.
 - Add `fixed = true` to protect a parameter's configured default from command-line overrides.

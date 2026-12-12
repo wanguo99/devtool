@@ -4,6 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from ..model import DevtoolError, identifier, strings, text
+from ..profile import source_order
 from .schema import fields, mapping
 from .tasks import environment, TASK_FIELDS
 
@@ -155,22 +156,21 @@ def expand_module_tasks(data: dict) -> tuple[dict, dict, tuple[str, ...]]:
     # Dependencies refer only to other enabled downloadable tasks. Expand
     # transitively so shared source chains are selected once for each group.
     by_name = {name: refs for name, _, _, refs in references}
-    def collect(name, chain=()):
-        if name in chain:
-            raise DevtoolError("cyclic source dependencies: " + " -> ".join((*chain, name)))
-        closure = []
+
+    def dependencies(name):
         for ref in by_name[name]:
             if ref in disabled:
                 raise DevtoolError(f"task {name!r} requires disabled source task {ref!r}")
             if ref not in sources:
                 raise DevtoolError(f"task {name!r} references unknown downloadable task {ref!r}")
-            closure.append(ref)
             if ref != name:
-                closure.extend(collect(ref, (*chain, name)))
-        return list(dict.fromkeys(closure))
+                yield ref
 
     for name, included, groups, refs in references:
-        for ref in collect(name):
+        for ref in source_order(name, dependencies):
+            # A local-only module may refer to other downloadable tasks.
+            if ref == name and name not in sources:
+                continue
             identifier(ref, "module source reference")
             if ref not in sources:
                 raise DevtoolError(f"module {name!r} references unknown source {ref!r}")

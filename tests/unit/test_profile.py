@@ -9,7 +9,7 @@ from devtool_core.delivery.bootstrap import bundle, decode_bundle, digest
 from devtool_core.model import DevtoolError
 from devtool_core import __version__
 from devtool_core.planning.planner import make_plan
-from devtool_core.profile import encode_document, profile_digest, read_profile
+from devtool_core.profile import encode_document, profile_digest, read_profile, source_order
 
 
 class Profiles(unittest.TestCase):
@@ -74,6 +74,19 @@ class Profiles(unittest.TestCase):
             self.selected.write_text('include = "../base.toml"\n' + overlay + '\n')
             with self.subTest(overlay=overlay), self.assertRaisesRegex(DevtoolError, "variant.toml.*tasks.app.*" + error):
                 read_project(self.selected, root=self.root)
+
+    def test_source_order_allows_shared_dependencies_and_rejects_back_edges(self):
+        graph = {"consumer": ["left", "right"], "left": ["shared"], "right": ["shared"], "shared": []}
+        seen = []
+        def dependencies(key):
+            seen.append(key)
+            return graph[key]
+
+        self.assertEqual(list(source_order("consumer", dependencies)), ["consumer", "left", "shared", "right"])
+        self.assertEqual(seen, ["consumer", "left", "shared", "right"])
+        graph["shared"] = ["left"]
+        with self.assertRaisesRegex(DevtoolError, "consumer -> left -> shared -> left"):
+            list(source_order("consumer", dependencies))
 
     def test_overlay_keeps_source_and_execution_order(self):
         profile = read_profile(self.selected, root=self.root)

@@ -147,6 +147,25 @@ def _source_tests(task, source_path, label):
     task["test_commands"] = resolved
 
 
+def source_order(name, dependencies):
+    """Yield each source once in declared depth-first order, including the root."""
+    seen, stack = set(), []
+
+    def visit(key):
+        if key in stack:
+            raise DevtoolError("cyclic source dependencies: " + " -> ".join((*stack, key)))
+        if key in seen:
+            return
+        stack.append(key)
+        seen.add(key)
+        yield key
+        for dependency in dependencies(key):
+            yield from visit(dependency)
+        stack.pop()
+
+    yield from visit(name)
+
+
 def _require_dependencies(task, label, key, names):
     values = strings(task.setdefault(key, list(names)), f"{label}.{key}")
     missing = [name for name in names if name not in values]
