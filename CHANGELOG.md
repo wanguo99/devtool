@@ -1,5 +1,9 @@
 # Changelog
 
+## Next release
+
+- Reject unused command parts declared in the selected TOML profile and suggest nearby names. Shared base profiles can still supply optional arguments for other variants.
+
 ## 0.14.6
 
 - Resolve source-bound test commands and shared checkout references after TOML overlays. Include additional download dependencies in module and group preparation.

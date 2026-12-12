@@ -58,7 +58,15 @@ def _merge(base, overlay):
     return result
 
 
-def _expand_command_parts(document):
+def _part_error(path, reason, name, candidates):
+    from difflib import get_close_matches
+
+    match = get_close_matches(name, candidates, n=1)
+    hint = f" Did you mean {match[0]!r}?" if match else ""
+    return DevtoolError(f"{path}: {reason} command part {name!r}.{hint}")
+
+
+def _expand_command_parts(document, path, selected_parts):
     """Expand named argument lists after inheritance and before snapshotting."""
     parts = document.pop("command_parts", {})
     if not isinstance(parts, dict):
@@ -66,8 +74,7 @@ def _expand_command_parts(document):
     for key, values in parts.items():
         identifier(key, "command part")
         strings(values, f"command_parts.{key}")
-    if not parts:
-        return
+    used = set()
 
     def expand(command):
         if not isinstance(command, list):
@@ -77,7 +84,8 @@ def _expand_command_parts(document):
             if isinstance(word, dict) and set(word) == {"part"}:
                 name = identifier(word["part"], "command part")
                 if name not in parts:
-                    raise DevtoolError(f"unknown command part {name!r}")
+                    raise _part_error(path, "unknown", name, parts)
+                used.add(name)
                 result.extend(parts[name])
             else:
                 result.append(word)
@@ -96,6 +104,11 @@ def _expand_command_parts(document):
             commands[key] = expand(value)
     if isinstance(document.get("tasks"), dict):
         visit(document["tasks"])
+
+    # A shared base can supply defaults for several different profiles.
+    for name in selected_parts:
+        if name not in used:
+            raise _part_error(path, "unused", name, used)
 
 
 def _source_modules(tasks, prefix):
@@ -194,7 +207,7 @@ def read_profile(path: Path, *, root: Path | None = None) -> Profile:
     document = {}
     for layer in reversed(layers):
         document = _merge(document, layer)
-    _expand_command_parts(document)
+    _expand_command_parts(document, path, layers[0].get("command_parts", {}))
     _resolve_source_bindings(document, path)
     return Profile(path, document, dict(reversed(sources.items())))
 

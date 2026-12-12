@@ -46,6 +46,20 @@ class Commands(unittest.TestCase):
             self.assertEqual(code,0);self.assertEqual(json.loads(out)['steps'][0]['argv'],argv)
         self.assertFalse((self.base/'state').exists())
 
+    def test_unused_profile_argument_fails_before_planning_or_running(self):
+        self.config.write_bytes(encode_document({
+            "command_parts": {"extra_args": []},
+            "commands": {"build": [sys.executable, "-c", "open('ran', 'w').close()", {"part": "extra_args"}]},
+        }))
+        (self.root / "variant.toml").write_text('include = "devtool.toml"\n[command_parts]\nextra_arg = ["--debug"]\n')
+        for args in (("validate",), ("plan", "build"), ("build",)):
+            with self.subTest(args=args):
+                code, _, error = self.call("-c", "variant.toml", *args)
+                self.assertNotEqual(code, 0)
+                self.assertRegex(error, "variant.toml.*unused command part 'extra_arg'.*'extra_args'")
+                self.assertFalse((self.root / "ran").exists())
+                self.assertFalse((self.base / "state").exists())
+
     def test_custom_command_direct_execution_and_argument_forwarding(self):
         self.load({'commands': {'backup': [sys.executable, '-c', 'import sys; print(sys.argv[1:])'],
                           'inspect.db': ['echo', 'DB']}})

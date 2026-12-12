@@ -126,6 +126,31 @@ check = ["echo", {part="extra"}]
         self.base.write_text(self.base.read_text().replace('"echo", "b"', '"echo", "changed"'))
         self.assertNotEqual(profile_digest(read_profile(self.selected, root=self.root).document), original)
 
+    def test_only_selected_layer_must_use_its_command_parts(self):
+        common = self.root / "shared.toml"
+        common.write_text('[command_parts]\nflags = ["--base"]\nother = ["--other"]\n')
+        self.base.write_text('include = "shared.toml"\n[tasks.app]\nbuild_commands = [["make", {part="flags"}]]\n')
+        self.selected.write_text('include = "../base.toml"\n[command_parts]\nflags = []\n')
+        project = read_project(self.selected, root=self.root)
+        self.assertEqual(make_plan(project, "build.app").steps[0].argv, ("make",))
+        self.assertEqual(make_plan(read_project(self.base), "build.app").steps[0].argv, ("make", "--base"))
+        for name in ("flag", "other"):
+            self.selected.write_text(f'include = "../base.toml"\n[command_parts]\n{name} = ["--unused"]\n')
+            with self.subTest(name=name), self.assertRaisesRegex(DevtoolError, f"variant.toml.*unused command part '{name}'"):
+                read_profile(self.selected, root=self.root)
+
+    def test_command_parts_use_final_commands_and_report_nearby_names(self):
+        self.base.write_text('[command_parts]\nflags = []\n[commands]\ncheck = ["echo", {part="flags"}]\n')
+        self.selected.write_text('include = "../base.toml"\n[command_parts]\nflags = []\n[commands]\ncheck = ["echo"]\n')
+        with self.assertRaisesRegex(DevtoolError, "variant.toml.*unused command part 'flags'"):
+            read_profile(self.selected, root=self.root)
+        self.base.write_text('[command_parts]\nflags = []\nflag = []\n[commands]\ncheck = ["echo", {part="flags"}]\n')
+        with self.assertRaisesRegex(DevtoolError, "base.toml.*unused command part 'flag'.*'flags'"):
+            read_profile(self.base)
+        self.base.write_text('[commands]\ncheck = ["echo", {part="missing"}]\n')
+        with self.assertRaisesRegex(DevtoolError, "base.toml.*unknown command part 'missing'"):
+            read_profile(self.base)
+
     def test_rejects_external_missing_and_circular_includes(self):
         for relative in ("../missing.toml", "../../external.toml", "variant.toml", "/base.toml"):
             with self.subTest(relative=relative), self.assertRaises(DevtoolError):

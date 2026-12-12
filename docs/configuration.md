@@ -32,6 +32,8 @@ derive = "engine_version"
 package = ["my-packager", { part = "flags" }, "--producer", "{{engine}}"]
 ```
 
+Every name declared or overridden in the selected file must appear in a command after merging. This includes an empty part, which contributes zero arguments when referenced. Shared files may define extra parts for other profiles. If the selected profile spells `flags` as `flag`, Devtool reports the file and unused name and suggests `flags` when a command references it. This check also applies to a single-file configuration.
+
 ## Project prefixes
 
 Keep stable project naming prefixes together in the optional `prefixes` object:
