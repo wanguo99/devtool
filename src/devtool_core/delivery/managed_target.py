@@ -317,6 +317,23 @@ def stable_shape(spec):
     return (sorted(planned(compose, "")), compose.get("networks"), compose.get("volumes"))
 
 
+def delivery_signature(request):
+    identity = [request["operation"], request["spec"], request["images"]]
+    binding = request.get("private_sha256")
+    if binding is not None:
+        require(request["operation"] == "deploy" and isinstance(binding, str) and SHA.fullmatch(binding),
+                "Invalid private binding")
+        # Preserve existing signatures for deployments without files and for updates.
+        identity.append(binding)
+    if request["phase"] == "activate":
+        files = request.get("files", {})
+        require(isinstance(files, dict) and (digest(files) if files else None) == binding,
+                "Private inputs differ from the delivery request")
+    else:
+        require("files" not in request, "Private files require activation")
+    return digest(identity)
+
+
 def private_files(folder, files):
     for name, data in files.items():
         require(name.startswith("secrets/") and all(NAME.fullmatch(part) for part in name.split("/")),
@@ -592,7 +609,7 @@ class Transaction:
         require(re.fullmatch("[a-zA-Z0-9_-]{1,96}", key), "Invalid request ID")
         validate(spec)
         grant(spec, op, request["grants"])
-        signature = digest([op, spec, request["images"]])
+        signature = delivery_signature(request)
         if key in self.state.get("completed", {}):
             require(signature == self.state["completed"][key], "Request ID previously used")
             return {**self.status(), "replayed": True, "request_id": key}
@@ -647,12 +664,11 @@ class Transaction:
         folder = self.directory(record)
         secure(folder)
         if self.current:
-            require(not request["files"], "Update cannot replace private bindings")
             old = self.directory(self.current) / "secrets"
             if old.exists():
                 shutil.copytree(old, folder / "secrets")
         else:
-            private_files(folder, request["files"])
+            private_files(folder, request.get("files", {}))
         self.write(transfer=None, pending=dict(operation=op, candidate=record))
         imported_ids = {k: retained[k] for k in desired - archives.keys()}
         for config, archive in archives.items():

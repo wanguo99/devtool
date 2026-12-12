@@ -36,8 +36,10 @@ attestations. The worker does not independently discover the runtime daemon's
 configuration. Capacity estimates account for archive staging and logical
 layer contents. Allow additional headroom for store-specific overhead.
 
-Private input files travel in the activation request and are materialized
-under the generation directory. Use read-only mounts such as
+When private inputs are present, the controller sends a single digest of
+their paths and contents during the probe and reservation. Only activation
+carries the files. The worker verifies them against the reservation before
+writing a generation. Use read-only mounts such as
 `./secrets/input.json:/run/secrets/input.json:ro`. The ledger records file
 checksums for consistency. A normal update retains the previously bound
 files. Named volumes and `./data/<name>` directories persist across releases.
@@ -67,8 +69,9 @@ prevents readiness.
   private directory. The controller sends missing content-addressed OCI
   entries using rsync. The worker checks hashes, imports images, renders
   Compose with fixed image identities, waits for readiness and records
-  exact resource identities. A completed request ID with the same
-  specification and image inventory returns a replay receipt.
+  exact resource identities. Reusing a request ID requires identical
+  specifications, image inventories and private files. A matching completed
+  request returns a replay receipt.
 * **status** reports the ledger revision, current and previous release roots,
   observed state, outstanding transfer and pending action. **logs** accepts
   an optional service name and a bounded tail count. Read-only queries do
@@ -91,6 +94,9 @@ prevents readiness.
   after the original client and rsync have stopped. **cancel-transfer**
   requires the matching request ID, revision and explicit apply. It keeps
   received files. A pending activation needs a reviewed recovery plan.
+  Before upgrading to 0.15.3, finish or cancel outstanding deployments
+  with private files. Earlier reservations lack a private input digest.
+  Deployments without private files and updates retain their request signatures.
 
 Operations serialize under a target-user lock. Mutating the Docker daemon
 outside the managed path or running competing controllers under other host

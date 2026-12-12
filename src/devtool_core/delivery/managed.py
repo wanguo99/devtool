@@ -14,6 +14,7 @@ import uuid
 from ..model import DevtoolError, Target
 from ..runtime import external_environment
 from ..runtime.targets import absolute_remote, ssh_base
+from .managed_target import digest
 from .oci_layout import read_json, verify_docker_manifest
 from .rsync import rsync_options
 
@@ -139,6 +140,9 @@ def run(operation, *, host, root, project, spec=None, images=None, files=None, p
         raise DevtoolError("Unsafe request ID")
     request.update(request_id=key, spec=spec, phase="probe",
                    images={k: _describe(k, Path(path)) for k, path in images.items()})
+    private = {name: base64.b64encode(value).decode() for name, value in (files or {}).items()}
+    if private:
+        request["private_sha256"] = digest(private)
     probe = _call(target, request)
     if dry_run or probe.get("replayed"):
         return probe
@@ -152,7 +156,6 @@ def run(operation, *, host, root, project, spec=None, images=None, files=None, p
         if image not in images or not set(entries) <= request["images"][image]["entries"].keys():
             raise DevtoolError("Unexpected requested image members")
     counters = _send(target, images, prepared["missing"], key)
-    request.update(phase="activate",
-                   files={name: base64.b64encode(value).decode() for name, value in (files or {}).items()})
+    request.update(phase="activate", files=private)
     receipt = _call(target, request)
     return {**receipt, "rsync_bytes": counters}

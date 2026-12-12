@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.15.3
+
+- Bind managed deployment retries to private file names and contents. Verify the activation payload before importing images or writing generation files. Updates retain the installed bindings.
+
 ## 0.15.2
 
 - Check effective service CPU affinity under supported system managers when the SSH session is restricted.

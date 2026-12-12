@@ -134,8 +134,8 @@ class ManagedTests(unittest.TestCase):
         return managed.run(op, **self.client, **kwargs)
 
     def deploy(self, **kwargs):
-        return self.call("deploy", spec=spec(), grants=["permit"], files={"secrets/entry": BINDING},
-                         images={IMAGE: "archive"}, **kwargs)
+        kwargs.setdefault("files", {"secrets/entry": BINDING})
+        return self.call("deploy", spec=spec(), grants=["permit"], images={IMAGE: "archive"}, **kwargs)
 
     def apply(self, op, **kwargs):
         plan = self.call(op)
@@ -160,8 +160,9 @@ class ManagedTests(unittest.TestCase):
         with self.assertRaises(target.Rejected):
             self.call("update", spec=spec(NEXT))
         self.assertTrue(self.call("update", spec=spec())["unchanged"])
-        queued = self.call("update", spec=spec(NEXT), images={NEXT: "archive"})
+        queued = self.call("update", spec=spec(NEXT), images={NEXT: "archive"}, request_id="beta")
         self.assertEqual(queued["state"], "STAGED")
+        self.assertEqual((self.root / "generations/beta/secrets/entry").read_bytes(), BINDING)
         with self.assertRaises(target.Rejected):
             self.call("start")
         with self.assertRaises(target.Rejected):
@@ -178,6 +179,47 @@ class ManagedTests(unittest.TestCase):
         self.assertEqual(self.call("status")["observed_state"], "UNKNOWN")
         with self.assertRaises(target.Rejected):
             self.call("stop")
+
+    def test_private_files_bind_reservations_and_replays(self):
+        files = {"secrets/entry": BINDING, "secrets/other": b"second"}
+        with patch.object(managed, "_send", side_effect=DevtoolError("interrupted")):
+            with self.assertRaises(DevtoolError):
+                self.deploy(request_id="alpha", files=files)
+        for completed in (False, True):
+            before = (self.root / "ledger.json").read_bytes()
+            for changed in ({**files, "secrets/entry": b"changed"},
+                            {"secrets/entry": BINDING, "secrets/renamed": b"second"}, {}):
+                with self.subTest(completed=completed, files=list(changed)), self.assertRaises(target.Rejected):
+                    self.deploy(request_id="alpha", files=changed)
+            self.assertEqual((self.root / "ledger.json").read_bytes(), before)
+            result = self.deploy(request_id="alpha", files=dict(reversed(files.items())))
+            self.assertEqual(result.get("replayed", False), completed)
+        self.assertEqual(self.daemon.generation, 1)
+
+    def test_activation_verifies_private_files_before_writes(self):
+        call = managed._call
+        def substitute(client, request):
+            if request["phase"] == "activate":
+                request["files"]["secrets/entry"] = "e30="
+            else:
+                self.assertNotIn("files", request)
+            return call(client, request)
+        with patch.object(managed, "_call", substitute), self.assertRaisesRegex(target.Rejected, "Private inputs"):
+            self.deploy(request_id="alpha")
+        self.assertFalse((self.root / "generations").exists())
+        self.assertEqual(self.call("status")["transfer"], "alpha")
+        self.assertEqual(self.deploy(request_id="alpha")["state"], "READY")
+
+    def test_no_private_inputs_preserve_existing_signatures(self):
+        declaration = spec()
+        declaration["compose"]["services"]["api"]["volumes"].pop(0)
+        args = dict(spec=declaration, images={IMAGE: "archive"}, grants=["permit"], request_id="alpha")
+        self.call("deploy", **args)
+        saved = json.loads((self.root / "ledger.json").read_bytes())
+        self.assertEqual(saved["completed"]["alpha"], target.digest(["deploy", declaration, {IMAGE: self.archives[IMAGE]}]))
+        self.assertTrue(self.call("deploy", files={}, **args)["replayed"])
+        with self.assertRaises(target.Rejected):
+            self.call("deploy", files={"secrets/entry": BINDING}, **args)
 
     def test_authorization_replay_and_mutated_plan(self):
         self.deploy(request_id="first")
