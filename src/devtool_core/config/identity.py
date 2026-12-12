@@ -84,7 +84,13 @@ def configuration_name(data: dict, root: Path) -> str:
     schema = data.get("schema", 1)
     if type(schema) is not int or schema != 1:
         raise DevtoolError("unsupported configuration schema; expected 1")
-    info = fields(data.get("project", {}), {"name"}, "project")
+    info = fields(data.get("project", {}), {"name", "verifier", "verifier_sha256"}, "project")
+    if "verifier" in info or "verifier_sha256" in info:
+        name = info.get("verifier")
+        if (not isinstance(name, str) or not name or Path(name).is_absolute() or ".." in Path(name).parts
+                or not isinstance(info.get("verifier_sha256"), str)
+                or not re.fullmatch("[0-9a-f]{64}", info["verifier_sha256"])):
+            raise DevtoolError("invalid project verifier or missing approval digest")
     return identifier(info.get("name", project_name(root)), "project name")
 
 

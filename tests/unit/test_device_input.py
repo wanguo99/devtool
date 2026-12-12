@@ -98,3 +98,11 @@ class Devices(unittest.TestCase):
                 directory.mkdir(parents=True)
                 (directory / "p.toml").write_bytes(EXAMPLE.read_bytes())
             self.assertEqual(configuration_choices(self.root), [self.root / "configs/products/p.toml"])
+
+    def test_service_address_binding(self):
+        graph = {"profile": "demo", "tasks": {"client": ["{{device.nets[0]@2}}"]}, "public": ["nets[0]"]}
+        bound, _ = bind(graph, {}, {"demo": {"nets": ["192.0.2.128/26"]}})
+        self.assertEqual(bound["tasks"]["client"], ["192.0.2.130"])
+        for cidr in ("192.0.2.1/26", "192.0.2.0/31", "invalid"):
+            with self.assertRaises(DevtoolError):
+                bind(graph, {}, {"demo": {"nets": [cidr]}})

@@ -1,13 +1,14 @@
 """Bind only selected, explicitly public leaf values to a managed task graph."""
 from __future__ import annotations
 
+import ipaddress
 import json
 import re
 
 from ..model import DevtoolError, SENSITIVE, strings
 
 PATH = r"[A-Za-z_][A-Za-z0-9_-]*(?:\.[A-Za-z_][A-Za-z0-9_-]*|\[[0-9]{1,5}\])*"
-REFERENCE = re.compile(r"\{\{device\.(" + PATH + r")\}\}")
+REFERENCE = re.compile(r"\{\{device\.(" + PATH + r")(?:@([1-9][0-9]{0,8}))?\}\}")
 
 
 def _field(path):
@@ -85,6 +86,19 @@ def bind(declaration, device, profiles):
             files[name] = json.dumps(value, ensure_ascii=False, allow_nan=False).encode()
     except (TypeError, ValueError, RecursionError):
         raise DevtoolError("invalid private device binding") from None
-    resolved = {key: _walk(declaration.get(key, {}), lambda s: REFERENCE.sub(lambda m: values[m[1]], s))
+    def resolve(match):
+        value = values[match[1]]
+        if match[2] is None:
+            return value
+        try:
+            network = ipaddress.ip_network(value)
+            address = network[int(match[2])]
+            if network.version == 4 and address == network.broadcast_address:
+                raise ValueError
+            return str(address)
+        except (ValueError, IndexError):
+            raise DevtoolError(f"invalid network offset on {match[1]}") from None
+
+    resolved = {key: _walk(declaration.get(key, {}), lambda s: REFERENCE.sub(resolve, s))
                 for key in ("tasks", "networks", "volumes")}
     return resolved, files

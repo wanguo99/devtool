@@ -426,3 +426,8 @@ No private file content or authentication is returned by a plan.
 Set `DEVTOOL_CONFIG_DIRS` to a colon-separated list of simple subdirectory
 names under configs to restrict interactive project discovery. Explicit
 project selections still go through normal validation.
+
+A public CIDR field may supply an address by offset, for example
+`{{device.nets[0]@2}}` selects the address two positions from the network
+base. Out-of-range offsets and IPv4 broadcast addresses are rejected.
+See [managed delivery](managed.md) for the verifier and transaction CLI.

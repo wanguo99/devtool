@@ -1,0 +1,158 @@
+"""Explicit managed Compose delivery over one authenticated SSH endpoint."""
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+from pathlib import Path
+import re
+import shlex
+import subprocess
+import tarfile
+import uuid
+
+from ..model import DevtoolError, Target
+from ..runtime import external_environment
+from ..runtime.targets import absolute_remote, ssh_base
+from .oci_layout import read_json, verify_docker_manifest
+from .rsync import rsync_options
+
+
+# Source bytes are included as package data in the single-file executable.
+# Only the digest and size go on the command line. SSH carries private inputs.
+_BOOTSTRAP = """import hashlib,sys
+code=sys.stdin.buffer.read(int(sys.argv[1]))
+if hashlib.sha256(code).hexdigest()!=sys.argv[2]:
+    sys.exit(2)
+exec(compile(code,'<managed>','exec'))
+"""
+
+
+def _call(target, request):
+    code = Path(__file__).with_name("managed_target.py").read_bytes()
+    argv = ["python3", "-I", "-B", "-c", _BOOTSTRAP, str(len(code)), hashlib.sha256(code).hexdigest()]
+    command = [*ssh_base(target), "--", target.host, shlex.join(argv)]
+    result = subprocess.run(command, input=code + json.dumps(request).encode(),
+                            capture_output=True, env=external_environment())
+    if result.returncode:
+        key = request.get("request_id")
+        hint = " for request " + key if key and re.fullmatch(r"[a-zA-Z0-9_-]{1,96}", key) else ""
+        raise DevtoolError("Managed target result unknown" + hint + "; inspect status before retrying")
+    try:
+        reply = json.loads(result.stdout)
+        if reply.get("error"):
+            raise DevtoolError("Managed target rejected request: " + reply["error"])
+        return reply["result"]
+    except DevtoolError:
+        raise
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise DevtoolError("Invalid target receipt; inspect status before retrying") from exc
+
+
+def _unpacked(layer):
+    # Charge logical file blocks plus directory/metadata overhead for the
+    # target store, independently of byte reuse in the transfer cache.
+    allocated = 0
+    try:
+        with tarfile.open(layer, "r|*") as archive:
+            for entry in archive:
+                allocated += 4096 + ((entry.size + 4095) // 4096) * 4096
+                if allocated > 1 << 40:
+                    raise DevtoolError("Layer exceeds capacity limit")
+                archive.members.clear()
+    except (tarfile.TarError, EOFError, OSError) as exc:
+        raise DevtoolError("Cannot measure OCI layer expansion") from exc
+    return allocated
+
+
+def _describe(identity, path):
+    if not re.fullmatch(r"sha256:[0-9a-f]{64}", identity):
+        raise DevtoolError("Use complete config digests as image keys")
+    if path.resolve() != path.absolute():
+        raise DevtoolError("Noncanonical image payload")
+    entries = {}
+    for file in path.rglob("*"):
+        if file.is_symlink() or not (file.is_dir() or file.is_file()):
+            raise DevtoolError("Unsafe image payload")
+        if file.is_file():
+            name = file.relative_to(path).as_posix()
+            with file.open("rb") as stream:
+                sha = hashlib.file_digest(stream, "sha256").hexdigest()
+            if name.startswith("blobs/") and name != "blobs/sha256/" + sha:
+                raise DevtoolError("Corrupt image payload")
+            entries[name] = [sha, file.stat().st_size]
+    try:
+        item, = read_json(path, "manifest.json")
+        tag, = item["RepoTags"]
+        index, = read_json(path, "index.json")["manifests"]
+        if item["Config"] != "blobs/sha256/" + identity[7:]:
+            raise DevtoolError("Image config mismatch")
+        verify_docker_manifest(path, set(entries), tag, identity + " linux")
+        return {"tag": tag, "index": index["digest"], "entries": entries,
+                "allocation": sum(_unpacked(path / name) for name in item["Layers"])}
+    except (KeyError, IndexError, ValueError, TypeError) as exc:
+        raise DevtoolError("Invalid single-image OCI payload") from exc
+
+
+def _send(target, images, missing, request_id):
+    counts = []
+    for key, names in missing.items():
+        if key not in images or not names:
+            raise DevtoolError("Invalid image selection")
+        folder = target.workdir + "/incoming/" + request_id + "/" + key[7:]
+        command = [*rsync_options(), "--from0", "--files-from=-", "-e", shlex.join(ssh_base(target)),
+                   "--", str(Path(images[key]).absolute()) + "/", target.host + ":" + folder + "/"]
+        proc = subprocess.run(command, input=b"\0".join(n.encode() for n in names) + b"\0",
+                              capture_output=True, env={**external_environment(), "LC_ALL": "C"})
+        if proc.returncode:
+            raise DevtoolError("Managed transfer interrupted; inspect target status")
+        summary = re.search(rb"sent ([0-9,]+) bytes\s+received ([0-9,]+) bytes", proc.stdout)
+        if summary:
+            counts.append(tuple(int(value.replace(b",", b"")) for value in summary.groups()))
+    if len(counts) == len(missing):
+        return {"sent": sum(r[0] for r in counts), "received": sum(r[1] for r in counts)}
+    return None
+
+
+def run(operation, *, host, root, project, spec=None, images=None, files=None, port=22,
+        expected_revision=None, request_id=None, apply=False, plan_sha256=None,
+        grants=(), service=None, tail=100, dry_run=False):
+    """Use only after verifying the release root and all project bindings."""
+    target = Target("managed", "ssh", absolute_remote(str(root)), host=host, port=port)
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", project) or not re.fullmatch(r"/[a-zA-Z0-9_./-]+", target.workdir):
+        raise DevtoolError("Invalid project name or remote directory")
+    request = dict(operation=operation, root=target.workdir, project=project, expected_revision=expected_revision,
+                   grants=list(grants), apply=apply, plan_sha256=plan_sha256, service=service, tail=tail,
+                   dry_run=dry_run, request_id=request_id)
+    if operation not in ("deploy", "update"):
+        if any(v is not None for v in (spec, images, files)):
+            raise DevtoolError("Existing instances use their recorded configuration")
+        if expected_revision is None and operation in ("start", "stop", "rollback"):
+            status = _call(target, {**request, "operation": "status"})
+            request["expected_revision"] = status["revision"]
+        return _call(target, request)
+    if apply or plan_sha256 or not spec or operation == "update" and files:
+        raise DevtoolError("Delivery requires an approved deployment specification")
+    images = images or {}
+    key = request_id or uuid.uuid4().hex
+    if not re.fullmatch(r"[a-zA-Z0-9_-]{1,96}", key):
+        raise DevtoolError("Unsafe request ID")
+    request.update(request_id=key, spec=spec, phase="probe",
+                   images={k: _describe(k, Path(path)) for k, path in images.items()})
+    probe = _call(target, request)
+    if dry_run or probe.get("replayed"):
+        return probe
+    request.update(phase="prepare", expected_revision=probe["revision"])
+    prepared = _call(target, request)
+    if prepared.get("replayed"):
+        return prepared
+    if prepared["revision"] != probe["revision"] or prepared["request_id"] != key:
+        raise DevtoolError("Transfer reservation changed")
+    for image, entries in prepared["missing"].items():
+        if image not in images or not set(entries) <= request["images"][image]["entries"].keys():
+            raise DevtoolError("Unexpected requested image members")
+    counters = _send(target, images, prepared["missing"], key)
+    request.update(phase="activate",
+                   files={name: base64.b64encode(value).decode() for name, value in (files or {}).items()})
+    receipt = _call(target, request)
+    return {**receipt, "rsync_bytes": counters}

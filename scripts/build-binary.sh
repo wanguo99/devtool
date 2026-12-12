@@ -11,7 +11,7 @@ mkdir -p "$output"
 if [ "$#" -eq 1 ] && [ "$1" = "--native" ]; then
     # The caller provides PyInstaller in the selected build Python environment.
     PYTHONHASHSEED=0 PYTHONPATH="$root/src${PYTHONPATH:+:$PYTHONPATH}" python3 -m PyInstaller --noconfirm --clean --onefile --noupx \
-        --name devtool --paths "$root/src" --collect-submodules devtool_core \
+        --name devtool --paths "$root/src" --add-data "$root/src/devtool_core/delivery/managed_target.py:devtool_core/delivery" --collect-submodules devtool_core \
         --distpath "$output" --workpath "$root/build/pyinstaller-$arch" --specpath "$root/build" "$root/packaging/entry.py"
 elif [ "$#" -eq 0 ]; then
     builder="${DEVTOOL_BINARY_BUILDER:-}"
@@ -40,7 +40,7 @@ elif [ "$#" -eq 0 ]; then
         --mount "type=bind,source=$root,target=/src,readonly" \
         --mount "type=bind,source=$output,target=/out" \
         "$builder" python -m PyInstaller --noconfirm --clean --onefile --noupx \
-        --name devtool --paths /src/src --collect-submodules devtool_core \
+        --name devtool --paths /src/src --add-data "/src/src/devtool_core/delivery/managed_target.py:devtool_core/delivery" --collect-submodules devtool_core \
         --distpath /out --workpath /tmp/work --specpath /tmp /src/packaging/entry.py
 else
     echo 'Usage: build-binary.sh [--native]' >&2; exit 2

@@ -527,3 +527,5 @@ Devtool on a remote host. Cross-version portable adapter migration is not
 provided: retire the old instance and install a newly sealed package.
 
 See [managed device inputs](docs/configuration.md#managed-device-inputs) for optional target selection, offline checks and declaration export.
+
+[Managed Compose delivery](docs/managed.md) supports independently verified packages and target-side transactions.

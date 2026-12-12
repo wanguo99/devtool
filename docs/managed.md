@@ -1,0 +1,123 @@
+# Managed Compose transactions
+
+Use an independently approved release and verifier, one explicit SSH target
+and an absolute instance directory. The target needs Python 3.11+, rsync,
+Docker Compose v2 with the wait option and iproute2. The controller passes
+the packaged standard-library worker to Python over SSH stdin and checks
+its digest. No engine is installed on the device. SSH and rsync use the
+same host-key checks and endpoint-bound authentication session.
+
+## Inputs and scope
+
+The controller constructs a specification from the verified release and
+selected device. The worker receives the Compose service graph, container
+names, config digests, readiness commands, one-shot service names and
+per-operation grant requirements. It never interprets component-specific
+options. The project and all selected images need to be trusted to operate
+the host. Approved device access and host networking can grant broad rights.
+
+Each service must select a named bridge with explicit non-overlapping IPAM
+subnets, isolated networking or explicitly permitted host networking.
+A service can bind a device directory below `/dev` at the identical
+container path with explicit `:ro` or `:rw`. The directory must exist
+without symlinks. Bind creation is disabled. The project must require
+explicit grants for deploy, update, start, rollback, recover and
+restore-retired when using these mounts.
+
+The worker checks host routes, existing Docker bridges, reserved networks,
+available CPU affinity, occupied CPU sets, device paths, free space,
+container names and project ownership before preparing a transfer.
+The capacity report specifies the storage scope. Without a storage
+declaration only the Docker API root and instance filesystem are measured.
+With a declaration, the worker compares the daemon ID, driver, driver type,
+runtime revision and Docker root, requires the additional declared storage
+roots to be accessible and checks each filesystem. Extra paths are operator
+attestations. The worker does not independently discover the runtime daemon's
+configuration. Capacity estimates account for archive staging and logical
+layer contents. Allow additional headroom for store-specific overhead.
+
+Private input files travel in the activation request and are materialized
+under the generation directory. Use read-only mounts such as
+`./secrets/input.json:/run/secrets/input.json:ro`. The ledger records file
+checksums for consistency. A normal update retains the previously bound
+files. Named volumes and `./data/<name>` directories persist across releases.
+Components own data migrations and backup compatibility. A one-shot service
+can initialize shared data before dependents start. A failed health or
+command check leaves the transaction pending. Explicit log requests apply
+literal redaction of private input values. Components must still keep
+sensitive information out of logs.
+
+## Operations
+
+* **deploy** probes resources and reserves a request ID in an empty,
+  private directory. The controller sends missing content-addressed OCI
+  entries using rsync. The worker checks hashes, imports images, renders
+  Compose with fixed image identities, waits for readiness and records
+  exact resource identities. A completed request ID with the same
+  specification and image inventory returns a replay receipt.
+* **status** reports the ledger revision, current and previous release roots,
+  observed state, outstanding transfer and pending action. **logs** accepts
+  an optional service name and a bounded tail count. Read-only queries do
+  not create an instance.
+* **stop**, **start** and **rollback** check the expected revision. An
+  **update** on a stopped instance stages a changed candidate for a separate start.
+  Partial delivery requires all omitted image identities to exist in the
+  current binding. A stopped rollback stages the previous generation.
+  Staging alone does not prove service readiness.
+* **recover**, **clean**, **clean-cache**, **clean-images** and
+  **restore-retired** first return a plan. Review it, then supply
+  `--expected-revision`, `--plan-sha256` and `--apply`. The worker
+  recomputes the plan under the target lock. Retiring requires a stopped
+  instance. The worker removes the recorded containers and networks by ID
+  and preserves data and volumes. Restoration uses the retirement receipt
+  and verified retained resources. Cache and image cleanup preserve
+  current, staged, previous and retired selections.
+* On a connection loss, inspect **status** before taking action. A reserved
+  transfer may be resumed using the same request ID and verified inputs
+  after the original client and rsync have stopped. **cancel-transfer**
+  requires the matching request ID, revision and explicit apply. It keeps
+  received files. A pending activation needs a reviewed recovery plan.
+
+Operations serialize under a target-user lock. Mutating the Docker daemon
+outside the managed path or running competing controllers under other host
+accounts can invalidate ownership checks. Unknown resources are never
+adopted. No global prune or automatic retries run. Existing deployments
+under a different protocol require their original approved tooling.
+
+
+## Isolated integration test
+
+Run `PYTHONPATH=src python3 -B tests/integration/managed_compose.py --run`
+on a dedicated Docker host with a static C compiler. The test builds a unique
+scratch image, saves it, removes its own tag, imports it through the worker
+and verifies the lifecycle through retirement and restoration. The container
+uses isolated networking without bind mounts. Only objects with the generated
+fixture label are eligible for final cleanup. The test uses local request and
+file delivery in place of SSH and rsync.
+
+## CLI
+
+Use `-c PROJECT` with a project-relative executable at `project.verifier`
+and its independently approved lowercase SHA-256 in `project.verifier_sha256`.
+The project declaration is trusted input. The executable provides the
+firmware-candidate, protect-firmware and verify-native commands. Candidate
+selection is bound to the effective project. Use an explicit `--build-id`
+to select a specific compatible release. A standalone package instead
+requires `--image DIR --expected-root SHA --verifier FILE --verifier-sha256 SHA`.
+Keep the verifier outside the bundle. Never take trust inputs from the package.
+
+```sh
+./devtool -c project.toml deploy --device-config host.toml --plan-only
+./devtool -c project.toml status --device-config host.toml
+```
+
+Use `--plan-only` to verify the actual local release offline. A dry run
+only renders the task graph. To perform a deployment supply required
+`--grant NAME` options separately. A test-only release additionally needs
+`--allow-test-only`. Authentication accepts `--ssh-auth key`,
+`--ssh-auth password` or a controller-local `--passwd-file`. Without explicit
+authentication the selected device password or SSH default is used.
+A ledger action without a project uses `--instance-root` and
+`--instance-project`. Partial package verification requires
+`--existing DIR --existing-root SHA` for the approved base. An update
+can select one named member, provided omitted images retain their identity.

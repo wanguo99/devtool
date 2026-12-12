@@ -120,3 +120,5 @@ Device binding is opt-in. The configuration layer validates the project
 contract and reads private files separately. Planning resolves public leaves
 and keeps file bytes separate. The CLI selects this route before authentication.
 Ordinary task planning rejects unbound managed targets.
+
+The managed delivery controller sends a short-lived standalone worker over SSH. The worker owns target locking, checks, activation and recovery. No project module is installed on the target.

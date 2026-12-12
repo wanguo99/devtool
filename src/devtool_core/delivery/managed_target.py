@@ -1,0 +1,827 @@
+"""Standalone, single-request Compose transaction worker (SSH stdin only)."""
+import base64
+import contextlib
+import copy
+import fcntl
+import hashlib
+import ipaddress
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tarfile
+import tempfile
+import uuid
+
+
+OWNER = "devtool.managed.owner"
+GEN = "devtool.managed.revision"
+COMPOSE = "com.docker.compose."
+SHA = re.compile(r"[0-9a-f]{64}")
+NAME = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*")
+REVIEW = {"clean", "clean-images", "clean-cache", "cancel-transfer", "recover", "restore-retired"}
+
+
+class Rejected(Exception):
+    """Safe diagnostic. Never propagate command output or private inputs."""
+
+
+def require(ok, reason):
+    if not ok:
+        raise Rejected(reason)
+
+
+def digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def secure(folder):
+    require(folder.resolve() == folder and folder != Path("/"), "Unsafe target directory")
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    info = folder.lstat()
+    require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid() and not info.st_mode & 0o077,
+            "Private directory required")
+
+
+def publish(file, data):
+    secure(file.parent)
+    fd, name = tempfile.mkstemp(dir=file.parent)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(name, file)
+        handle = os.open(file.parent, os.O_DIRECTORY)
+        try:
+            os.fsync(handle)
+        finally:
+            os.close(handle)
+    finally:
+        Path(name).unlink(missing_ok=True)
+
+
+def checksum(path):
+    require(path.resolve() == path and path.is_file(), "Regular file required")
+    with path.open("rb") as stream:
+        sha = hashlib.sha256()
+        for piece in iter(lambda: stream.read(1024 * 1024), b""):
+            sha.update(piece)
+        return sha.hexdigest()
+
+
+def command(args, *, missing=False, timeout=180):
+    result = subprocess.run(args, capture_output=True, stdin=subprocess.DEVNULL, timeout=timeout)
+    if result.returncode and missing and b"no such" in result.stderr.lower():
+        return ""
+    require(not result.returncode, "Target operation failed")
+    return result.stdout.decode(errors="replace")
+
+
+def inspect(kind, name):
+    raw = command(["docker", kind, "inspect", name], missing=True)
+    if raw:
+        obj, = json.loads(raw)
+        return obj
+
+
+def inventory(kind):
+    args = ["docker", kind, "ls", "--quiet", "--no-trunc"]
+    if kind == "container":
+        args.append("--all")
+    return [inspect(kind, key) for key in command(args).split()]
+
+
+def cpus(value):
+    result = set()
+    for group in value.split(","):
+        parts = group.split("-")
+        require(len(parts) <= 2 and all(x.isdecimal() for x in parts), "Invalid CPU set")
+        first, last = int(parts[0]), int(parts[-1])
+        require(0 <= first <= last < 1048576, "Invalid CPU range")
+        result.update(range(first, last + 1))
+    return result
+
+
+def subnets(compose):
+    result = []
+    for row in compose.get("networks", {}).values():
+        ranges = row.get("ipam", {}).get("config")
+        require(row.get("driver", "bridge") == "bridge" and ranges, "Explicit bridge subnet required")
+        for item in ranges:
+            net = ipaddress.ip_network(item["subnet"])
+            require(not any(old.overlaps(net) for old in result), "Overlapping project networks")
+            result.append(net)
+    return result
+
+
+def device_directory(mount, spec, *, online):
+    source, dest, mode = mount.split(":") if mount.count(":") == 2 else ("", "", "")
+    path = Path(source)
+    require(source.startswith("/dev/") and source == dest and source == str(path)
+            and len(path.parts) > 2 and all(NAME.fullmatch(p) for p in path.parts[2:])
+            and path.parts[2] not in ("shm", "mqueue", "pts") and mode in ("rw", "ro"),
+            "Unsafe device directory")
+    for operation in ("deploy", "start", "update", "rollback", "recover", "restore-retired"):
+        require(spec.get("required", {}).get(operation), "Device directory requires explicit grants")
+    if online:
+        require(path.is_dir() and path.resolve(strict=True) == path, "Missing or linked device directory")
+    return {"type": "bind", "source": source, "target": dest, "read_only": mode == "ro",
+            "bind": {"create_host_path": False}}
+
+
+def preflight(spec, owned):
+    compose = spec["compose"]
+    reserved = set()
+    for row in compose["services"].values():
+        if row.get("cpuset"):
+            reserved.update(cpus(row["cpuset"]))
+        for mount in row.get("volumes", []):
+            if mount.startswith("/dev/"):
+                device_directory(mount, spec, online=True)
+        for device in row.get("devices", []):
+            require(Path(device.split(":")[0]).exists(), "Required device absent")
+    require(reserved <= os.sched_getaffinity(0), "CPU set unavailable")
+    for container in inventory("container"):
+        if container["Id"] not in owned:
+            used = container["HostConfig"].get("CpusetCpus")
+            require(not used or not reserved.intersection(cpus(used)), "CPU reservation conflicts")
+    requested = subnets(compose)
+    if not requested:
+        return
+    external = [ipaddress.ip_network(n) for n in spec.get("known_networks", [])]
+    own_bridges = set()
+    for network in inventory("network"):
+        if network["Id"] in owned:
+            own_bridges.add(network.get("Options", {}).get("com.docker.network.bridge.name")
+                            or "br-" + network["Id"][:12])
+        else:
+            external.extend(ipaddress.ip_network(c["Subnet"]) for c in network["IPAM"].get("Config") or []
+                            if c.get("Subnet"))
+    for af in {str(net.version) for net in requested}:
+        routes = json.loads(command(["ip", "-j", "-" + af, "route", "show", "table", "all"]))
+        for route in routes:
+            dst = route.get("dst", "default")
+            if dst != "default" and route.get("dev") not in own_bridges:
+                external.append(ipaddress.ip_network(dst, strict=False))
+    require(not any(a.overlaps(b) for a in requested for b in external), "Subnet reservation conflicts")
+
+
+def validate(spec):
+    require(SHA.fullmatch(spec["manifest_sha256"]), "Missing approved release identity")
+    doc = spec["compose"]
+    require(not set(doc) - {"services", "volumes", "networks"}, "Unsupported Compose section")
+    require(doc["services"] and set(spec.get("checks", {})) <= doc["services"].keys()
+            and set(spec.get("oneshot", [])) <= doc["services"].keys(), "Invalid service references")
+    for names in spec.get("required", {}).values():
+        require(isinstance(names, list) and all(isinstance(x, str) and x for x in names), "Invalid grants")
+    for check in spec.get("checks", {}).values():
+        require(isinstance(check, list) and check and all(isinstance(x, str) for x in check), "Invalid check")
+    for section in ("volumes", "networks"):
+        for key, row in doc.get(section, {}).items():
+            require(NAME.fullmatch(key) and not {"name", "external", "labels"}.intersection(row or {}),
+                    "Only private named resources are supported")
+    subnets(doc)
+    names = set()
+    for key, row in doc["services"].items():
+        name = row["container_name"]
+        require(NAME.fullmatch(key) and NAME.fullmatch(name) and name not in names, "Invalid container name")
+        names.add(name)
+        require(re.fullmatch(r"sha256:[a-f0-9]{64}", row["image"]), "Use exact image config IDs")
+        forbidden = {"build", "pull_policy", "extends", "deploy", "profiles", "env_file", "volumes_from",
+                     "provider", "develop", "post_start", "pre_stop", "label_file"}
+        require(not forbidden.intersection(row), "Unsupported service directive")
+        mode = row.get("network_mode")
+        if mode:
+            require(not row.get("networks") and (mode == "none" or mode == "host" and spec.get("allow_host_network") is True),
+                    "Unsupported network mode")
+        else:
+            require(row.get("networks") and set(row["networks"]) <= doc.get("networks", {}).keys(),
+                    "Implicit or undeclared network")
+        for mount in row.get("volumes", ()):
+            require(isinstance(mount, str), "Only explicit volume strings are supported")
+            source, _, dest = mount.partition(":")
+            if source.startswith("/dev/"):
+                device_directory(mount, spec, online=False)
+            elif source.startswith("./data/"):
+                require(all(NAME.fullmatch(item) for item in source[2:].split("/"))
+                        and dest.startswith("/") and dest.endswith((":ro", ":rw")), "Invalid data mount")
+            elif source.startswith("./"):
+                require(source.startswith("./secrets/") and ".." not in Path(source).parts and dest.endswith(":ro"),
+                        "Only read-only private mounts are supported")
+            else:
+                require(source in doc.get("volumes", {}) and dest.startswith("/"), "Unmanaged volume")
+
+
+def grant(spec, operation, grants):
+    require(set(spec.get("required", {}).get(operation, ())) <= set(grants), "Required authorization missing")
+
+
+def planned(compose, project):
+    for key, service in compose["services"].items():
+        yield "container", key, service["container_name"]
+    for kind in ("network", "volume"):
+        for key in compose.get(kind + "s", {}):
+            yield kind, key, project + "_" + key
+
+
+def owned_objects(record, project, owner, *, partial=False, generations=()):
+    # A label alone cannot demonstrate ownership of a recorded object.
+    result, states = {}, {}
+    for kind, key, name in planned(record["spec"]["compose"], project):
+        actual = inspect(kind, name)
+        if not actual and partial:
+            continue
+        require(actual and actual["Name"].lstrip("/") == name, "Missing managed object")
+        labels = actual["Config"]["Labels"] if kind == "container" else actual["Labels"]
+        role = COMPOSE + ("service" if kind == "container" else kind)
+        require(labels and labels.get(OWNER) == owner and labels.get(COMPOSE + "project") == project
+                and labels.get(role) == key, "Unowned object")
+        if kind == "container":
+            require(labels.get(GEN) in (record["request_id"], *generations), "Container generation differs")
+            if not partial:
+                require(actual["Image"] == record["ids"][key], "Image identity changed")
+            state = actual["State"]
+            if key in record["spec"].get("oneshot", []):
+                states[key] = "done" if state["Status"] == "exited" and state["ExitCode"] == 0 else "invalid"
+            elif state["Running"]:
+                states[key] = state.get("Health", {}).get("Status", "healthy")
+            else:
+                states[key] = "stopped"
+        identity = actual["Id"] if kind != "volume" else digest({k: actual[k] for k in ("Name", "CreatedAt", "Mountpoint", "Labels")})
+        result[kind + ":" + key] = identity
+    return result, states
+
+
+def check_state(record, project, owner, *, expected=None):
+    resources, states = owned_objects(record, project, owner)
+    require(resources == record["resources"], "Object identity changed")
+    rest = set(states.values()) - {"done"}
+    observed = "READY" if rest <= {"healthy"} else "STOPPED" if rest == {"stopped"} else "UNKNOWN"
+    if expected:
+        require(observed == expected, "Observed state does not match ledger")
+    return observed
+
+
+def stable_shape(spec):
+    compose = spec["compose"]
+    return (sorted(planned(compose, "")), compose.get("networks"), compose.get("volumes"))
+
+
+def private_files(folder, files):
+    for name, data in files.items():
+        require(name.startswith("secrets/") and all(NAME.fullmatch(part) for part in name.split("/")),
+                "Unsafe private file path")
+        publish(folder / name, base64.b64decode(data, validate=True))
+
+
+def compose_command(folder, project):
+    return ["docker", "compose", "--env-file", "/dev/null", "--project-name", project,
+            "--file", str(folder / "compose.json")]
+
+
+def escape(value):
+    if isinstance(value, str):
+        return value.replace("$", "$$")
+    if isinstance(value, dict):
+        return {key: escape(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [escape(item) for item in value]
+    return value
+
+
+def compose_file(folder, record, project, owner):
+    doc = copy.deepcopy(record["spec"]["compose"])
+    for section in ("networks", "volumes"):
+        for key, row in doc.get(section, {}).items():
+            doc[section][key] = {**(row or {}), "labels": {OWNER: owner}}
+    for key, row in doc["services"].items():
+        row["image"] = record["ids"][key]
+        row["labels"] = {**row.get("labels", {}), OWNER: owner, GEN: record["request_id"]}
+        for i, mount in enumerate(row.get("volumes", [])):
+            if mount.startswith("/dev/"):
+                row["volumes"][i] = device_directory(mount, record["spec"], online=True)
+            elif mount.startswith("./data/"):
+                source, destination = mount.split(":", 1)
+                path = folder.parent.parent / source
+                require(path.resolve() == path, "Unsafe data directory")
+                if not path.exists():
+                    secure(path)
+                require(path.is_dir(), "Data directory expected")
+                row["volumes"][i] = str(path) + ":" + destination
+            elif mount.startswith("./"):
+                path = folder / mount.split(":")[0]
+                require(path.resolve() == path and path.is_file(), "Missing private mount")
+    publish(folder / "compose.json", json.dumps(escape(doc)).encode())
+    command([*compose_command(folder, project), "config", "--quiet"])
+    record["files"] = {str(f.relative_to(folder)): checksum(f) for f in folder.rglob("*") if f.is_file()}
+
+
+def verify_files(folder, record):
+    for name, wanted in record["files"].items():
+        require(checksum(folder / name) == wanted, "Instance files changed")
+    for identity in set(record["ids"].values()):
+        info = inspect("image", identity)
+        require(info and info["Id"] == identity, "Missing imported image")
+
+
+def start(folder, record, project, owner):
+    verify_files(folder, record)
+    command([*compose_command(folder, project), "up", "-d", "--no-build", "--pull", "never",
+             "--wait", "--wait-timeout", "120"], timeout=240)
+    resources, states = owned_objects(record, project, owner)
+    require(set(states.values()) <= {"done", "healthy"}, "Service not ready")
+    for key, argv in record["spec"].get("checks", {}).items():
+        command(["docker", "exec", resources["container:" + key], *argv])
+    record["resources"] = resources
+
+
+def stop(resources):
+    for key, identity in resources.items():
+        if key.startswith("container:") and inspect("container", identity)["State"]["Running"]:
+            command(["docker", "stop", identity])
+
+
+def remove(resources):
+    for kind in ("container", "network"):
+        for key, identity in resources.items():
+            if key.startswith(kind + ":"):
+                command(["docker", kind, "rm", identity])
+
+
+def check_archive(entries):
+    for path, (sha, size) in entries.items():
+        require(SHA.fullmatch(sha) and isinstance(size, int) and size >= 0, "Invalid image member")
+        require(path in ("manifest.json", "index.json", "oci-layout", "repositories") or path == "blobs/sha256/" + sha,
+                "Unsafe image member")
+
+
+def cached_files(root, images):
+    """Request each missing byte sequence once, even across multiple layouts."""
+    seen, missing, size = set(), {}, 0
+    for key, archive in images.items():
+        check_archive(archive["entries"])
+        for path, (sha, length) in archive["entries"].items():
+            if sha in seen:
+                continue
+            seen.add(sha)
+            file = root / "cache" / sha
+            if file.exists():
+                require(checksum(file) == sha, "Corrupt image cache")
+            else:
+                missing.setdefault(key, []).append(path)
+                size += length
+    return missing, size
+
+
+def promote(root, request_id, archives, missing):
+    for key, paths in missing.items():
+        for path in paths:
+            sha, size = archives[key]["entries"][path]
+            src = root / "incoming" / request_id / key[7:] / path
+            require(src.stat().st_size == size and checksum(src) == sha, "Transferred image member differs")
+            os.replace(src, root / "cache" / sha)
+
+
+def imported(config, archive):
+    result = inspect("image", archive["tag"])
+    if result:
+        require(result["Id"] in (config, archive["index"]), "Image tag in use")
+        return result["Id"]
+
+
+def load(root, key, archive):
+    if not imported(key, archive):
+        with tempfile.TemporaryDirectory(dir=root) as tmp:
+            file = Path(tmp) / "image.tar"
+            with tarfile.open(file, "w") as output:
+                for name, (sha, size) in archive["entries"].items():
+                    item = root / "cache" / sha
+                    require(checksum(item) == sha and item.stat().st_size == size, "Corrupt image cache")
+                    output.add(item, arcname=name, recursive=False)
+            require(not imported(key, archive), "Image tag allocated concurrently")
+            command(["docker", "image", "load", "--input", str(file)], timeout=1200)
+    result = imported(key, archive)
+    require(result, "Image identity not found after load")
+    return result
+
+
+def storage_roots(info, spec):
+    declared = spec.get("docker_storage")
+    storage = Path(info["DockerRootDir"]).resolve(strict=True)
+    require(storage.is_dir(), "Invalid Docker root")
+    if spec.get("docker_root"):
+        require(storage == Path(spec["docker_root"]).resolve(strict=True), "Docker storage changed")
+    if not declared:
+        return [storage]
+    types = [v for k, v in info.get("DriverStatus") or [] if k == "driver-type"]
+    driver = info["Driver"]
+    if types == ["io.containerd.snapshotter.v1"] and driver in ("overlayfs", "native"):
+        kind = types[0]
+    elif not types and driver in ("overlay2", "vfs"):
+        kind = "classic"
+    else:
+        raise Rejected("Unsupported Docker store")
+    require(declared["schema"] == 1 and declared["daemon_id"] == info["ID"]
+            and declared["driver"] == driver and declared["driver_type"] == kind
+            and declared["containerd_commit"] == (info.get("ContainerdCommit") or {}).get("ID", "")
+            and Path(declared["docker_root"]).resolve(strict=True) == storage,
+            "Docker storage declaration differs from live daemon")
+    paths = []
+    for name in declared["storage_roots"]:
+        path = Path(name)
+        require(path.is_absolute() and ".." not in path.parts and path.is_dir(), "Invalid storage path")
+        resolved = path.resolve(strict=True)
+        require(resolved != Path("/"), "Dedicated storage directory required")
+        paths.append(resolved)
+    require(storage in paths, "Docker root missing from declaration")
+    extra = declared["containerd_root"]
+    if kind == "classic":
+        require(extra is None, "Unexpected auxiliary root")
+    else:
+        require(extra and Path(extra).is_absolute() and Path(extra).resolve(strict=True) in paths,
+                "Container storage root missing")
+    return paths
+
+
+def capacity(root, spec, missing_bytes, archives):
+    info = json.loads(command(["docker", "info", "--format", "{{json .}}"]))
+    roots = storage_roots(info, spec)
+    # Cache and temporary import archive may reside on the same disk as Docker.
+    sizes = [sum(size for _, size in image["entries"].values()) for image in archives.values()]
+    floor = max(0, spec.get("min_free_bytes", 0))
+    staging = missing_bytes + max(sizes, default=0) + floor
+    engine = sum(sizes) + sum(item.get("allocation", 0) for item in archives.values())
+    while not root.exists():
+        root = root.parent
+    for path in roots:
+        same = path.stat().st_dev == root.stat().st_dev
+        require(shutil.disk_usage(path).free >= engine + (staging if same else floor),
+                "Insufficient image storage capacity")
+    require(shutil.disk_usage(root).free >= staging, "Insufficient instance capacity")
+    return {"storage": "declared-roots" if spec.get("docker_storage") else "docker-root-only",
+            "staging_bytes": staging, "image_bytes": engine}
+
+
+class Transaction:
+    def __init__(self, root, project, state):
+        self.root = root
+        self.project = project
+        self.state = state
+        self.owner = state["owner"]
+        self.current = state.get("current")
+        self.rev = state["revision"]
+
+    def write(self, **changes):
+        self.state.update(changes)
+        publish(self.root / "ledger.json", json.dumps(self.state, sort_keys=True).encode())
+        self.current = self.state.get("current")
+
+    def finish(self, status, **changes):
+        self.write(state=status, revision=uuid.uuid4().hex, pending=None, **changes)
+        return self.status()
+
+    def directory(self, record):
+        return self.root / "generations" / record["request_id"]
+
+    def status(self):
+        doc = self.state
+        result = {key: doc[key] for key in ("revision", "state")}
+        result["pending"] = (doc.get("pending") or {}).get("operation")
+        result["transfer"] = (doc.get("transfer") or {}).get("request_id")
+        for key in ("current", "previous", "staged", "retired"):
+            record = doc.get(key)
+            result[key] = record["spec"]["manifest_sha256"] if record else None
+        result["observed_state"] = "UNKNOWN"
+        if self.current:
+            try:
+                result["observed_state"] = check_state(self.current, self.project, self.owner)
+            except Rejected:
+                pass
+        return result
+
+    def verify(self, state=None):
+        require(self.current, "No current instance")
+        check_state(self.current, self.project, self.owner, expected=state)
+
+    def vacant(self, spec, retained=None):
+        for kind, key, name in planned(spec["compose"], self.project):
+            item = inspect(kind, name)
+            if kind == "volume" and retained:
+                require(item and retained["volume:" + key] == digest({
+                    k: item[k] for k in ("Name", "CreatedAt", "Mountpoint", "Labels")}), "Retained volume changed")
+            else:
+                require(item is None, "Name already in use")
+        for kind in ("container", "network"):
+            require(not any((obj.get("Config", obj).get("Labels") or {}).get(COMPOSE + "project") == self.project
+                            for obj in inventory(kind)), "Existing project detected")
+
+    def guard(self, request):
+        if request.get("expected_revision") is not None:
+            require(request["expected_revision"] == self.rev, "Target revision changed")
+        require(not self.state.get("pending"), "Inspect and recover interrupted operation")
+
+    def delivery(self, request):
+        spec, op = request["spec"], request["operation"]
+        key = request["request_id"]
+        require(re.fullmatch("[a-zA-Z0-9_-]{1,96}", key), "Invalid request ID")
+        validate(spec)
+        grant(spec, op, request["grants"])
+        signature = digest([op, spec, request["images"]])
+        if key in self.state.get("completed", {}):
+            require(signature == self.state["completed"][key], "Request ID previously used")
+            return {**self.status(), "replayed": True, "request_id": key}
+        self.guard(request)
+        reserved = self.state.get("transfer")
+        if reserved:
+            require(reserved["request_id"] == key and reserved["signature"] == signature
+                    and reserved["revision"] == self.rev, "Another transfer is reserved")
+        if op == "deploy":
+            require(self.state["state"] == "EMPTY", "Fresh installation requires an empty instance")
+            self.vacant(spec)
+        else:
+            require(self.state["state"] == "STOPPED", "Stop before updating")
+            self.verify("STOPPED")
+            previous = self.current["spec"]
+            grant(previous, op, request["grants"])
+            require(stable_shape(spec) == stable_shape(previous), "Topology differs")
+            verify_files(self.directory(self.current), self.current)
+        base = self.current or {}
+        preflight(spec, set(base.get("resources", {}).values()))
+        services = spec["compose"]["services"]
+        desired = {row["image"] for row in services.values()}
+        retained = base.get("imported", {})
+        archives = request["images"]
+        require(archives.keys() <= desired <= archives.keys() | retained.keys(), "Incomplete image selection")
+        for image, archive in archives.items():
+            require(re.fullmatch("sha256:[a-f0-9]{64}", image), "Invalid image key")
+            check_archive(archive["entries"])
+            require(not archive["tag"].startswith("-"), "Unsafe image tag")
+        absent = {k: a for k, a in archives.items() if not imported(k, a)}
+        missing, size = cached_files(self.root, absent)
+        measured = capacity(self.root, spec, size, absent)
+        result = {"capacity": measured, "revision": self.rev, "request_id": key, "blob_bytes": size}
+        if request["phase"] == "probe":
+            return result
+        if request["phase"] == "prepare":
+            if not reserved:
+                require(not (self.root / "incoming" / key).exists(), "Previously reserved request")
+                for path in ("cache", "incoming/" + key):
+                    secure(self.root / path)
+                for name in missing:
+                    secure(self.root / "incoming" / key / name[7:])
+                reserved = dict(request_id=key, revision=self.rev, signature=signature, missing=missing)
+                self.write(transfer=reserved)
+            return {**result, "missing": reserved["missing"]}
+        require(request["phase"] == "activate" and reserved, "Expected matching transfer")
+        promote(self.root, key, archives, reserved["missing"])
+        bindings = base.get("blobs", {})
+        blobs = {k: (sorted({row[0] for row in archives[k]["entries"].values()})
+                     if k in archives else bindings[k]) for k in desired}
+        record = {"spec": spec, "request_id": key, "blobs": blobs}
+        folder = self.directory(record)
+        secure(folder)
+        if self.current:
+            require(not request["files"], "Update cannot replace private bindings")
+            old = self.directory(self.current) / "secrets"
+            if old.exists():
+                shutil.copytree(old, folder / "secrets")
+        else:
+            private_files(folder, request["files"])
+        self.write(transfer=None, pending=dict(operation=op, candidate=record))
+        imported_ids = {k: retained[k] for k in desired - archives.keys()}
+        for config, archive in archives.items():
+            identity = load(self.root, config, archive)
+            imported_ids[config] = identity
+            if config in absent:
+                self.state.setdefault("tags", {})[archive["tag"]] = identity
+        record.update(imported=imported_ids, ids={k: imported_ids[v["image"]] for k, v in services.items()})
+        compose_file(folder, record, self.project, self.owner)
+        if op == "deploy":
+            start(folder, record, self.project, self.owner)
+            changes = dict(current=record)
+            status = "READY"
+        elif self.current["spec"] == spec:
+            status, changes = "STOPPED", {}
+        else:
+            status, changes = "STAGED", dict(staged=record)
+        self.state.setdefault("completed", {})[key] = signature
+        return {**self.finish(status, **changes), "capacity": measured, "request_id": key, "unchanged": status == "STOPPED"}
+
+    def inspect_pending(self):
+        pending = self.state.get("pending")
+        require(pending, "No pending action")
+        record = pending.get("candidate") or self.current
+        require(record, "Pending action needs manual inspection")
+        generations = (self.current["request_id"],) if self.current else ()
+        resources, _ = owned_objects(record, self.project, self.owner, partial=True, generations=generations)
+        for key, identity in resources.items():
+            if self.current and (not key.startswith("container:") or self.current == record):
+                require(self.current["resources"][key] == identity, "Resource replaced")
+        return resources
+
+    def review(self, operation):
+        doc = self.state
+        if operation == "cancel-transfer":
+            require(doc.get("transfer"), "No transfer to cancel")
+            return {"request_id": doc["transfer"]["request_id"]}
+        require(not doc.get("transfer"), "Transfer reserved")
+        if operation == "recover":
+            if doc.get("pending"):
+                return {"action": "settle", "objects": self.inspect_pending()}
+            require(doc.get("staged"), "No staged candidate")
+            return {"action": "cancel-stage", "request_id": doc["staged"]["request_id"]}
+        require(not doc.get("pending"), "Operation pending recovery")
+        if operation == "clean":
+            require(doc["state"] == "STOPPED", "Stop before retiring")
+            self.verify("STOPPED")
+            return {"objects": self.current["resources"], "retain_volumes": True}
+        if operation == "restore-retired":
+            require(doc["state"] == "RETIRED" and not self.current, "No retirement to restore")
+            self.vacant(doc["retired"]["spec"], doc["retired"]["resources"])
+            return {"restore": doc["retired"]["request_id"]}
+        if operation == "clean-cache":
+            cache = self.root / "cache"
+            require(cache.resolve() == cache, "Unsafe cache path")
+            retained = {sha for role in ("current", "previous", "staged", "retired") if doc.get(role)
+                        for group in doc[role]["blobs"].values() for sha in group}
+            return {"blobs": sorted(f.name for f in cache.glob("*")
+                                    if SHA.fullmatch(f.name) and f.is_file() and not f.is_symlink()
+                                    and f.name not in retained)}
+        keep = {obj["Image"] for obj in inventory("container")}
+        for role in ("current", "previous", "staged", "retired"):
+            if doc.get(role):
+                keep.update(doc[role]["ids"].values())
+        return {"tags": {tag: identity for tag, identity in doc.get("tags", {}).items()
+                         if identity not in keep and (inspect("image", tag) or {}).get("Id") == identity}}
+
+    def reviewed(self, request):
+        op = request["operation"]
+        plan = self.review(op)
+        sha = digest([self.owner, self.rev, op, plan])
+        if not request["apply"]:
+            return {"mode": "preview", "revision": self.rev, "plan_sha256": sha, **plan}
+        require(request["expected_revision"] == self.rev, "Reviewed revision required")
+        if self.current:
+            grant(self.current["spec"], op, request["grants"])
+        if op == "cancel-transfer":
+            require(request["request_id"] == plan["request_id"], "Request differs from current transfer")
+            self.write(transfer=None, revision=uuid.uuid4().hex)
+            return self.status()
+        require(request["plan_sha256"] == sha, "Reviewed plan required")
+        if op == "recover":
+            if plan["action"] == "cancel-stage":
+                self.verify("STOPPED")
+                return self.finish("STOPPED", staged=None)
+            if self.current:
+                grant(self.current["spec"], op, request["grants"])
+            candidate = self.state["pending"].get("candidate")
+            if candidate:
+                grant(candidate["spec"], op, request["grants"])
+            stop(plan["objects"])
+            if not self.current:
+                remove(plan["objects"])
+                return self.finish(self.state["state"])
+            preflight(self.current["spec"], set(plan["objects"].values()))
+            capacity(self.root, self.current["spec"], 0, {})
+            start(self.directory(self.current), self.current, self.project, self.owner)
+            return self.finish("READY", staged=None)
+        if op == "clean":
+            self.write(pending=dict(operation=op))
+            remove(plan["objects"])
+            return self.finish("RETIRED", current=None, retired=self.current)
+        if op == "restore-retired":
+            record = self.state["retired"]
+            grant(record["spec"], op, request["grants"])
+            preflight(record["spec"], set())
+            capacity(self.root, record["spec"], 0, {})
+            self.write(pending=dict(operation=op, candidate=record))
+            start(self.directory(record), record, self.project, self.owner)
+            return self.finish("READY", current=record, retired=None)
+        if op == "clean-cache":
+            cache = self.root / "cache"
+            require(cache.resolve() == cache, "Unsafe cache")
+            for name in plan["blobs"]:
+                (cache / name).unlink()
+        else:
+            for tag, identity in plan["tags"].items():
+                require(inspect("image", tag)["Id"] == identity, "Image changed")
+                command(["docker", "image", "rm", tag])
+                del self.state["tags"][tag]
+        return self.finish(self.state["state"])
+
+    def action(self, request):
+        op = request["operation"]
+        if op == "status":
+            if self.current:
+                grant(self.current["spec"], op, request["grants"])
+            return self.status()
+        if op in ("deploy", "update"):
+            return self.delivery(request)
+        if op in REVIEW:
+            return self.reviewed(request)
+        self.guard(request)
+        require(not self.state.get("transfer"), "Transfer reserved")
+        if op == "logs":
+            grant(self.current["spec"], op, request["grants"])
+            self.verify()
+            verify_files(self.directory(self.current), self.current)
+            require(1 <= request["tail"] <= 10000, "Invalid tail size")
+            names = self.current["spec"]["compose"]["services"]
+            key = request["service"]
+            require(key is None or key in names, "Unknown service")
+            text = command([*compose_command(self.directory(self.current), self.project), "logs",
+                            "--no-color", "--tail", str(request["tail"]), *([key] if key else [])])
+            return {"logs": self.redact(text)}
+        require(op in ("start", "stop", "rollback"), "Unknown operation")
+        state = self.state["state"]
+        require(state in ("READY", "STOPPED") or state == "STAGED" and op == "start", "Invalid lifecycle state")
+        self.verify("STOPPED" if state == "STAGED" else state)
+        grant(self.current["spec"], op, request["grants"])
+        if request["dry_run"]:
+            return self.status()
+        require(request.get("expected_revision") == self.rev, "Current revision required")
+        if op == "stop":
+            self.write(pending=dict(operation=op))
+            stop(self.current["resources"])
+            self.verify("STOPPED")
+            return self.finish("STOPPED")
+        candidate = self.state.get("staged") or self.current
+        if op == "rollback":
+            candidate = self.state.get("previous")
+            require(candidate, "No previous release")
+        grant(candidate["spec"], op, request["grants"])
+        if op == "rollback" and state == "STOPPED":
+            return self.finish("STAGED", staged=candidate)
+        preflight(candidate["spec"], set(self.current["resources"].values()))
+        capacity(self.root, candidate["spec"], 0, {})
+        self.write(pending=dict(operation=op, candidate=candidate))
+        start(self.directory(candidate), candidate, self.project, self.owner)
+        previous = self.current if self.current != candidate else self.state.get("previous")
+        return self.finish("READY", current=candidate, previous=previous, staged=None)
+
+    def redact(self, text):
+        def values(value):
+            if isinstance(value, dict):
+                for item in value.values():
+                    yield from values(item)
+            elif isinstance(value, list):
+                for item in value:
+                    yield from values(item)
+            else:
+                yield str(value)
+        for file in (self.directory(self.current) / "secrets").glob("*"):
+            content = file.read_text()
+            try:
+                secrets = values(json.loads(content))
+            except ValueError:
+                secrets = content.splitlines()
+            for secret in secrets:
+                if secret:
+                    text = text.replace(secret, "[redacted]")
+        return text
+
+
+def execute(request):
+    root = Path(request["root"])
+    project = request["project"]
+    require(re.fullmatch("[a-z0-9][a-z0-9_-]*", project), "Invalid project")
+    require(root.is_absolute() and root.resolve() == root and root != Path("/"), "Unsafe instance root")
+    require(not request["apply"] or request["operation"] in REVIEW and not request["dry_run"], "Invalid apply")
+    # Serialize reservations and resource inspection across controllers for this user.
+    with contextlib.ExitStack() as stack:
+        handle = os.open(Path.home(), os.O_DIRECTORY)
+        stack.callback(os.close, handle)
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise Rejected("Target busy") from None
+        ledger = root / "ledger.json"
+        if root.exists():
+            secure(root)
+        if ledger.exists():
+            require(ledger.resolve() == ledger and ledger.is_file(), "Unsafe ledger")
+            state = json.loads(ledger.read_bytes())
+            require(state["schema"] == 1 and state["project"] == project and state["root"] == str(root),
+                    "Instance ledger differs")
+        else:
+            require(not root.exists() or not any(root.iterdir()), "Unknown instance directory")
+            state = dict(project=project, root=str(root), revision="absent", state="EMPTY",
+                         owner=uuid.uuid4().hex, schema=1)
+            if request["operation"] == "deploy" and request.get("phase") == "prepare":
+                secure(root)
+        return Transaction(root, project, state).action(request)
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    try:
+        print(json.dumps({"result": execute(json.load(sys.stdin.buffer))}))
+    except Rejected as error:
+        print(json.dumps({"error": str(error)}))
+    except Exception:
+        print(json.dumps({"error": "Target operation incomplete; inspect status before retrying"}))

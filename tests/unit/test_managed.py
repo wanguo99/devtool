@@ -1,0 +1,359 @@
+"""Synthetic Compose daemon and transport. No system SSH or Docker required."""
+import copy
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from devtool_core.delivery import managed
+from devtool_core.delivery import managed_target as target
+from devtool_core.model import DevtoolError
+
+
+APP = "stack"
+RELEASE = "0" * 64
+IMAGE = "sha256:" + "1" * 64
+NEXT = "sha256:" + "2" * 64
+BINDING = b'{"key":"redact-me"}'
+
+
+def spec(image=IMAGE):
+    return {"manifest_sha256": RELEASE if image == IMAGE else "3" * 64,
+            "checks": {"api": ["check"]}, "required": {"start": ["permit"], "deploy": ["permit"]},
+            "oneshot": ["init"], "compose": {
+                "services": {
+                    "init": {"image": IMAGE, "container_name": "init", "network_mode": "none",
+                             "volumes": ["./data/db:/db:rw"]},
+                    "api": {"image": image, "container_name": "worker", "networks": ["private"],
+                            "depends_on": {"init": {"condition": "service_completed_successfully"}},
+                            "volumes": ["./secrets/entry:/entry:ro", "store:/var/data:rw"]}},
+                "networks": {"private": {"ipam": {"config": [{"subnet": "10.10.0.0/24"}]}}},
+                "volumes": {"store": {}}}}
+
+
+def payload(root):
+    """One tiny Docker OCI image with real content digests."""
+    root.mkdir()
+    blobs = root / "blobs/sha256"
+    blobs.mkdir(parents=True)
+
+    def write(data):
+        b = json.dumps(data).encode()
+        sha = hashlib.sha256(b).hexdigest()
+        (blobs / sha).write_bytes(b)
+        return {"digest": "sha256:" + sha, "size": len(b)}
+    config = write({"os": "linux"})
+    index = write({"config": config, "layers": []})
+    index["annotations"] = {"io.containerd.image.name": "library/api:v1"}
+    raw = {"Config": "blobs/sha256/" + config["digest"][7:], "RepoTags": ["library/api:v1"], "Layers": []}
+    (root / "index.json").write_text(json.dumps({"manifests": [index]}))
+    (root / "manifest.json").write_text(json.dumps([raw]))
+    (root / "oci-layout").write_text(json.dumps({"imageLayoutVersion": "1.0.0"}))
+    return config["digest"]
+
+
+class Daemon:
+    def __init__(self):
+        self.objects = {kind: {} for kind in ("image", "container", "network", "volume")}
+        self.objects["image"] = {"v1": {"Id": IMAGE}, "v2": {"Id": NEXT}}
+        self.generation = 0
+        self.fail = False
+
+    def inspect(self, kind, name):
+        for key, obj in self.objects[kind].items():
+            if key == name or obj.get("Id") == name:
+                return obj
+
+    def command(self, args, **options):
+        if args[0] == "ip":
+            return "[]"
+        if args[1] == "info":
+            return '{"DockerRootDir":"/"}'
+        if args[1] == "compose":
+            if "up" in args:
+                doc = json.loads(Path(args[args.index("--file") + 1]).read_text())
+                self.generation += 1
+                for kind, key, name in target.planned(doc, APP):
+                    section = "services" if kind == "container" else kind + "s"
+                    row = doc[section][key]
+                    role = "service" if kind == "container" else kind
+                    labels = {**row["labels"], target.COMPOSE + role: key, target.COMPOSE + "project": APP}
+                    item = {"Name": name, "Id": key + str(self.generation), "Labels": labels}
+                    if kind == "container":
+                        item.update(Config={"Labels": labels}, Image=row["image"],
+                                    State={"Running": key != "init", "Status": "exited", "ExitCode": 0})
+                        self.objects[kind][name] = item
+                    else:
+                        item.update(CreatedAt="time", Mountpoint="/var/data", IPAM={}, Options={})
+                        self.objects[kind].setdefault(name, item)
+            if "logs" in args:
+                return "redact-me"
+        elif args[1] == "exec":
+            if self.fail:
+                raise target.Rejected("check failed")
+        elif args[1] == "stop":
+            self.inspect("container", args[2])["State"]["Running"] = False
+        elif args[2] == "rm":
+            obj = self.inspect(args[1], args[-1])
+            del self.objects[args[1]][obj["Name"]]
+        else:
+            raise AssertionError(args)
+        return ""
+
+
+class ManagedTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        home = patch.dict(os.environ, {"HOME": tmp.name})
+        home.start()
+        self.addCleanup(home.stop)
+        self.root = Path(tmp.name) / "managed"
+        self.daemon = Daemon()
+        self.client = dict(root=self.root, project=APP, host="dev@example.invalid")
+        self.archives = {IMAGE: {"index": IMAGE, "tag": "v1", "entries": {}}, NEXT: {"index": NEXT, "tag": "v2", "entries": {}}}
+        for module, name, replacement in (
+            (target, "inspect", self.daemon.inspect),
+            (target, "inventory", lambda kind: list(self.daemon.objects[kind].values())),
+            (target, "command", self.daemon.command),
+            (managed, "_describe", lambda k, p: self.archives[k]),
+            (managed, "_call", lambda _, req: target.execute(copy.deepcopy(req))),
+        ):
+            mock = patch.object(module, name, replacement)
+            mock.start()
+            self.addCleanup(mock.stop)
+
+    def call(self, op, **kwargs):
+        return managed.run(op, **self.client, **kwargs)
+
+    def deploy(self, **kwargs):
+        return self.call("deploy", spec=spec(), grants=["permit"], files={"secrets/entry": BINDING},
+                         images={IMAGE: "archive"}, **kwargs)
+
+    def apply(self, op, **kwargs):
+        plan = self.call(op)
+        return self.call(op, expected_revision=plan["revision"], plan_sha256=plan["plan_sha256"],
+                         apply=True, **kwargs)
+
+    def test_lifecycle_and_ownership(self):
+        self.assertEqual(self.call("status")["state"], "EMPTY")
+        self.deploy(dry_run=True)
+        self.assertFalse(self.root.exists())
+        initial = self.deploy(request_id="alpha")
+        self.assertEqual(initial["observed_state"], "READY")
+        self.assertTrue(self.deploy(request_id="alpha")["replayed"])
+        self.assertNotIn("redact-me", (self.root / "ledger.json").read_text())
+        self.assertNotIn("redact-me", self.call("logs")["logs"])
+        self.assertEqual((self.root / "generations/alpha/secrets/entry").stat().st_mode & 0o777, 0o600)
+        with self.assertRaises(target.Rejected):
+            self.deploy()
+        with self.assertRaises(target.Rejected):
+            self.call("update", spec=spec(NEXT), images={NEXT: "archive"})
+        self.call("stop")
+        with self.assertRaises(target.Rejected):
+            self.call("update", spec=spec(NEXT))
+        self.assertTrue(self.call("update", spec=spec())["unchanged"])
+        queued = self.call("update", spec=spec(NEXT), images={NEXT: "archive"})
+        self.assertEqual(queued["state"], "STAGED")
+        with self.assertRaises(target.Rejected):
+            self.call("start")
+        with self.assertRaises(target.Rejected):
+            self.call("start", expected_revision=initial["revision"], grants=["permit"])
+        self.assertEqual(self.call("start", grants=["permit"])["previous"], RELEASE)
+        self.assertEqual(self.call("rollback")["current"], RELEASE)
+        self.call("stop")
+        with self.assertRaises(target.Rejected):
+            self.call("clean", apply=True)
+        self.assertEqual(self.apply("clean")["state"], "RETIRED")
+        self.assertIn("stack_store", self.daemon.objects["volume"])
+        self.assertEqual(self.apply("restore-retired")["observed_state"], "READY")
+        self.daemon.objects["container"]["worker"]["Id"] = "other"
+        self.assertEqual(self.call("status")["observed_state"], "UNKNOWN")
+        with self.assertRaises(target.Rejected):
+            self.call("stop")
+
+    def test_authorization_replay_and_mutated_plan(self):
+        self.deploy(request_id="first")
+        with self.assertRaises(target.Rejected):
+            self.call("deploy", spec=spec(NEXT), images={IMAGE: "a", NEXT: "b"},
+                      grants=["permit"], request_id="first")
+        self.call("stop")
+        initial = self.call("clean")
+        self.call("start", grants=["permit"])
+        self.call("stop")
+        with self.assertRaises(target.Rejected):
+            self.call("clean", expected_revision=initial["revision"],
+                      apply=True, plan_sha256=initial["plan_sha256"])
+        with self.assertRaises(target.Rejected):
+            self.call("clean", expected_revision=self.call("status")["revision"],
+                      apply=True, plan_sha256="bad")
+        with self.assertRaises(DevtoolError):
+            self.call("update", spec=spec(), files={"secrets/entry": b"new"})
+        self.assertEqual(self.call("status")["state"], "STOPPED")
+
+    def test_oci_transfer_import_and_resume(self):
+        contents = b"shared"
+        sha = hashlib.sha256(contents).hexdigest()
+        archive = self.archives[IMAGE]
+        archive["entries"] = {"blobs/sha256/" + sha: [sha, len(contents)]}
+        self.daemon.objects["image"].pop("v1")
+        def fake_command(args, **options):
+            if args[1:3] == ["image", "load"]:
+                self.daemon.objects["image"]["v1"] = {"Id": IMAGE}
+                return ""
+            return self.daemon.command(args, **options)
+        def mock_rsync(client, images, missing, key):
+            self.assertEqual(list(missing), [IMAGE])
+            dest = self.root / "incoming" / key / IMAGE[7:] / missing[IMAGE][0]
+            dest.parent.mkdir(parents=True)
+            dest.write_bytes(contents)
+            return {"sent": 81, "received": 40}
+        with patch.object(managed, "_send", side_effect=DevtoolError("interrupted")):
+            with self.assertRaises(DevtoolError):
+                self.deploy(request_id="resume")
+        with patch.object(target, "command", fake_command), patch.object(managed, "_send", mock_rsync):
+            result = self.deploy(request_id="resume")
+            self.assertEqual(result["state"], "READY")
+            self.assertEqual(result["rsync_bytes"]["sent"], 81)
+        self.apply("clean-cache")
+        self.assertEqual((self.root / "cache" / sha).read_bytes(), contents)
+
+    def test_private_paths_and_preflight(self):
+        for field in ({"network_mode": "host"}, {"volumes": ["./data/../dir:/etc:rw"]},
+                      {"volumes": ["./secrets/key:/secret:rw"]}, {"build": "."}):
+            declaration = spec()
+            declaration["compose"]["services"]["api"].update(field)
+            with self.assertRaises(target.Rejected):
+                target.validate(declaration)
+        if hasattr(os, "sched_getaffinity"):
+            cpu = str(min(os.sched_getaffinity(0)))
+            declaration = spec()
+            declaration["compose"]["services"]["api"]["cpuset"] = cpu
+            self.daemon.objects["container"]["other"] = {"Id": "other", "HostConfig": {"CpusetCpus": cpu}}
+            with self.assertRaises(target.Rejected):
+                target.preflight(declaration, set())
+        with self.assertRaises(target.Rejected):
+            target.private_files(self.root, {"secrets/../escape": "Zm9v"})
+
+    def test_unknown_and_recovery(self):
+        self.deploy()
+        self.call("stop")
+        self.call("update", spec=spec(NEXT), images={NEXT: "archive"})
+        self.assertEqual(self.apply("recover")["state"], "STOPPED")
+        self.call("update", spec=spec(NEXT), images={NEXT: "archive"})
+        self.daemon.fail = True
+        with self.assertRaises(target.Rejected):
+            self.call("start", grants=["permit"])
+        self.assertEqual(self.call("status")["pending"], "start")
+        self.daemon.fail = False
+        self.assertEqual(self.apply("recover")["current"], RELEASE)
+
+    def test_reservation_and_cache(self):
+        with patch.object(managed, "_send", side_effect=DevtoolError("unavailable")):
+            with self.assertRaises(DevtoolError):
+                self.deploy(request_id="first")
+        self.assertEqual(self.call("status")["transfer"], "first")
+        with self.assertRaises(target.Rejected):
+            self.deploy(request_id="second")
+        self.apply("cancel-transfer", request_id="first")
+        self.deploy(request_id="second")
+        cache = self.root / "cache"
+        (cache / RELEASE).write_bytes(b"unused")
+        (cache / "other").write_bytes(b"keep")
+        self.apply("clean-cache")
+        self.assertFalse((cache / RELEASE).exists())
+        self.assertTrue((cache / "other").exists())
+        self.assertFalse(self.call("clean-images")["tags"])
+
+    def test_device_directory_requires_identity_and_grants(self):
+        item = spec()
+        row = item["compose"]["services"]["api"]
+        mount = "/dev/synthetic/bus:/dev/synthetic/bus:rw"
+        row["volumes"] = [mount]
+        with self.assertRaises(target.Rejected):
+            target.validate(item)
+        for op in ("deploy", "update", "start", "recover", "rollback", "restore-retired"):
+            item["required"][op] = ["hardware"]
+        target.validate(item)
+        with patch.object(Path, "is_dir", return_value=True):
+            with patch.object(Path, "resolve", return_value=Path("/dev/synthetic/bus")):
+                bind = target.device_directory(mount, item, online=True)
+                self.assertFalse(bind["bind"]["create_host_path"])
+                self.assertFalse(bind["read_only"])
+            with patch.object(Path, "resolve", return_value=Path("/linked")):
+                with self.assertRaises(target.Rejected):
+                    target.device_directory(mount, item, online=True)
+        for bad in ("/dev:/dev:rw", "/dev/shm:/dev/shm:rw", "/dev/test:/other:ro",
+                    "/dev/../etc:/dev/../etc:ro", "/dev/test:/dev/test", "/etc:/etc:rw"):
+            row["volumes"] = [bad]
+            with self.assertRaises(target.Rejected):
+                target.validate(item)
+
+    def test_refuse_conflicts(self):
+        with self.assertRaises(target.Rejected):
+            self.call("deploy", spec=spec())
+        for row in [{"known_networks": ["10.10.0.0/16"]}, {"min_free_bytes": 2**64}]:
+            with self.assertRaises(target.Rejected):
+                self.call("deploy", spec={**spec(), **row}, grants=["permit"], images={IMAGE: "archive"})
+        self.daemon.objects["container"]["worker"] = {"Name": "worker"}
+        with self.assertRaises(target.Rejected):
+            self.deploy()
+        fd = os.open(Path.home(), os.O_DIRECTORY)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            with self.assertRaises(target.Rejected):
+                self.call("status")
+        finally:
+            os.close(fd)
+
+
+class DeliveryTests(unittest.TestCase):
+    def test_cached_members_are_selected_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            key = payload(directory / "payload")
+            item = managed._describe(key, directory / "payload")
+            missing, size = target.cached_files(directory, {key: item, NEXT: item})
+            self.assertEqual(set(missing), {key})
+            self.assertGreater(size, 0)
+            (directory / "cache").mkdir()
+            for name, (sha, _) in item["entries"].items():
+                (directory / "cache" / sha).write_bytes((directory / "payload" / name).read_bytes())
+            self.assertEqual(target.cached_files(directory, {key: item}), ({}, 0))
+            (directory / "cache" / key[7:]).write_bytes(b"bad")
+            with self.assertRaises(target.Rejected):
+                target.cached_files(directory, {key: item})
+
+    def test_storage_identity_and_root_set(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            extra = str(Path(tmp) / "runtime")
+            Path(extra).mkdir()
+            info = {"ID": "daemon", "DockerRootDir": tmp, "Driver": "overlayfs",
+                    "DriverStatus": [["driver-type", "io.containerd.snapshotter.v1"]],
+                    "ContainerdCommit": {"ID": "rev"}}
+            declaration = {"schema": 1, "daemon_id": "daemon", "docker_root": tmp,
+                           "driver": "overlayfs", "driver_type": "io.containerd.snapshotter.v1",
+                           "containerd_commit": "rev", "containerd_root": extra, "storage_roots": [tmp, extra]}
+            self.assertEqual(target.storage_roots(info, {"docker_storage": declaration}),
+                             [Path(tmp), Path(extra)])
+            for changed in ({"daemon_id": "changed"}, {"storage_roots": [tmp]}, {"driver": "other"}):
+                with self.assertRaises(target.Rejected):
+                    target.storage_roots(info, {"docker_storage": {**declaration, **changed}})
+
+    def test_worker_protocol_no_install(self):
+        run = subprocess.run
+        with tempfile.TemporaryDirectory() as tmp:
+            def local(args, **kwargs):
+                self.assertEqual(args[0], "ssh")
+                self.assertNotIn("opaque-grant", args[-1])
+                kwargs["env"]["HOME"] = tmp
+                return run(["sh", "-c", args[-1]], **kwargs)
+            with patch.object(managed.subprocess, "run", local):
+                result = managed.run("status", host="dev@example.invalid", root=Path(tmp) / "remote",
+                                     project="local", grants=["opaque-grant"])
+                self.assertEqual(result["state"], "EMPTY")

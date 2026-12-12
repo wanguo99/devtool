@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.15.1
+
+- Verify portable deployment inputs and run managed Compose transactions against one SSH endpoint.
+
 ## 0.15.0
 
 - Add isolated device inputs, scoped project discovery, offline managed task planning and unbound declaration export.
