@@ -134,18 +134,63 @@ def device_directory(mount, spec, *, online):
             "bind": {"create_host_path": False}}
 
 
+def check_system_slice(reserved):
+    """Verify the exact parent used when a login has narrower CPU affinity."""
+    try:
+        require(not any(os.environ.get(k) for k in ("DOCKER_HOST", "DOCKER_CONTEXT")),
+                "CPU check requires the default local daemon")
+        endpoint = command(["docker", "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"]).strip()
+        require(endpoint == "unix:///var/run/docker.sock", "Unverified Docker endpoint")
+        socket = Path("/var/run/docker.sock").lstat()
+        require(stat.S_ISSOCK(socket.st_mode) and socket.st_uid == 0, "Unverified Docker socket")
+        info = json.loads(command(["docker", "info", "--format", "{{json .}}"]))
+        options = info.get("SecurityOptions")
+        require(info.get("CgroupDriver") == "systemd" and str(info.get("CgroupVersion")) == "2"
+                and isinstance(options, list) and options and all(isinstance(x, str) for x in options)
+                and "rootless" not in str(options).lower() and info.get("CPUSet", True) is True,
+                "Unverified container CPU isolation")
+        parent = Path("/sys/fs/cgroup/system.slice")
+        require(parent.resolve(strict=True) == parent and "cpuset" in (parent / "cgroup.controllers").read_text().split(),
+                "Missing cpuset controller")
+        effective = cpus((parent / "cpuset.cpus.effective").read_text().strip())
+        require(reserved <= effective, "CPU set unavailable in container parent")
+    except (OSError, TypeError, ValueError, AttributeError, RuntimeError, subprocess.SubprocessError):
+        raise Rejected("Cannot verify container CPU availability") from None
+
+
+def check_placement(container, assignment):
+    """Verify a running container's actual sibling scope after activation."""
+    try:
+        require(container["HostConfig"].get("CgroupParent") == "system.slice"
+                and cpus(container["HostConfig"]["CpusetCpus"]) == cpus(assignment),
+                "Container CPU binding changed")
+        pid = container["State"]["Pid"]
+        identity = container["Id"]
+        require(type(pid) is int and pid > 0 and SHA.fullmatch(identity), "Invalid container process")
+        scope = "/system.slice/docker-" + identity + ".scope"
+        require(Path(f"/proc/{pid}/cgroup").read_text().strip() == "0::" + scope, "Unexpected container scope")
+        file = Path("/sys/fs/cgroup" + scope) / "cpuset.cpus.effective"
+        require(cpus(file.read_text().strip()) == cpus(assignment), "Effective CPU set differs")
+    except (OSError, TypeError, KeyError, ValueError):
+        raise Rejected("Cannot verify container placement") from None
+
+
+def requested_cpus(compose):
+    return {cpu for row in compose["services"].values() if row.get("cpuset")
+            for cpu in cpus(row["cpuset"])}
+
+
 def preflight(spec, owned):
     compose = spec["compose"]
-    reserved = set()
+    reserved = requested_cpus(compose)
     for row in compose["services"].values():
-        if row.get("cpuset"):
-            reserved.update(cpus(row["cpuset"]))
         for mount in row.get("volumes", []):
             if mount.startswith("/dev/"):
                 device_directory(mount, spec, online=True)
         for device in row.get("devices", []):
             require(Path(device.split(":")[0]).exists(), "Required device absent")
-    require(reserved <= os.sched_getaffinity(0), "CPU set unavailable")
+    if not reserved <= os.sched_getaffinity(0):
+        check_system_slice(reserved)
     for container in inventory("container"):
         if container["Id"] not in owned:
             used = container["HostConfig"].get("CpusetCpus")
@@ -192,7 +237,7 @@ def validate(spec):
         require(NAME.fullmatch(key) and NAME.fullmatch(name) and name not in names, "Invalid container name")
         names.add(name)
         require(re.fullmatch(r"sha256:[a-f0-9]{64}", row["image"]), "Use exact image config IDs")
-        forbidden = {"build", "pull_policy", "extends", "deploy", "profiles", "env_file", "volumes_from",
+        forbidden = {"cgroup_parent", "build", "pull_policy", "extends", "deploy", "profiles", "env_file", "volumes_from",
                      "provider", "develop", "post_start", "pre_stop", "label_file"}
         require(not forbidden.intersection(row), "Unsupported service directive")
         mode = row.get("network_mode")
@@ -296,6 +341,13 @@ def escape(value):
 
 def compose_file(folder, record, project, owner):
     doc = copy.deepcopy(record["spec"]["compose"])
+    reserved = requested_cpus(doc)
+    if not reserved <= os.sched_getaffinity(0):
+        check_system_slice(reserved)
+        record["system_slice"] = True
+        for row in doc["services"].values():
+            if row.get("cpuset"):
+                row["cgroup_parent"] = "system.slice"
     for section in ("networks", "volumes"):
         for key, row in doc.get(section, {}).items():
             doc[section][key] = {**(row or {}), "labels": {OWNER: owner}}
@@ -331,10 +383,19 @@ def verify_files(folder, record):
 
 def start(folder, record, project, owner):
     verify_files(folder, record)
+    reserved = requested_cpus(record["spec"]["compose"])
+    if record.get("system_slice"):
+        check_system_slice(reserved)
+    else:
+        require(reserved <= os.sched_getaffinity(0), "Existing release has no verified CPU parent")
     command([*compose_command(folder, project), "up", "-d", "--no-build", "--pull", "never",
              "--wait", "--wait-timeout", "120"], timeout=240)
     resources, states = owned_objects(record, project, owner)
     require(set(states.values()) <= {"done", "healthy"}, "Service not ready")
+    if record.get("system_slice"):
+        for key, row in record["spec"]["compose"]["services"].items():
+            if row.get("cpuset") and states[key] != "done":
+                check_placement(inspect("container", resources["container:" + key]), row["cpuset"])
     for key, argv in record["spec"].get("checks", {}).items():
         command(["docker", "exec", resources["container:" + key], *argv])
     record["resources"] = resources

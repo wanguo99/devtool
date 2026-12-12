@@ -5,7 +5,9 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import stat
 import subprocess
+from types import SimpleNamespace
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -293,6 +295,63 @@ class ManagedTests(unittest.TestCase):
             row["volumes"] = [bad]
             with self.assertRaises(target.Rejected):
                 target.validate(item)
+
+    def test_verified_sibling_scope(self):
+        socket = SimpleNamespace(st_mode=stat.S_IFSOCK, st_uid=0)
+        info = {"CgroupDriver": "systemd", "CgroupVersion": "2",
+                "SecurityOptions": ["name=cgroupns"], "NCPU": 2, "CPUSet": True}
+        with patch.dict(os.environ, {}, clear=True), patch.object(Path, "lstat", return_value=socket), \
+                patch.object(Path, "resolve", return_value=Path("/sys/fs/cgroup/system.slice")), \
+                patch.object(Path, "read_text", side_effect=["cpu cpuset", "0-31"]), \
+                patch.object(target, "command", side_effect=["unix:///var/run/docker.sock", json.dumps(info)]):
+            target.check_system_slice({3, 5})
+        item = spec()
+        item["compose"]["services"]["api"]["cpuset"] = "3-5"
+        with patch.object(os, "sched_getaffinity", return_value={0, 1}), \
+                patch.object(target, "check_system_slice") as check:
+            target.preflight(item, set())
+            check.assert_called_with({3, 4, 5})
+            folder = self.root / "generations" / "fixture"
+            target.secure(folder)
+            target.private_files(folder, {"secrets/entry": "e30="})
+            record = {"spec": item, "request_id": "fixture", "ids": {"init": IMAGE, "api": IMAGE}}
+            target.compose_file(folder, record, APP, "fixture")
+            compose = json.loads((folder / "compose.json").read_text())
+            self.assertEqual(compose["services"]["api"]["cgroup_parent"], "system.slice")
+            self.assertNotIn("cgroup_parent", compose["services"]["init"])
+            self.daemon.objects["container"]["other"] = {"Id": "other", "HostConfig": {"CpusetCpus": "4"}}
+            with self.assertRaises(target.Rejected):
+                target.preflight(item, set())
+
+    def test_fail_closed_cpu_evidence(self):
+        socket = SimpleNamespace(st_mode=stat.S_IFSOCK, st_uid=0)
+        info = {"CgroupDriver": "systemd", "CgroupVersion": "2", "SecurityOptions": ["name=cgroupns"]}
+        with patch.dict(os.environ, {}, clear=True), patch.object(Path, "lstat", return_value=socket), \
+                patch.object(Path, "resolve", return_value=Path("/sys/fs/cgroup/system.slice")):
+            for endpoint, delta, evidence in (
+                    ("tcp://example.invalid", {}, []),
+                    ("unix:///var/run/docker.sock", {"SecurityOptions": ["name=rootless"]}, []),
+                    ("unix:///var/run/docker.sock", {"SecurityOptions": None}, []),
+                    ("unix:///var/run/docker.sock", {"CgroupVersion": "1"}, []),
+                    ("unix:///var/run/docker.sock", {"CgroupDriver": "cgroupfs"}, []),
+                    ("unix:///var/run/docker.sock", {"CPUSet": False}, []),
+                    ("unix:///var/run/docker.sock", {}, [PermissionError()]),
+                    ("unix:///var/run/docker.sock", {}, ["cpuset", "0-3"])):
+                with patch.object(target, "command", side_effect=[endpoint, json.dumps({**info, **delta})]), \
+                        patch.object(Path, "read_text", side_effect=evidence), self.assertRaises(target.Rejected):
+                    target.check_system_slice({4})
+            with patch.dict(os.environ, {"DOCKER_HOST": "tcp://example.invalid"}), self.assertRaises(target.Rejected):
+                target.check_system_slice({4})
+
+    def test_post_start_effective_cpus(self):
+        row = {"Id": RELEASE, "State": {"Pid": 123},
+               "HostConfig": {"CpusetCpus": "4,5", "CgroupParent": "system.slice"}}
+        path = "0::/system.slice/docker-" + RELEASE + ".scope"
+        with patch.object(Path, "read_text", side_effect=[path, "4-5"]):
+            target.check_placement(row, "4-5")
+        for evidence in ([path, "4"], ["0::/other"], [PermissionError()]):
+            with patch.object(Path, "read_text", side_effect=evidence), self.assertRaises(target.Rejected):
+                target.check_placement(row, "4-5")
 
     def test_refuse_conflicts(self):
         with self.assertRaises(target.Rejected):

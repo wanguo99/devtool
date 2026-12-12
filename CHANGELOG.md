@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.15.2
+
+- Check effective service CPU affinity under supported system managers when the SSH session is restricted.
+
 ## 0.15.1
 
 - Verify portable deployment inputs and run managed Compose transactions against one SSH endpoint.

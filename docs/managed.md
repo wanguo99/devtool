@@ -1,7 +1,7 @@
 # Managed Compose transactions
 
 Use an independently approved release and verifier, one explicit SSH target
-and an absolute instance directory. The target needs Python 3.11+, rsync,
+and an absolute instance directory. The controller uses Python 3.11+ or the portable binary. The target needs Python 3.10+, rsync,
 Docker Compose v2 with the wait option and iproute2. The controller passes
 the packaged standard-library worker to Python over SSH stdin and checks
 its digest. No engine is installed on the device. SSH and rsync use the
@@ -46,6 +46,20 @@ can initialize shared data before dependents start. A failed health or
 command check leaves the transaction pending. Explicit log requests apply
 literal redaction of private input values. Components must still keep
 sensitive information out of logs.
+
+## CPU placement
+
+A task normally uses CPUs within its SSH process affinity. A login and the
+Docker daemon can both have narrower affinity than containers created in
+separate systemd scopes. For a request outside login affinity, require the
+local root-owned Docker socket, a rootful systemd daemon on cgroup v2, an
+available cpuset controller and a readable effective CPU set for
+`system.slice`. No remote context or environment override is eligible.
+The worker pins the container parent to that verified slice, rejects
+conflicts with other containers and rechecks the effective CPU assignment
+and actual scope of each long-running service after startup. No CPU count
+alone can widen the allowed mask. A missing or ambiguous observation
+prevents readiness.
 
 ## Operations
 
