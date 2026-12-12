@@ -115,3 +115,8 @@ adapter against independently supplied SHA-256 and caches verified bytes
 privately. It does not implement product manifests, SSH policy, Compose
 topology, or lifecycle logic. The explicit adapter entry point is not consulted
 on ordinary configured task plans.
+
+Device binding is opt-in. The configuration layer validates the project
+contract and reads private files separately. Planning resolves public leaves
+and keeps file bytes separate. The CLI selects this route before authentication.
+Ordinary task planning rejects unbound managed targets.

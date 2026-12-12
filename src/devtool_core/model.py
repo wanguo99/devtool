@@ -167,6 +167,7 @@ class Project:
     config: Path | None = None
     prefixes: dict[str, str] = field(default_factory=dict)
     effective_config: bytes | None = None
+    device: dict | None = None
 
     @property
     def remote_workspace_prefix(self):

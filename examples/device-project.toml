@@ -1,0 +1,16 @@
+[project]
+name = "demo"
+[device]
+project = "demo"
+profile = "edge"
+root = "/srv/demo"
+public = ["cores[0]"]
+files = {"secrets/credentials.json" = "account"}
+required = {deploy = ["maintenance"]}
+[tasks."deploy.web"]
+target = "device.web"
+commands = [["server", "--cores", "{{device.cores[0]}}"]]
+container = { container_name = "demo-web", cpuset = "{{device.cores[0]}}" }
+check = ["test", "-f", "/ready"]
+[tasks."deploy.all"]
+dependencies = ["deploy.web"]

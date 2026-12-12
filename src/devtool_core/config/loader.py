@@ -7,6 +7,7 @@ from dataclasses import replace
 from ..model import DevtoolError, Project, identifier
 from ..planning.graph import TaskGraph
 from .identity import configuration_name
+from .device import contract
 from .schema import fields, mapping
 from .parameters import parse_parameters, parse_options
 from .targets import parse_targets
@@ -22,7 +23,7 @@ def read_project(config: Path, *, root: Path | None = None, allow_providers=Fals
     root = (root or config.parent).resolve()
     config = config.resolve()
     data = read_document(config, root=root)
-    fields(data, {"schema", "project", "defaults", "parameters", "aliases", "tasks", "targets", "providers", "commands", "options", "transfer_history", "prefixes"}, "configuration")
+    fields(data, {"device", "schema", "project", "defaults", "parameters", "aliases", "tasks", "targets", "providers", "commands", "options", "transfer_history", "prefixes"}, "configuration")
     effective = encode_document(data)
     name = configuration_name(data, root)
     transfer_history = parse_transfer_history(data, root)
@@ -30,10 +31,14 @@ def read_project(config: Path, *, root: Path | None = None, allow_providers=Fals
     defaults = fields(data.get("defaults", {}), {"module", "env"}, "defaults")
     module = identifier(defaults.get("module", "all"), "default module")
     data = extend_config(data, config, root, allow_providers, name)
+    declaration, managed = contract(data)
     data, sources, disabled = expand_module_tasks(data)
     parameters = parse_parameters(data)
     options = parse_options(data, parameters)
     targets = parse_targets(data)
+    if managed.keys() & targets.keys():
+        raise DevtoolError("conflicting managed target")
+    targets.update(managed)
     tasks, global_env = parse_tasks(data, defaults, parameters, targets)
     if sources:
         from ..sources.groups import source_tasks
@@ -50,4 +55,4 @@ def read_project(config: Path, *, root: Path | None = None, allow_providers=Fals
         identifier(key, "alias")
         if key in tasks or not isinstance(target, str) or target not in tasks:
             raise DevtoolError(f"alias {key!r} conflicts with a task or points to an unknown task")
-    return Project(name, root, tasks, parameters, dict(aliases), module, targets, options, transfer_history, disabled, config, prefixes, effective)
+    return Project(name, root, tasks, parameters, dict(aliases), module, targets, options, transfer_history, disabled, config, prefixes, effective, declaration)

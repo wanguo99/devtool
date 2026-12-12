@@ -399,3 +399,30 @@ Projects can define native CLI option names via `[options]`, computed defaults v
 ### Output location
 
 `DEVTOOL_OUTPUT_ROOT` defaults to `output` relative to the project. It may name a dedicated absolute directory. `config --migrate` preserves a valid legacy TOML link and writes the new selection. Explicit `-c` never modifies selection. Default transfer history is `output/state/transfer-history.jsonl` (an explicit `path` remains unchanged).
+
+## Managed device inputs
+
+A project can declare a device profile and an absolute deployment root as in
+[the offline example](../examples/device-project.toml). Each service is a task
+named `deploy.NAME` with target `device.NAME`, one argv array and optional
+`check`, `dependencies` and `container` fields. Only service dependencies
+are allowed. A one-shot helper declares `oneshot=true` and an existing
+`image_key`. The engine never executes these tasks on the local machine.
+The project owns service names, topology and authorization labels.
+
+Use a private owner-only TOML with `[device]` (host in user@host form,
+optional port and password) and `[profiles.KEY]`. Each public path names
+one scalar relative to either table. Paths cannot shadow each other.
+The example expects an account table plus an edge profile with a cores
+array. `files` maps private paths under secrets/ to JSON inputs.
+No private file content or authentication is returned by a plan.
+
+- `devtool device-check --device-config FILE` checks file access and structure.
+- `devtool -c PROJECT device-check --device-config FILE` also checks binding.
+- `devtool -c PROJECT plan deploy --device-config FILE` renders public arguments offline.
+- `devtool -c PROJECT device-export` emits only the unbound deployment declaration.
+  Optional `--output PATH` creates a new file and refuses to overwrite one.
+
+Set `DEVTOOL_CONFIG_DIRS` to a colon-separated list of simple subdirectory
+names under configs to restrict interactive project discovery. Explicit
+project selections still go through normal validation.

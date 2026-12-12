@@ -1,0 +1,100 @@
+import contextlib
+import io
+import json
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from devtool_core.cli.application import main
+from devtool_core.config import read_project
+from devtool_core.config.selection import configuration_choices
+from devtool_core.model import DevtoolError
+from devtool_core.planning.device import bind
+
+
+EXAMPLE = Path(__file__).resolve().parents[2] / "examples/device-project.toml"
+
+
+class Devices(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.project = self.root / "project.toml"
+        self.project.write_bytes(EXAMPLE.read_bytes())
+        self.device = self.root / "host.toml"
+        self.device.write_text('[device]\nhost="tester@example.invalid"\npassword="auth-canary"\n'
+                               '[device.account]\nentry="file-canary"\n[profiles.edge]\ncores=["2-4"]\n')
+        self.device.chmod(0o600)
+
+    def invoke(self, *args, fail=False):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+            try:
+                status = main(["--project", str(self.root), *args])
+            except SystemExit as exc:
+                status = exc.code
+        result = output.getvalue()
+        self.assertNotIn("canary", result)
+        self.assertEqual(status != 0, fail, result)
+        return result
+
+    def test_selection_and_binding(self):
+        checked = self.invoke("--device-config=host.toml", "device-check", "-c", "project.toml")
+        self.assertTrue(json.loads(checked)["project_checked"])
+        result = self.invoke("-c", "project.toml", "deploy", "--device-config", "host.toml", "--dry-run")
+        self.assertEqual(json.loads(result)["tasks"]["web"]["commands"][0][-1], "2-4")
+        self.assertNotIn("example.invalid", result)
+        self.assertFalse((self.root / "output").exists())
+        self.assertEqual(json.loads(self.invoke("device-check", "--device-config", "host.toml"))["profiles"], ["edge"])
+
+    def test_only_approved_fields(self):
+        project = read_project(self.project)
+        with self.assertRaises(DevtoolError):
+            bind(project.device, {"account": {}}, {"edge": {"cores": "invalid"}})
+        with self.assertRaises(DevtoolError):
+            bind(project.device, {"account": {}, "cores": ["0"]}, {"edge": {"cores": ["2"]}})
+        for name in ("password", "account.entry", "host", "undeclared"):
+            text = EXAMPLE.read_text().replace("device.cores[0]", "device." + name)
+            if name != "undeclared":
+                text = text.replace('["cores[0]"]', '["' + name + '"]')
+            self.project.write_text(text)
+            with self.assertRaises(DevtoolError):
+                read_project(self.project)
+
+    def test_unbound_managed_commands_never_fall_back(self):
+        self.invoke("-c", "project.toml", "plan", "deploy", fail=True)
+        self.invoke("-c", "project.toml", "plan", "deploy", "--device-config", "host.toml")
+        self.invoke("--device-config", "host.toml", "deploy", fail=True)
+        self.invoke("-c", "host.toml", "validate", fail=True)
+
+    def test_unbound_export_and_mismatch(self):
+        self.device.unlink()
+        declaration = json.loads(self.invoke("-c", "project.toml", "device-export"))
+        self.assertIn("{{device.cores[0]}}", declaration["tasks"]["web"]["commands"][0])
+        with self.assertRaises(DevtoolError):
+            bind(declaration, {}, {"other": {}})
+
+    def test_device_input_rejections(self):
+        check = ("device-check", "--device-config", "host.toml")
+        for flags in (("--host", "tester@other"), ("--device-config=host.toml",), ("--ssh-auth", "key"),
+                      ("--", "trailing"), ("--environment", "file")):
+            self.invoke(*check, *flags, fail=True)
+        self.device.chmod(0o644)
+        self.invoke(*check, fail=True)
+        self.device.chmod(0o600)
+        link = self.root / "link.toml"
+        link.symlink_to(self.device)
+        self.invoke("device-check", "--device-config", link.name, fail=True)
+        self.device.write_text('[device]\npassword="parse-canary')
+        self.invoke(*check, fail=True)
+
+    def test_project_discovery_filter(self):
+        with patch.dict(os.environ, DEVTOOL_CONFIG_DIRS="products"):
+            for name in ("products", "hosts"):
+                directory = self.root / "configs" / name
+                directory.mkdir(parents=True)
+                (directory / "p.toml").write_bytes(EXAMPLE.read_bytes())
+            self.assertEqual(configuration_choices(self.root), [self.root / "configs/products/p.toml"])

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.15.0
+
+- Add isolated device inputs, scoped project discovery, offline managed task planning and unbound declaration export.
+
 ## 0.14.7
 
 - Run binary packaging from an immutable local builder without overwriting shared tags. Fix the build process hash seed for reproducible Python archives.

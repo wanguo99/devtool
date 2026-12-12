@@ -38,15 +38,22 @@ def configuration_choices(root):
     Never traverse source checkouts, caches, hidden directories or symlink
     directories, and never execute providers while discovering choices.
     """
-    candidates = list(root.glob("*.toml"))
+    scopes = os.environ.get("DEVTOOL_CONFIG_DIRS")
+    selected = set(scopes.split(os.pathsep)) if scopes else set()
+    if any(not key.isidentifier() for key in selected):
+        raise DevtoolError("expected simple directory names in DEVTOOL_CONFIG_DIRS")
+    candidates = [] if selected else list(root.glob("*.toml"))
     directory = root / "configs"
     if directory.is_dir() and not directory.is_symlink():
         for parent, dirs, files in os.walk(directory):
             dirs[:] = sorted(d for d in dirs if not d.startswith(".") and not (Path(parent)/d).is_symlink())
+            if selected and Path(parent) == directory:
+                dirs[:] = [d for d in dirs if d in selected]
+                continue
             candidates.extend(Path(parent)/f for f in files if f.endswith(".toml"))
     default = default_config_path(root)
     current = default.resolve() if default.suffix == ".toml" and default.is_file() else None
-    if current is not None:
+    if current is not None and not selected:
         candidates.append(current)
     result = set()
     for path in candidates:

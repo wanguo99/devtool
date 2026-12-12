@@ -97,8 +97,11 @@ def finish_plan(plan, *, display=False, check=False, json_output=False, password
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     try:
+        from . import device
+        if device.selected(argv):
+            return device.main(argv)
         argv, password_host, auth_selected, password = command_options(argv)
-    except DevtoolError as exc:
+    except (OSError, DevtoolError) as exc:
         print(f"devtool: {exc}", file=sys.stderr)
         return 2
     index=command_index(argv)

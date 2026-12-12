@@ -525,3 +525,5 @@ port from the selected configuration; a single password session is scoped
 to exactly one endpoint. Password authentication does not itself install
 Devtool on a remote host. Cross-version portable adapter migration is not
 provided: retire the old instance and install a newly sealed package.
+
+See [managed device inputs](docs/configuration.md#managed-device-inputs) for optional target selection, offline checks and declaration export.

@@ -44,6 +44,8 @@ def make_plan(project: Project, requested: str, overrides: dict[str,str] | None=
     def resolved_target(name):
         if name not in resolved_targets:
             from ..runtime.targets import resolve_target
+            if project.targets[name].kind == "managed":
+                raise DevtoolError("managed tasks require --device-config and a verified deployment")
             target = resolve_target(project.targets[name], render, project.root, project.remote_workspace_prefix)
             if name in prepared_targets:
                 if target.engine not in ("", "./devtool"):
