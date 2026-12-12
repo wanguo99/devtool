@@ -54,6 +54,22 @@ class Profiles(unittest.TestCase):
         self.assertEqual(profile_digest(restored.document), profile_digest(profile.document))
         self.assertEqual(read_profile(self.base).document["tasks"]["app"]["source_dependencies"], ["shared"])
 
+    def test_docker_url_can_share_a_fixed_value_across_module_groups(self):
+        self.base.write_text(
+            '[parameters.tools]\nfixed = true\ndefault = "example.invalid/shared@sha256:' + "a"*64 + '"\n'
+            '[tasks.tool.source]\ntype = "docker"\nurl = "{{tools}}"\n'
+            '[tasks.app]\nbuild_image_source = "tool"\nbuild_commands = [["echo", "{{source.image_digest}}"]]\n'
+        )
+        url = "example.invalid/shared@sha256:" + "b"*64
+        self.selected.write_text(f'include = "../base.toml"\n[parameters.tools]\ndefault = "{url}"\n')
+        project = read_project(self.selected, root=self.root)
+        self.assertEqual(make_plan(project, "build.app").steps[0].argv, ("echo", "sha256:" + "b"*64))
+        self.assertEqual(make_plan(project, "download.app").steps[0].argv[-1], url)
+        for override in ("fixed = false", "default = 3", 'default = "{{tools}}"'):
+            self.selected.write_text(f'include = "../base.toml"\n[parameters.tools]\n{override}\n')
+            with self.subTest(override=override), self.assertRaisesRegex(DevtoolError, "fixed string parameter"):
+                read_project(self.selected, root=self.root)
+
     def test_module_requirements_fail_closed_before_checkout_or_download(self):
         self.base.write_text(
             '[tasks.app]\nrequired_sources = ["lib"]\nbuild_image_source = "tool"\n'

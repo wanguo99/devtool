@@ -8,7 +8,7 @@ import math
 from pathlib import Path
 import re
 
-from .model import DevtoolError, identifier, strings, text
+from .model import DevtoolError, PLACEHOLDER, identifier, strings, text
 
 
 CONFIG = "devtool.toml"
@@ -202,11 +202,22 @@ def _resolve_source_bindings(document, path):
     """Expand references after all overlays, before fingerprinting or transfer."""
     modules = list(_source_modules(document.get("tasks"), f"{path}: tasks"))
     checkouts, images = {}, {}
-    for name, task, _ in modules:
+    for name, task, label in modules:
         source = task.get("source")
         if isinstance(source, dict) and "url" in source and source.get("type", "git") == "git":
             checkouts.setdefault(name, []).append(source.get("path", "source/" + name))
         elif isinstance(source, dict) and source.get("type") == "docker":
+            url = source.get("url")
+            match = PLACEHOLDER.fullmatch(url) if isinstance(url, str) else None
+            if match:
+                key = match.group(1)
+                parameters = document.get("parameters")
+                parameter = parameters.get(key) if isinstance(parameters, dict) else None
+                if (not isinstance(parameter, dict) or parameter.get("fixed") is not True
+                        or "derive" in parameter or not isinstance(parameter.get("default"), str)
+                        or "{{" in parameter["default"]):
+                    raise DevtoolError(f"{label}.source.url requires a fixed string parameter {key!r}")
+                source["url"] = text(parameter["default"], f"{label}.source.url")
             images.setdefault(name, []).append(source)
 
     for name, task, label in modules:

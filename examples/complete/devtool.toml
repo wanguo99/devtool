@@ -61,11 +61,15 @@ url = "https://example.invalid/team/module-demo.git"
 path = "source/module-demo"
 branch = "main"
 
+[parameters.demo_image]
+fixed = true
+default = "registry.example.invalid/team/builder@sha256:1111111111111111111111111111111111111111111111111111111111111111"
+
 [tasks.builder-demo]
 
 [tasks.builder-demo.source]
 type = "docker"
-url = "registry.example.invalid/team/builder@sha256:1111111111111111111111111111111111111111111111111111111111111111"
+url = "{{demo_image}}"
 platform = "linux/amd64"
 default = false
 

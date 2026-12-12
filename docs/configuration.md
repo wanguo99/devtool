@@ -150,6 +150,8 @@ Commands run from the project root regardless of the download location. Prefer a
 | `status` | `"enabled"` (default) or `"disabled"`. A disabled task is excluded from all native execution and group selection, including explicit selection. Its state/name are checked but its inactive recipe and source layout are not resolved until enabled. `list` and `validate` report disabled names. Use `status_commands` for the service status operation. The aggregate `tasks.all` object is not a disableable module. |
 | `forward_args` | Optional boolean (default false). For a single-command operation, pass additional business arguments without requiring `--` or duplicate option declarations. Put the module name before business flags. Engine controls remain reserved; after `--` all arguments are literal. A group with a single such member aliases that member; multi-member groups require an explicit single-command recipe to forward arguments. |
 
+To centralize a public Docker image reference, set a Docker source's entire `url` to `"{{name}}"` and declare a string default with `fixed = true` under `[parameters.name]`. The shared reader resolves it once before binding build arguments or planning downloads. Runtime, derived and nested values are rejected. Keep credentials outside the configuration.
+
 In this example, `devtool download checker` prepares the shared checkout and its tool image. A feature profile only needs to override `tasks.app.source.path` and `branch` to redirect both download and test plans.
 
 ```toml

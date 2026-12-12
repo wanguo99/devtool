@@ -288,7 +288,7 @@ url = "https://example.invalid/old.git"
 
 Disabled tasks do not generate executable operations or source downloads; they appear in `list` and `validate`. Declaring an enabled task's source dependency as disabled is an error.
 
-Use `required_sources` when an inherited module needs a minimum set of Git dependencies. The reader uses that list as the default `source_dependencies` and checks explicit replacements. Set `build_image_source` to an enabled, digest-pinned Docker source and pass `{{source.image_digest}}` in a build argument. This keeps the tool's input and its download in sync.
+Use `required_sources` when an inherited module needs a minimum set of Git dependencies. The reader uses that list as the default `source_dependencies` and checks explicit replacements. Set `build_image_source` to an enabled, digest-pinned Docker source and pass `{{source.image_digest}}` in a build argument. This keeps the tool's input and its download in sync. A Docker source URL may reference a fixed string parameter, for example `url = "{{tools_image}}"`.
 
 Use `download_dependencies` for extra downloads such as a tool image that the component does not consume as source code. A module can select one of its Git dependencies with `source.ref` to share its existing checkout. To keep tests aligned with a feature profile, use `source_test_commands = [["python3", "{{source.path}}/tests/check.py"]]`. The profile reader fills in the checkout path after applying all overrides. See [module-oriented tasks](docs/configuration.md#module-oriented-tasks).
 
