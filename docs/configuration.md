@@ -6,7 +6,7 @@ Use `devtool config` in a terminal for a numbered menu of valid project-root TOM
 
 Copy [the reusable configuration template](../templates/devtool.toml) into a new project as `devtool.toml`. The template contains a minimal `commands` object with a harmless doctor command. Add optional TOML tables and fields only as needed; see the [complete example](../examples/complete/devtool.toml). At least one task is required; an empty object does not implicitly select any project action. TOML is the project configuration format. Duplicate keys, date/time values and non-finite numbers are rejected. Run `devtool validate` and `devtool plan` for the intended action before executing it.
 
-A TOML profile may set `include` to one standalone TOML file. Resolve the relative path from the including file within the project. Tables merge recursively, arrays and scalar values replace their base values, and new keys are appended in declaration order.
+A TOML profile may set `include` to one TOML file, which may in turn include its own base. Each path resolves relative to the including file within the project. The reader rejects cycles and applies overlays from the oldest base to the selected profile. Tables merge recursively, arrays and scalar values replace their base values, and new keys are appended in declaration order.
 
 ```toml
 include = "base.toml"

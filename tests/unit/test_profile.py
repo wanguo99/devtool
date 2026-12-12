@@ -42,15 +42,26 @@ class Profiles(unittest.TestCase):
         self.base.write_text(self.base.read_text().replace('"echo", "b"', '"echo", "changed"'))
         self.assertNotEqual(profile_digest(read_profile(self.selected, root=self.root).document), original)
 
-    def test_rejects_external_missing_and_nested_includes(self):
+    def test_rejects_external_missing_and_circular_includes(self):
         for relative in ("../missing.toml", "../../external.toml", "variant.toml", "/base.toml"):
             with self.subTest(relative=relative), self.assertRaises(DevtoolError):
                 self.selected.write_text(f'include = "{relative}"\n')
                 read_profile(self.selected, root=self.root)
         self.selected.write_text('include = "../base.toml"\n')
-        self.base.write_text('include = "third.toml"\n')
-        with self.assertRaisesRegex(DevtoolError, "standalone"):
+        self.base.write_text('include = "configs/variant.toml"\n')
+        with self.assertRaisesRegex(DevtoolError, "circular TOML include"):
             read_profile(self.selected, root=self.root)
+
+    def test_nested_includes_keep_order_and_participate_in_transfer(self):
+        common = self.root / "common.toml"
+        common.write_text('[tasks.a]\nbuild_commands = [["echo", "common"]]\n')
+        self.base.write_text('include = "common.toml"\n' + self.base.read_text())
+        profile = read_profile(self.selected, root=self.root)
+        self.assertEqual(list(profile.sources), [common, self.base, self.selected])
+        remote = self.root / "remote"
+        self.assertIn("common.toml", self.transfer(self.selected, remote))
+        self.assertEqual(read_profile(remote/"configs/variant.toml").document, profile.document)
+        self.assertEqual(list(profile.document["tasks"]), ["a", "b", "c"])
 
     def transfer(self, selected, remote):
         data = bundle(self.root, selected, ())

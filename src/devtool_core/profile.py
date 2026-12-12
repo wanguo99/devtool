@@ -61,19 +61,29 @@ def _merge(base, overlay):
 def read_profile(path: Path, *, root: Path | None = None) -> Profile:
     path = path.resolve()
     root = (root or path.parent).resolve()
-    raw, data = _read_toml(path)
-    if "include" not in data:
-        return Profile(path, data, {path: raw})
-    include = data.pop("include")
-    if not isinstance(include, str) or not include or Path(include).is_absolute() or any(ch in include for ch in "\0\r\n"):
-        raise DevtoolError(f"{path}: include must be a relative TOML file")
-    base = (path.parent / include).resolve()
-    if not base.is_relative_to(root) or base == path:
-        raise DevtoolError(f"{path}: include must name a different TOML file inside {root}")
-    base_raw, base_data = _read_toml(base)
-    if "include" in base_data:
-        raise DevtoolError(f"{path}: included file {base} must be a standalone TOML configuration")
-    return Profile(path, _merge(base_data, data), {base: base_raw, path: raw})
+    current = path
+    layers = []
+    sources = {}
+    while current not in sources:
+        raw, data = _read_toml(current)
+        sources[current] = raw
+        include = data.pop("include", None)
+        layers.append(data)
+        if include is None:
+            break
+        if not isinstance(include, str) or not include or Path(include).is_absolute() or any(ch in include for ch in "\0\r\n"):
+            raise DevtoolError(f"{current}: include must be a relative TOML file")
+        parent = (current.parent / include).resolve()
+        if not parent.is_relative_to(root):
+            raise DevtoolError(f"{current}: include must name a TOML file inside {root}")
+        current = parent
+    else:
+        chain = " -> ".join(str(member) for member in (*sources, current))
+        raise DevtoolError(f"circular TOML include: {chain}")
+    document = {}
+    for layer in reversed(layers):
+        document = _merge(document, layer)
+    return Profile(path, document, dict(reversed(sources.items())))
 
 
 def read_document(path: Path, *, root: Path | None = None) -> dict:
