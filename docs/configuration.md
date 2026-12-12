@@ -354,6 +354,23 @@ Use `devtool build --set mode=debug --set jobs=8`. Supported types are `string`,
 
 Write `{{{{` and `}}}}` to produce literal double braces in configured strings. For example, Docker's Go template can be passed as `["docker", "inspect", "--format", "{{{{.State.Status}}}}", "{{container}}"]`. After planning, Docker receives `{{.State.Status}}` and the resolved container name as separate arguments. Values supplied by parameters or forwarded after `--` remain literal data; they are not parsed as Devtool placeholders.
 
+### Fixed parameters
+
+Use a boolean `fixed` flag to protect a configured default from command-line overrides.
+
+```toml
+[parameters.format]
+default = "text"
+fixed = true
+
+[commands]
+report = ["generate-report", "--format", "{{format}}"]
+```
+
+`devtool plan report` renders `--format text`. Assigning `format` via `--set` or a project option fails even if the supplied value matches the default. Arguments after `--` go directly to the program and remain outside parameter resolution.
+
+The check applies to the merged profile. A child profile can choose its own default in TOML. `fixed = true` requires a default and works with string, integer and boolean parameters. Omit the flag or set it to `false` for ordinary overrides. The derived `engine_version` is always read-only.
+
 ## Aliases and checks
 
 ```toml

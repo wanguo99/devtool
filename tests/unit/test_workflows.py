@@ -44,6 +44,52 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(code,0);self.assertEqual(json.loads(out)['steps'][0]['argv'],['echo','phytium','8','debug'])
         self.assertNotEqual(self.cli('plan','build','--debug','--release')[0],0)
 
+    def test_fixed_parameters_keep_typed_defaults_in_selected_profiles(self):
+        self.load({
+            "parameters": {
+                "format": {"default": "plain", "fixed": True},
+                "revision": {"type": "integer", "default": 0, "fixed": True},
+                "preview": {"type": "boolean", "default": False, "fixed": True},
+                "jobs": {"type": "integer", "default": 1, "fixed": False},
+            },
+            "commands": {"build": ["echo", "{{format}}", "{{revision}}", "{{preview}}", "{{jobs}}"]},
+        })
+        selected = self.root / "variant.toml"
+        selected.write_text('include = "devtool.toml"\n[parameters.format]\ndefault = "text"\n')
+        project = read_project(selected)
+        self.assertEqual(make_plan(project, "build", {"jobs": "8"}).steps[0].argv,
+                         ("echo", "text", "0", "false", "8"))
+        for key, value in (("format", "plain"), ("revision", "0"), ("preview", "true")):
+            with self.subTest(key=key), self.assertRaisesRegex(DevtoolError, f"cannot override fixed parameter {key}"):
+                make_plan(project, "build", {key: value})
+
+    def test_fixed_parameter_must_have_an_explicit_default_and_boolean_flag(self):
+        for spec in ({"fixed": True}, {"fixed": True, "derive": "home"},
+                     {"fixed": "true", "default": "a"}, {"fixed": 1, "default": "a"}):
+            error = "fixed parameter mode requires" if spec["fixed"] is True else "mode.fixed must be boolean"
+            with self.subTest(spec=spec), self.assertRaisesRegex(DevtoolError, error):
+                self.load({"parameters": {"mode": spec}, "commands": {"build": "echo ok"}})
+
+    def test_fixed_parameters_reject_cli_assignments_before_execution(self):
+        self.load({
+            "parameters": {"mode": {"default": "normal", "fixed": True}},
+            "options": {"mode": "mode", "fast": {"parameter": "mode", "value": "fast"}},
+            "tasks": {"build": {"forward_args": True, "commands": [
+                [sys.executable, "-c", "open('ran', 'w').close()", "{{mode}}"]
+            ]}},
+        })
+        for action in (("plan", "build"), ("build",), ("task", "build")):
+            for flags in (("--set", "mode=normal"), ("--mode", "fast"), ("--fast",)):
+                with self.subTest(action=action, flags=flags):
+                    code, _, error = self.cli(*action, *flags)
+                    self.assertNotEqual(code, 0)
+                    self.assertIn("cannot override fixed parameter mode", error)
+                    self.assertFalse((self.root / "ran").exists())
+                    self.assertFalse((self.root / "state").exists())
+        code, out, err = self.cli("plan", "build", "--", "--mode", "fast")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(out)["steps"][0]["argv"][-3:], ["normal", "--mode", "fast"])
+
     def test_conditional_dependencies_do_not_execute_inactive_branches(self):
         project=self.load({'parameters': {'profile': {'default': 'release'}},
              'commands': {'expensive': 'echo should-not-run'},

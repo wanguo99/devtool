@@ -53,6 +53,7 @@ class Parameter:
     choices: tuple[str | int | bool, ...] = ()
     description: str = ""
     derive: str | dict = ""
+    fixed: bool = False
 
     def parse(self, value: Any, name: str):
         if self.kind == "string":

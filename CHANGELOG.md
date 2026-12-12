@@ -3,6 +3,7 @@
 ## Next release
 
 - Reject unused command parts declared in the selected TOML profile and suggest nearby names. Shared base profiles can still supply optional arguments for other variants.
+- Add `fixed = true` to protect a parameter's configured default from command-line overrides.
 
 ## 0.14.6
 

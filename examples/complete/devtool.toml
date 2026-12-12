@@ -20,7 +20,11 @@ path = ".devtool/transfer-history.jsonl"
 max_records = 1000
 
 [command_parts]
-report = ["Engine", "{{engine}}"]
+report = ["{{report_label}}", "{{engine}}"]
+
+[parameters.report_label]
+default = "Engine"
+fixed = true
 
 [parameters.engine]
 derive = "engine_version"

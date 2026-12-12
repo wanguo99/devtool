@@ -44,8 +44,11 @@ class ParameterResolver:
         if unknown:
             raise DevtoolError("unknown parameters: " + ", ".join(sorted(unknown)))
         for name in self.overrides:
-            if project.parameters[name].derive == "engine_version":
+            param = project.parameters[name]
+            if param.derive == "engine_version":
                 raise DevtoolError(f"cannot override engine version parameter {name}")
+            if param.fixed:
+                raise DevtoolError(f"cannot override fixed parameter {name}")
         self.values = {
             name: spec.parse(self.overrides[name], name) if name in self.overrides else spec.default
             for name, spec in project.parameters.items()

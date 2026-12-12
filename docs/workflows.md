@@ -40,7 +40,9 @@ build = ["./scripts/build.sh", "--platform", "{{platform}}", "--jobs", "{{jobs}}
 
 `devtool build --platform arm64 --debug` now uses project-configured option names. Repeating a parameter through different flags (for example `--debug --release`) is rejected. The project may still use `--set` or the single-command argument forwarding delimiter `--`. Reserved engine options such as `--check`, `--json`, and `--dry-run` keep their engine semantics; use explicit named tasks or forwarding for legacy options that conflict.
 
-Derived defaults are `half_cpus` (integer, half the available CPU affinity count with minimum 1), `host_arch` (string, `amd64`/`arm64` where recognizable), `utc_tag` (string, UTC timestamp with microsecond precision), `project_root` (string), `home` (string), and `uid` / `gid` (integer). A derived default is evaluated once per plan when referenced. Provide an explicit tag to select the same candidate in separate build/deploy operations.
+Both value options and constant flags respect [fixed parameters](configuration.md#fixed-parameters). Assignments to a parameter with `fixed = true` or `derive = "engine_version"` fail during planning.
+
+Derived defaults are `half_cpus` (integer, half the available CPU affinity count with minimum 1), `host_arch` (string, `amd64`/`arm64` where recognizable), `utc_tag` (string, UTC timestamp with microsecond precision), `project_root` (string), `home` (string), `uid` / `gid` (integer), and `engine_version` (string, the running Devtool version). A derived default is evaluated once per plan when referenced. Provide an explicit tag to select the same candidate in separate build/deploy operations.
 
 Derived defaults can also use declarative objects, with no project code execution:
 

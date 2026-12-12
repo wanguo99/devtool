@@ -12,7 +12,7 @@ src/devtool_core/
   profile.py                    TOML overlays, command parts, source-bound tests and resolved snapshots
   cli/                          CLI syntax, command dispatch and internal helpers
   config/                       TOML discovery, schema, options, task parsing
-  planning/                     Task dependency graph and parameter resolution
+  planning/                     Task dependency graph, parameter resolution and override checks
   execution/                    Plan orchestration, subprocesses, logs and state
   runtime/                      System-command environment, SSH/Docker adapters
   artifacts/                    Identities, manifests, archives, fetch and ELF strip

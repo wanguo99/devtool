@@ -326,6 +326,8 @@ A single command can receive additional arguments after `--`, without declaring 
 
 Additional arguments go only to the requested single-command task, not to its dependency tasks. Complex argument workflows can instead use declared parameters. Commands are run from the project root by default.
 
+Set `fixed = true` alongside a parameter's `default` to keep its value under project control. Devtool rejects assignments to that parameter via `--set` or a configured option before running any task. See the [configuration reference](docs/configuration.md#fixed-parameters).
+
 ### Keep a bounded transfer history
 
 Enable an optional journal in the project configuration to analyze deployment and file-transfer activity:

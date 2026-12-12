@@ -12,7 +12,12 @@ def parse_parameters(data):
     for key, value in mapping(data.get("parameters", {}), "parameters").items():
         if not NAME.fullmatch(key) or SENSITIVE.search(key):
             raise DevtoolError(f"invalid parameter name: {key}")
-        spec = fields(value, {"type", "default", "choices", "description", "derive"}, f"parameter {key}")
+        spec = fields(value, {"type", "default", "choices", "description", "derive", "fixed"}, f"parameter {key}")
+        fixed = spec.get("fixed", False)
+        if type(fixed) is not bool:
+            raise DevtoolError(f"parameter {key}.fixed must be boolean")
+        if fixed and "default" not in spec:
+            raise DevtoolError(f"fixed parameter {key} requires an explicit default")
         kind = spec.get("type", "string")
         if kind not in ("string", "integer", "boolean"):
             raise DevtoolError(f"unknown parameter type for {key}: {kind!r}")
@@ -66,7 +71,7 @@ def parse_parameters(data):
                 raise DevtoolError(f"invalid derived default for {key}")
         elif not isinstance(derive,str) or (derive and (derivations.get(derive)!=kind or "default" in spec)):
             raise DevtoolError(f"invalid derived default for {key}")
-        parameters[key] = Parameter(kind, default, parsed, description, derive)
+        parameters[key] = Parameter(kind, default, parsed, description, derive, fixed)
     for key, param in parameters.items():
         if isinstance(param.derive, dict):
             refs = param.derive.get("parameters", [param.derive["parameter"]] if "parameter" in param.derive else [])
