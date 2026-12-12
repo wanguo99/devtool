@@ -142,6 +142,8 @@ Commands run from the project root regardless of the download location. Prefer a
 | `env` | Common non-secret environment for module operations; inherits `defaults.env`. |
 | `default` | Whether the module participates in default `all` operations (default true). An inline `source.default` can also specify the selection. |
 | `source_dependencies` | Optional list of other downloadable task names in `tasks`. Download and refresh include their transitive source dependencies once; references to disabled, unknown or cyclic source tasks are rejected. It does not imply build/deploy dependencies. |
+| `required_sources` | Optional list of distinct, enabled Git source names required directly by this module. Provides the default `source_dependencies`. An explicit list can add dependencies and must still contain every required name. |
+| `build_image_source` | Optional name of an enabled Docker source pinned as `repository@sha256:…`. Use `{{source.image_digest}}` in at least one argument of a `build_commands` or `build.commands` array. The reader substitutes the pinned digest after all overlays and adds the source to the download plan. An explicit `download_dependencies` list must include it. |
 | `download_dependencies` | Extra names to include in download and refresh, such as a tool image. The same dependency expansion applies. The two lists must have distinct entries. Consumers of the effective profile can identify source inputs separately. |
 | `source.ref` | Name of one enabled Git task listed in `source_dependencies`. Resolves to its canonical checkout path. Declare the URL, branch and path on the owning Git task. A conflicting path or a second source declaration fails validation. |
 | `source_test_commands` | Nonempty list of argument arrays. Each command must use `{{source.path}}` for the resolved Git checkout or explicit local directory. The reader expands the marker after all profile overlays, including path overrides, and stores ordinary `test_commands` in the effective configuration. Conflicting test commands fail validation. |
@@ -156,8 +158,9 @@ url = "https://example.invalid/app.git"
 branch = "main"
 
 [tasks.checker]
-source_dependencies = ["app"]
-download_dependencies = ["tools"]
+required_sources = ["app"]
+build_image_source = "tools"
+build_commands = [["make", "build", "TOOLS={{source.image_digest}}"]]
 source_test_commands = [["python3", "{{source.path}}/tests/check.py"]]
 
 [tasks.checker.source]
@@ -165,7 +168,7 @@ ref = "app"
 
 [tasks.tools.source]
 type = "docker"
-url = "registry.example.invalid/test-tools:1"
+url = "registry.example.invalid/test-tools@sha256:1111111111111111111111111111111111111111111111111111111111111111"
 ```
 
 A task group is a nested object containing tasks or further groups. Each leaf is identified by a globally unique name and belongs to every enclosing group; group names are also unique so CLI selection is unambiguous. The explicit `groups` and module-level `cwd` properties are not accepted. Module commands run at the project root. For advanced full-task and per-operation step definitions, an explicit working directory remains available when genuinely needed.

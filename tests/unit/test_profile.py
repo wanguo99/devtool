@@ -9,7 +9,7 @@ from devtool_core.delivery.bootstrap import bundle, decode_bundle, digest
 from devtool_core.model import DevtoolError
 from devtool_core import __version__
 from devtool_core.planning.planner import make_plan
-from devtool_core.profile import profile_digest, read_profile
+from devtool_core.profile import encode_document, profile_digest, read_profile
 
 
 class Profiles(unittest.TestCase):
@@ -27,6 +27,53 @@ class Profiles(unittest.TestCase):
             'include = "../base.toml"\n[tasks.a]\nbuild_commands = [["echo", "variant"]]\n'
             '[tasks.a.source]\nbranch = "variant"\n[tasks.c]\nbuild_commands = [["echo", "c"]]\n'
         )
+
+    def test_required_checkouts_and_image_pin_expand_once_after_inheritance(self):
+        self.base.write_text(
+            '[tasks.app]\nrequired_sources = ["shared"]\nbuild_image_source = "tool"\n'
+            '[tasks.app.source]\nref = "shared"\n'
+            '[tasks.app.build]\ncommands = [["echo", {part = "image"}]]\n'
+            '[tasks.shared.source]\nurl = "https://example.invalid/shared"\n'
+            '[tasks.lib.source]\nurl = "https://example.invalid/lib"\n'
+            '[tasks.tool.source]\ntype = "docker"\nurl = "example.invalid/tool@sha256:' + "a"*64 + '"\n'
+            '[command_parts]\nimage = ["--image", "{{source.image_digest}}"]\n'
+        )
+        self.selected.write_text('include = "../base.toml"\n[tasks.app]\nsource_dependencies = ["shared", "lib"]\n'
+                                 '[tasks.tool.source]\nurl = "example.invalid/tool@sha256:' + "b"*64 + '"\n')
+        profile = read_profile(self.selected, root=self.root)
+        task = profile.document["tasks"]["app"]
+        self.assertEqual(task["source"], {"path": "source/shared"})
+        self.assertEqual(task["source_dependencies"], ["shared", "lib"])
+        self.assertEqual(task["download_dependencies"], ["tool"])
+        self.assertEqual(task["build"]["commands"], [["echo", "--image", "sha256:" + "b"*64]])
+        self.assertNotIn("required_sources", task)
+        self.assertNotIn("build_image_source", task)
+        snapshot = self.root / "prepared.toml"
+        snapshot.write_bytes(encode_document(profile.document))
+        restored = read_profile(snapshot)
+        self.assertEqual(profile_digest(restored.document), profile_digest(profile.document))
+        self.assertEqual(read_profile(self.base).document["tasks"]["app"]["source_dependencies"], ["shared"])
+
+    def test_module_requirements_fail_closed_before_checkout_or_download(self):
+        self.base.write_text(
+            '[tasks.app]\nrequired_sources = ["lib"]\nbuild_image_source = "tool"\n'
+            'build_commands = [["echo", "IMAGE={{source.image_digest}}"]]\n'
+            '[tasks.lib.source]\nurl = "https://example.invalid/lib"\n'
+            '[tasks.tool.source]\ntype = "docker"\nurl = "example.invalid/tool@sha256:' + "a"*64 + '"\n'
+        )
+        for overlay, error in (
+            ('[tasks.app]\nsource_dependencies = []', "source_dependencies.*lib"),
+            ('[tasks.app]\ndownload_dependencies = ["other"]', "download_dependencies.*tool.*other"),
+            ('[tasks.app]\ndownload_dependencies = []', "download_dependencies.*tool"),
+            ('[tasks.app]\nrequired_sources = ["lib", "lib"]', "distinct"),
+            ('[tasks.lib]\nstatus = "disabled"', "enabled Git source.*lib"),
+            ('[tasks.tool]\nstatus = "disabled"', "enabled Docker source.*tool"),
+            ('[tasks.tool.source]\nurl = "example.invalid/tool:latest"', "must be pinned"),
+            ('[tasks.app]\nbuild_commands = [["echo", "stale"]]', "source.image_digest"),
+        ):
+            self.selected.write_text('include = "../base.toml"\n' + overlay + '\n')
+            with self.subTest(overlay=overlay), self.assertRaisesRegex(DevtoolError, "variant.toml.*tasks.app.*" + error):
+                read_project(self.selected, root=self.root)
 
     def test_overlay_keeps_source_and_execution_order(self):
         profile = read_profile(self.selected, root=self.root)

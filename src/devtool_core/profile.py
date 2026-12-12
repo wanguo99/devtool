@@ -6,6 +6,7 @@ import hashlib
 import json
 import math
 from pathlib import Path
+import re
 
 from .model import DevtoolError, identifier, strings, text
 
@@ -119,7 +120,7 @@ def _source_modules(tasks, prefix):
         if not isinstance(task, dict) or task.get("status") == "disabled":
             continue
         label = f"{prefix}.{name}"
-        if "source" in task or "source_test_commands" in task:
+        if any(field in task for field in ("source", "source_test_commands", "required_sources", "build_image_source")):
             yield name, task, label
         elif all(isinstance(value, dict) for value in task.values()):
             yield from _source_modules(task, label)
@@ -146,17 +147,61 @@ def _source_tests(task, source_path, label):
     task["test_commands"] = resolved
 
 
+def _require_dependencies(task, label, key, names):
+    values = strings(task.setdefault(key, list(names)), f"{label}.{key}")
+    missing = [name for name in names if name not in values]
+    if missing:
+        raise DevtoolError(f"{label}.{key} missing required {missing!r}, got {list(values)!r}")
+
+
+def _bind_build_image(task, label, images):
+    name = identifier(task.pop("build_image_source"), f"{label}.build_image_source")
+    sources = images.get(name, [])
+    if len(sources) != 1:
+        raise DevtoolError(f"{label}.build_image_source expected one enabled Docker source {name!r}")
+    url = text(sources[0].get("url"), f"{label}.build_image_source {name!r} URL")
+    repository, sep, digest = url.rpartition("@")
+    if not repository or not sep or not re.fullmatch(r"sha256:[a-f0-9]{64}", digest):
+        raise DevtoolError(f"{label}.build_image_source {name!r} must be pinned by SHA-256")
+    _require_dependencies(task, label, "download_dependencies", [name])
+    build = task.get("build", {})
+    commands = task.get("build_commands", build.get("commands") if isinstance(build, dict) else None)
+    marker = "{{source.image_digest}}"
+    used = False
+    if isinstance(commands, list):
+        for index, command in enumerate(commands):
+            if isinstance(command, list):
+                argv = strings(command, f"{label}.build commands[{index}]")
+                if any(marker in word for word in argv):
+                    commands[index] = [word.replace(marker, digest) for word in argv]
+                    used = True
+    if not used:
+        raise DevtoolError(f"{label}.build_image_source {name!r} requires {marker} in a build argument array")
+
+
 def _resolve_source_bindings(document, path):
     """Expand references after all overlays, before fingerprinting or transfer."""
     modules = list(_source_modules(document.get("tasks"), f"{path}: tasks"))
-    checkouts = {}
+    checkouts, images = {}, {}
     for name, task, _ in modules:
         source = task.get("source")
         if isinstance(source, dict) and "url" in source and source.get("type", "git") == "git":
             checkouts.setdefault(name, []).append(source.get("path", "source/" + name))
+        elif isinstance(source, dict) and source.get("type") == "docker":
+            images.setdefault(name, []).append(source)
 
     for name, task, label in modules:
         source = task.get("source")
+        if "required_sources" in task:
+            names = strings(task.pop("required_sources"), f"{label}.required_sources")
+            for required in names:
+                if len(checkouts.get(required, [])) != 1:
+                    raise DevtoolError(f"{label}.required_sources expected one enabled Git source {required!r}")
+            if len(names) != len(set(names)) or name in names:
+                raise DevtoolError(f"{label}.required_sources must contain distinct other sources")
+            _require_dependencies(task, label, "source_dependencies", names)
+        if "build_image_source" in task:
+            _bind_build_image(task, label, images)
         if not isinstance(source, dict):
             if "source_test_commands" in task:
                 raise DevtoolError(f"{label}.source_test_commands requires a source")

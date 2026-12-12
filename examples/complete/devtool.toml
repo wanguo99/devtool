@@ -50,9 +50,9 @@ backup = ["./scripts/backup.sh"]
 
 [tasks.modules-demo.module-demo]
 default = true
-download_dependencies = ["builder-demo"]
+build_image_source = "builder-demo"
 source_test_commands = [["make", "-C", "{{source.path}}", "test"]]
-build_commands = [["make", "-C", "source/module-demo", "-j8"]]
+build_commands = [["make", "-C", "source/module-demo", "-j8", "TOOLS={{source.image_digest}}"]]
 clean_commands = [["make", "-C", "source/module-demo", "clean"]]
 deploy_commands = [["docker", "compose", "--project-directory", "source/module-demo", "up", "-d"]]
 
@@ -65,7 +65,7 @@ branch = "main"
 
 [tasks.builder-demo.source]
 type = "docker"
-url = "registry.example.invalid/team/builder:1"
+url = "registry.example.invalid/team/builder@sha256:1111111111111111111111111111111111111111111111111111111111111111"
 platform = "linux/amd64"
 default = false
 

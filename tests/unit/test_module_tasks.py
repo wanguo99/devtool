@@ -50,6 +50,23 @@ class ModuleTasks(unittest.TestCase):
         code, output, error = self.call(*args)
         self.assertEqual(code, 0, output + error)
 
+    def test_module_download_closure_includes_promoted_requirements_and_build_image(self):
+        self.load({"tasks": {
+            "worker": {"source": {"url": "https://example.invalid/worker"},
+                       "required_sources": ["lib"], "source_dependencies": ["lib", "plugin"],
+                       "build_image_source": "base",
+                       "build_commands": [["echo", "{{source.image_digest}}"]]},
+            "lib": {"source": {"url": "https://example.invalid/lib"}, "source_dependencies": ["plugin"]},
+            "plugin": {"default": False, "source": {"url": "https://example.invalid/plugin"}},
+            "base": {"default": False, "source": {"type": "docker",
+                      "url": "example.invalid/base@sha256:" + "1" * 64}},
+        }})
+        for name in ("worker", "all"):
+            plan = self.cli_plan("download", name)
+            self.assertEqual([s["task"] for s in plan["steps"]],
+                             ["source.download." + ref for ref in ("worker", "lib", "plugin", "base")])
+        self.assertEqual(self.cli_plan("build", "worker")["steps"][0]["argv"], ["echo", "sha256:" + "1" * 64])
+
     def test_download_only_dependencies_follow_component_and_refresh_selection(self):
         self.load({"tasks": {
             "workers": {"worker": {

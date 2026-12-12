@@ -293,7 +293,9 @@ class Commands(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertEqual(json.loads(out)['steps'][0]['argv'],
                          ['docker', 'pull', '--platform', 'linux/amd64',
-                          'registry.example.invalid/team/builder:1'])
+                          'registry.example.invalid/team/builder@sha256:' + '1' * 64])
+        self.assertEqual(make_plan(project, 'build.module-demo').steps[0].argv[-1],
+                         'TOOLS=sha256:' + '1' * 64)
         self.assertFalse((self.root / 'source').exists())
         plan = make_plan(project, 'build.all', {'profile': 'debug', 'jobs': '8'})
         self.assertEqual(plan.steps[0].argv,
