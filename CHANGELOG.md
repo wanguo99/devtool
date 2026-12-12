@@ -1,6 +1,6 @@
 # Changelog
 
-## Next release
+## 0.14.7
 
 - Resolve complete Docker source URLs from fixed string defaults before planning downloads or building configurations.
 - Share ordered dependency traversal with profile consumers. Each module visits a common transitive source once.
