@@ -27,6 +27,9 @@ restore-retired when using these mounts.
 The worker checks host routes, existing Docker bridges, reserved networks,
 available CPU affinity, occupied CPU sets, device paths, free space,
 container names and project ownership before preparing a transfer.
+An inspect failure counts as an absent resource only for Docker's explicit
+missing-resource response naming the requested object. Other failures
+identify the resource type without echoing the command or its output.
 The capacity report specifies the storage scope. Without a storage
 declaration only the Docker API root and instance filesystem are measured.
 With a declaration, the worker compares the daemon ID, driver, driver type,
@@ -97,6 +100,14 @@ prevents readiness.
   Before upgrading to 0.15.3, finish or cancel outstanding deployments
   with private files. Earlier reservations lack a private input digest.
   Deployments without private files and updates retain their request signatures.
+* When the first activation fails, review **recover** and apply the matching
+  plan. Recovery removes only the verified containers and networks and
+  preserves volumes and application data. An empty instance with a failed
+  deployment receipt accepts a new request ID only for the same release,
+  image inventory, device specification and private files. Volumes that
+  were never created can be created during the retry. A missing, replaced
+  or unowned recorded volume or data directory blocks the retry. Inspect
+  incomplete ownership records manually before taking further action.
 
 Operations serialize under a target-user lock. Mutating the Docker daemon
 outside the managed path or running competing controllers under other host
@@ -114,6 +125,13 @@ and verifies the lifecycle through retirement and restoration. The container
 uses isolated networking without bind mounts. Only objects with the generated
 fixture label are eligible for final cleanup. The test uses local request and
 file delivery in place of SSH and rsync.
+
+To exercise network and volume ownership, add `--subnet CIDR` after checking
+host routes, interface addresses, neighbors and Docker allocations. Select
+an unused /26 within 172.16.0.0/12. The test creates an internal bridge and
+two private named volumes. An isolated one-shot service writes both volumes
+before the long-running service verifies their contents through read-only
+mounts. Cleanup checks the generated project, role and owner labels.
 
 ## CLI
 

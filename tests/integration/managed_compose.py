@@ -1,12 +1,14 @@
 """Opt-in managed Compose smoke test. Requires local Docker and static cc.
 
-Builds a unique scratch image and operates only its isolated, unnetworked
-container. Run explicitly with PYTHONPATH=src python3 tests/integration/managed_compose.py --run.
+Builds a unique scratch image and operates only its isolated containers.
+Run explicitly with PYTHONPATH=src python3 tests/integration/managed_compose.py --run.
+An optional --subnet enables an internal bridge, two volumes and a one-shot service.
 """
 from __future__ import annotations
 
 import argparse
 import copy
+import ipaddress
 import json
 import os
 import shutil
@@ -20,10 +22,17 @@ from devtool_core.delivery import managed, managed_target as worker
 
 
 PROGRAM = """
+#include <fcntl.h>
 #include <signal.h>
+#include <string.h>
 #include <unistd.h>
 static void finish(int sig) { _exit(0); }
 int main(int argc, char **argv) {
+    if (argc == 2 && !strcmp(argv[1], "prepare"))
+        return close(open("/data/ready", O_CREAT|O_WRONLY, 0600)) ||
+               close(open("/config/ready", O_CREAT|O_WRONLY, 0600));
+    if (argc == 2 && !strcmp(argv[1], "verify"))
+        return access("/data/ready", R_OK) || access("/config/ready", R_OK);
     if (argc == 2) return 0;
     signal(SIGTERM, finish);
     for (;;) pause();
@@ -38,13 +47,17 @@ def docker(*args, **kwargs):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--run", action="store_true", required=True)
-    parser.parse_args()
+    parser.add_argument("--subnet", type=ipaddress.IPv4Network, help="unused private /26 for the internal test bridge")
+    subnet = parser.parse_args().subnet
+    if subnet and (subnet.prefixlen != 26 or not subnet.subnet_of(ipaddress.ip_network("172.16.0.0/12"))):
+        parser.error("choose an unused /26 within 172.16.0.0/12")
     token = uuid.uuid4().hex
     project = "managed" + token
     name = project + "-worker"
+    init = project + "-prepare"
     tag = "devtool-managed-smoke:" + token
     label = "devtool.integration.fixture"
-    if worker.inspect("image", tag) or worker.inspect("container", name):
+    if worker.inspect("image", tag) or worker.inspect("container", name) or worker.inspect("container", init):
         raise RuntimeError("Smoke fixture already exists")
     os.umask(0o077)
     with tempfile.TemporaryDirectory(prefix="devtool-managed-") as tmp:
@@ -58,8 +71,13 @@ def main():
         (context / "Dockerfile").write_text(
             'FROM scratch\nCOPY worker /worker\nENTRYPOINT ["/worker"]\n')
         original = worker.command
+        interrupt_check = bool(subnet)
 
         def trace(*args, **kwargs):
+            nonlocal interrupt_check
+            if interrupt_check and args[0][:2] == ["docker", "exec"]:
+                interrupt_check = False
+                raise worker.Rejected("injected first check failure")
             try:
                 return original(*args, **kwargs)
             except worker.Rejected:
@@ -104,11 +122,45 @@ def main():
             service = {"image": key, "network_mode": "none", "container_name": name, "labels": {label: token}}
             spec = {"manifest_sha256": token * 2, "compose": {"services": {"worker": service}},
                     "checks": {"worker": ["/worker", "check"]}}
+            if subnet:
+                graph = spec["compose"]
+                graph["networks"] = {"test": {"driver": "bridge", "internal": True,
+                                               "ipam": {"config": [{"subnet": str(subnet)}]}}}
+                graph["volumes"] = {"data": {}, "config": {}}
+                spec["oneshot"] = ["prepare"]
+                graph["services"]["prepare"] = {
+                    "image": key, "network_mode": "none", "container_name": init, "labels": {label: token},
+                    "command": ["prepare"], "volumes": ["data:/data:rw", "config:/config:rw"]}
+                check = spec["checks"]["worker"] = ["/worker", "verify"]
+                del service["network_mode"]
+                service.update(networks={"test": {"ipv4_address": str(subnet[2])}},
+                               volumes=["data:/data:ro", "config:/config:ro"],
+                               healthcheck={"test": ["CMD", *check], "interval": "1s"},
+                               depends_on={"prepare": {"condition": "service_completed_successfully"}})
             candidate = {"spec": spec, "images": {key: layout}, "request_id": token}
             assert run("status")["state"] == "EMPTY"
             assert run("deploy", dry_run=True, **candidate)["blob_bytes"] > 0
             assert not (root / "instance").exists()
+            if subnet:
+                try:
+                    run("deploy", **candidate)
+                except worker.Rejected as error:
+                    if str(error) != "injected first check failure":
+                        raise
+                else:
+                    raise AssertionError("Expected a failed first activation")
+                assert run("status")["pending"] == "deploy"
+                def volumes():
+                    return [worker.volume_identity(worker.inspect("volume", project + "_" + v))
+                            for v in ("data", "config")]
+                retained = volumes()
+                assert review("recover")["failed"] == token
+                assert worker.inspect("network", project + "_test") is None
+                candidate["request_id"] = uuid.uuid4().hex
             assert run("deploy", **candidate)["observed_state"] == "READY"
+            if subnet:
+                assert volumes() == retained
+                print("First activation recovered with the same two volumes")
             assert run("deploy", **candidate)["replayed"]
             assert run("stop")["observed_state"] == "STOPPED"
             assert run("start")["observed_state"] == "READY"
@@ -125,11 +177,25 @@ def main():
             assert run("stop")["observed_state"] == "STOPPED"
             assert review("clean")["state"] == "RETIRED"
             assert worker.inspect("container", name) is None
+            if subnet:
+                assert worker.inspect("container", init) is None
+                assert worker.inspect("network", project + "_test") is None
+                assert all(worker.inspect("volume", project + "_" + v) for v in ("data", "config"))
             print("Managed Compose isolated lifecycle passed")
         finally:
-            container = worker.inspect("container", name)
-            if container and container["Config"]["Labels"].get(label) == token:
-                docker("container", "rm", "-f", container["Id"])
+            for container_name in (name, init):
+                container = worker.inspect("container", container_name)
+                if container and container["Config"]["Labels"].get(label) == token:
+                    docker("container", "rm", "-f", container["Id"])
+            ledger = root / "instance" / "ledger.json"
+            if subnet and ledger.is_file():
+                owner = json.loads(ledger.read_bytes())["owner"]
+                for kind, role in (("network", "test"), ("volume", "data"), ("volume", "config")):
+                    resource = worker.inspect(kind, project + "_" + role)
+                    labels = (resource or {}).get("Labels") or {}
+                    if (labels.get(worker.OWNER) == owner and labels.get(worker.COMPOSE + "project") == project
+                            and labels.get(worker.COMPOSE + kind) == role):
+                        docker(kind, "rm", resource["Id" if kind == "network" else "Name"])
             image = worker.inspect("image", tag)
             if image and image["Config"]["Labels"].get(label) == token:
                 docker("image", "rm", tag)

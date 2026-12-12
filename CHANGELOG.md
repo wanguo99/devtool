@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.15.4
+
+- Recognize Docker's distinct missing network, volume, container and image responses. Other inspection errors still block deployment.
+- Preserve imported image receipts and deployment identity after a failed first activation. An approved recovery can retain matching volumes and data directories for an identical retry.
+
 ## 0.15.3
 
 - Bind managed deployment retries to private file names and contents. Verify the activation payload before importing images or writing generation files. Updates retain the installed bindings.

@@ -297,6 +297,100 @@ class ManagedTests(unittest.TestCase):
         self.daemon.fail = False
         self.assertEqual(self.apply("recover")["current"], RELEASE)
 
+    def fail_first_install(self):
+        self.daemon.fail = True
+        with self.assertRaisesRegex(target.Rejected, "check failed"):
+            self.deploy(request_id="failed")
+        self.daemon.fail = False
+        self.assertEqual(self.call("status")["pending"], "deploy")
+
+    def test_recovered_install_keeps_data_and_requires_same_inputs(self):
+        self.daemon.objects["image"].pop("v1")
+
+        def load(root, key, archive):
+            self.daemon.objects["image"][archive["tag"]] = {"Id": key}
+            return key
+
+        with patch.object(target, "load", load):
+            self.fail_first_install()
+        saved = json.loads((self.root / "ledger.json").read_bytes())
+        self.assertEqual(saved["tags"], {"v1": IMAGE})
+        self.assertIn("files", saved["pending"]["candidate"])
+        marker = self.root / "data/db/marker"
+        marker.write_bytes(b"preserve")
+        volume = self.daemon.objects["volume"]["stack_store"]
+        with self.assertRaises(target.Rejected):
+            self.deploy(request_id="retry")
+        self.assertEqual(self.apply("recover")["state"], "EMPTY")
+        self.assertIs(self.daemon.objects["volume"]["stack_store"], volume)
+        with self.assertRaises(target.Rejected):
+            self.deploy(request_id="retry", files={"secrets/entry": b"changed"})
+        with self.assertRaises(target.Rejected):
+            self.call("deploy", spec=spec(NEXT), grants=["permit"], images={IMAGE: "a", NEXT: "b"},
+                      files={"secrets/entry": BINDING})
+        self.assertEqual(self.deploy(request_id="retry")["observed_state"], "READY")
+        self.assertIs(self.daemon.objects["volume"]["stack_store"], volume)
+        self.assertEqual(marker.read_bytes(), b"preserve")
+        self.assertFalse(json.loads((self.root / "ledger.json").read_bytes()).get("failed"))
+
+    def test_failed_install_detects_missing_or_replaced_state(self):
+        self.fail_first_install()
+        volumes = self.daemon.objects["volume"]
+        original = volumes.pop("stack_store")
+        with self.assertRaises(target.Rejected):
+            self.call("recover")
+        volumes["stack_store"] = original
+        self.apply("recover")
+        volumes.pop("stack_store")
+        with self.assertRaises(target.Rejected):
+            self.deploy(dry_run=True)
+        for change in ({"CreatedAt": "new"}, {"Labels": {}}):
+            volumes["stack_store"] = {**original, **change}
+            with self.assertRaises(target.Rejected):
+                self.deploy(dry_run=True)
+        volumes["stack_store"] = original
+        directory = self.root / "data/db"
+        directory.rename(self.root / "data/old")
+        with self.assertRaises(target.Rejected):
+            self.deploy(dry_run=True)
+        directory.mkdir(mode=0o700)
+        with self.assertRaises(target.Rejected):
+            self.deploy(dry_run=True)
+
+    def test_failed_install_allows_only_uncreated_volumes_to_be_created(self):
+        declaration = spec()
+        declaration["compose"]["volumes"]["other"] = {}
+        args = dict(spec=declaration, grants=["permit"], files={"secrets/entry": BINDING}, images={IMAGE: "archive"})
+        volumes = self.daemon.objects["volume"]
+
+        def incomplete(folder, record, project, owner):
+            self.daemon.command([*target.compose_command(folder, project), "up"])
+            volumes.pop("stack_other")
+            raise target.Rejected("incomplete compose")
+
+        with patch.object(target, "start", incomplete):
+            with self.assertRaisesRegex(target.Rejected, "incomplete compose"):
+                self.call("deploy", request_id="failed", **args)
+        self.apply("recover")
+        self.assertEqual(set(volumes), {"stack_store"})
+        volumes["stack_other"] = {"Name": "stack_other", "Labels": {}}
+        with self.assertRaises(target.Rejected):
+            self.call("deploy", dry_run=True, **args)
+        volumes.pop("stack_other")
+        self.assertEqual(self.call("deploy", request_id="retry", **args)["observed_state"], "READY")
+        self.assertEqual(set(volumes), {"stack_store", "stack_other"})
+
+    def test_first_activation_needs_a_complete_recovery_receipt(self):
+        self.fail_first_install()
+        ledger = self.root / "ledger.json"
+        state = json.loads(ledger.read_bytes())
+        del state["pending"]["retained"]
+        ledger.write_text(json.dumps(state))
+        with self.assertRaises(target.Rejected):
+            self.call("recover")
+        self.assertIn("stack_store", self.daemon.objects["volume"])
+        self.assertEqual(self.call("status")["pending"], "deploy")
+
     def test_reservation_and_cache(self):
         with patch.object(managed, "_send", side_effect=DevtoolError("unavailable")):
             with self.assertRaises(DevtoolError):
@@ -414,6 +508,38 @@ class ManagedTests(unittest.TestCase):
 
 
 class DeliveryTests(unittest.TestCase):
+    def test_docker_inspect_exact_misses(self):
+        for kind, message in (
+            ("network", "network demo_radio not found"),
+            ("volume", "get demo_radio: no such volume"),
+            ("image", "No such image: demo_radio"),
+            ("container", "No such container: demo_radio"),
+        ):
+            result = subprocess.CompletedProcess([], 1, b"[]\n", f"Error response from daemon: {message}\n".encode())
+            with self.subTest(kind=kind), patch.object(target.subprocess, "run", return_value=result):
+                self.assertIsNone(target.inspect(kind, "demo_radio"))
+                with self.assertRaises(target.Rejected):
+                    target.inspect(kind, "other")
+        result = subprocess.CompletedProcess([], 1, b"", b"Error: No such network: demo_radio\n")
+        with patch.object(target.subprocess, "run", return_value=result):
+            self.assertIsNone(target.inspect("network", "demo_radio"))
+
+    def test_docker_inspect_failures_are_not_absence(self):
+        missing = b"Error response from daemon: network demo_radio not found\n"
+        for rc, out, err in (
+            (1, b"", b"Cannot connect to daemon: dial unix /private: no such file or directory"),
+            (1, b"", b"Error response from daemon: get demo_radio: no such volume"),
+            (1, b"", b"Error response from daemon: network demo_radio not found: permission denied"),
+            (1, b"", b"permission denied\n" + missing),
+            (1, b"[{}]", missing),
+            (125, b"", missing),
+            (0, b"", b""),
+        ):
+            result = subprocess.CompletedProcess([], rc, out, err)
+            with self.subTest(rc=rc, err=err), patch.object(target.subprocess, "run", return_value=result):
+                with self.assertRaisesRegex(target.Rejected, "^Target network inspection failed$"):
+                    target.inspect("network", "demo_radio")
+
     def test_cached_members_are_selected_once(self):
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)

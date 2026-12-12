@@ -74,17 +74,35 @@ def checksum(path):
         return sha.hexdigest()
 
 
+def missing_resource(kind, name, result):
+    """Match a single Docker inspect miss for this exact kind and name."""
+    if result.returncode != 1 or result.stdout.strip() not in (b"", b"[]"):
+        return False
+    messages = {f"No such {kind}: {name}"}
+    if kind == "network":
+        messages.add(f"network {name} not found")
+    elif kind == "volume":
+        messages.add(f"get {name}: no such volume")
+    return result.stderr.strip() in {
+        (prefix + message).encode() for prefix in ("Error response from daemon: ", "Error: ")
+        for message in messages
+    }
+
+
 def command(args, *, missing=False, timeout=180):
     result = subprocess.run(args, capture_output=True, stdin=subprocess.DEVNULL, timeout=timeout)
-    if result.returncode and missing and b"no such" in result.stderr.lower():
-        return ""
+    if missing:
+        kind, name = args[1], args[3]
+        if missing_resource(kind, name, result):
+            return None
+        require(not result.returncode and result.stdout.strip(), f"Target {kind} inspection failed")
     require(not result.returncode, "Target operation failed")
     return result.stdout.decode(errors="replace")
 
 
 def inspect(kind, name):
     raw = command(["docker", kind, "inspect", name], missing=True)
-    if raw:
+    if raw is not None:
         obj, = json.loads(raw)
         return obj
 
@@ -274,6 +292,32 @@ def planned(compose, project):
             yield kind, key, project + "_" + key
 
 
+def volume_identity(volume):
+    return digest({k: volume[k] for k in ("Name", "CreatedAt", "Mountpoint", "Labels")})
+
+
+def data_identity(root, spec):
+    """Track bind directories, allowing application-managed changes to their contents."""
+    paths = {root / "data"}
+    for service in spec["compose"]["services"].values():
+        for mount in service.get("volumes", []):
+            if mount.startswith("./data/"):
+                path = root / mount.split(":", 1)[0]
+                while path != root:
+                    paths.add(path)
+                    path = path.parent
+    result = {}
+    for path in paths:
+        require(path.resolve() == path, "Unsafe data directory")
+        try:
+            info = path.lstat()
+        except FileNotFoundError:
+            continue
+        require(stat.S_ISDIR(info.st_mode), "Data directory expected")
+        result[str(path.relative_to(root))] = [info.st_dev, info.st_ino, info.st_uid, info.st_gid]
+    return result
+
+
 def owned_objects(record, project, owner, *, partial=False, generations=()):
     # A label alone cannot demonstrate ownership of a recorded object.
     result, states = {}, {}
@@ -297,7 +341,7 @@ def owned_objects(record, project, owner, *, partial=False, generations=()):
                 states[key] = state.get("Health", {}).get("Status", "healthy")
             else:
                 states[key] = "stopped"
-        identity = actual["Id"] if kind != "volume" else digest({k: actual[k] for k in ("Name", "CreatedAt", "Mountpoint", "Labels")})
+        identity = actual["Id"] if kind != "volume" else volume_identity(actual)
         result[kind + ":" + key] = identity
     return result, states
 
@@ -571,6 +615,8 @@ class Transaction:
         result = {key: doc[key] for key in ("revision", "state")}
         result["pending"] = (doc.get("pending") or {}).get("operation")
         result["transfer"] = (doc.get("transfer") or {}).get("request_id")
+        if doc.get("failed"):
+            result["failed"] = doc["failed"]["request_id"]
         for key in ("current", "previous", "staged", "retired"):
             record = doc.get(key)
             result[key] = record["spec"]["manifest_sha256"] if record else None
@@ -589,11 +635,14 @@ class Transaction:
     def vacant(self, spec, retained=None):
         for kind, key, name in planned(spec["compose"], self.project):
             item = inspect(kind, name)
-            if kind == "volume" and retained:
-                require(item and retained["volume:" + key] == digest({
-                    k: item[k] for k in ("Name", "CreatedAt", "Mountpoint", "Labels")}), "Retained volume changed")
-            else:
-                require(item is None, "Name already in use")
+            if kind == "volume" and retained is not None:
+                require("volume:" + key in retained, "Missing volume receipt")
+                expected = retained["volume:" + key]
+                if expected is not None:
+                    require(item and item["Name"] == name and (item.get("Labels") or {}).get(OWNER) == self.owner
+                            and volume_identity(item) == expected, "Retained volume changed")
+                    continue
+            require(item is None, "Name already in use")
         for kind in ("container", "network"):
             require(not any((obj.get("Config", obj).get("Labels") or {}).get(COMPOSE + "project") == self.project
                             for obj in inventory(kind)), "Existing project detected")
@@ -620,7 +669,12 @@ class Transaction:
                     and reserved["revision"] == self.rev, "Another transfer is reserved")
         if op == "deploy":
             require(self.state["state"] == "EMPTY", "Fresh installation requires an empty instance")
-            self.vacant(spec)
+            failed = self.state.get("failed")
+            if failed:
+                require(failed["signature"] == signature, "Retry requires identical deployment inputs")
+            require(data_identity(self.root, spec) == (failed["data"] if failed else {}),
+                    "Unexpected deployment data or changed directory")
+            self.vacant(spec, failed["volumes"] if failed else None)
         else:
             require(self.state["state"] == "STOPPED", "Stop before updating")
             self.verify("STOPPED")
@@ -669,18 +723,28 @@ class Transaction:
                 shutil.copytree(old, folder / "secrets")
         else:
             private_files(folder, request.get("files", {}))
-        self.write(transfer=None, pending=dict(operation=op, candidate=record))
-        imported_ids = {k: retained[k] for k in desired - archives.keys()}
-        for config, archive in archives.items():
-            identity = load(self.root, config, archive)
-            imported_ids[config] = identity
-            if config in absent:
-                self.state.setdefault("tags", {})[archive["tag"]] = identity
-        record.update(imported=imported_ids, ids={k: imported_ids[v["image"]] for k, v in services.items()})
-        compose_file(folder, record, self.project, self.owner)
+        pending = dict(operation=op, candidate=record, signature=signature)
+        self.write(transfer=None, pending=pending)
+        try:
+            imported_ids = {k: retained[k] for k in desired - archives.keys()}
+            for config, archive in archives.items():
+                identity = load(self.root, config, archive)
+                imported_ids[config] = identity
+                if config in absent:
+                    self.state.setdefault("tags", {})[archive["tag"]] = identity
+                    self.write()
+            record.update(imported=imported_ids, ids={k: imported_ids[v["image"]] for k, v in services.items()})
+            compose_file(folder, record, self.project, self.owner)
+            if op == "deploy":
+                self.write()
+                start(folder, record, self.project, self.owner)
+        except Exception:
+            if op == "deploy":
+                pending["retained"] = self.install_bindings(spec, self.inspect_pending())
+                self.write()
+            raise
         if op == "deploy":
-            start(folder, record, self.project, self.owner)
-            changes = dict(current=record)
+            changes = dict(current=record, failed=None)
             status = "READY"
         elif self.current["spec"] == spec:
             status, changes = "STOPPED", {}
@@ -688,6 +752,17 @@ class Transaction:
             status, changes = "STAGED", dict(staged=record)
         self.state.setdefault("completed", {})[key] = signature
         return {**self.finish(status, **changes), "capacity": measured, "request_id": key, "unchanged": status == "STOPPED"}
+
+    def install_bindings(self, spec, objects):
+        # An explicit null denotes a planned volume not created before the failure.
+        volumes = {"volume:" + key: objects.get("volume:" + key) for key in spec["compose"].get("volumes", {})}
+        bindings = {"volumes": volumes, "data": data_identity(self.root, spec)}
+        previous = self.state.get("failed")
+        if previous:
+            for kind, current in bindings.items():
+                require(all(v is None or current.get(k) == v for k, v in previous[kind].items()),
+                        "Retained state changed")
+        return bindings
 
     def inspect_pending(self):
         pending = self.state.get("pending")
@@ -709,7 +784,16 @@ class Transaction:
         require(not doc.get("transfer"), "Transfer reserved")
         if operation == "recover":
             if doc.get("pending"):
-                return {"action": "settle", "objects": self.inspect_pending()}
+                pending = doc["pending"]
+                objects = self.inspect_pending()
+                plan = {"action": "settle", "objects": objects}
+                if pending["operation"] == "deploy":
+                    candidate = pending["candidate"]
+                    bindings = self.install_bindings(candidate["spec"], objects)
+                    require(pending.get("signature") and pending.get("retained") == bindings,
+                            "Incomplete or changed initial deployment state")
+                    plan.update(retry=candidate["request_id"], retain_data=digest(bindings["data"]))
+                return plan
             require(doc.get("staged"), "No staged candidate")
             return {"action": "cancel-stage", "request_id": doc["staged"]["request_id"]}
         require(not doc.get("pending"), "Operation pending recovery")
@@ -762,6 +846,10 @@ class Transaction:
             stop(plan["objects"])
             if not self.current:
                 remove(plan["objects"])
+                if "retry" in plan:
+                    pending = self.state["pending"]
+                    failed = dict(pending["retained"], request_id=plan["retry"], signature=pending["signature"])
+                    return self.finish("EMPTY", failed=failed)
                 return self.finish(self.state["state"])
             preflight(self.current["spec"], set(plan["objects"].values()))
             capacity(self.root, self.current["spec"], 0, {})
