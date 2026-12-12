@@ -7,6 +7,8 @@ import unittest
 from devtool_core.config import read_project
 from devtool_core.delivery.bootstrap import bundle, decode_bundle, digest
 from devtool_core.model import DevtoolError
+from devtool_core import __version__
+from devtool_core.planning.planner import make_plan
 from devtool_core.profile import profile_digest, read_profile
 
 
@@ -34,6 +36,88 @@ class Profiles(unittest.TestCase):
         self.assertEqual(profile.document["tasks"]["a"]["build_commands"], [["echo", "variant"]])
         self.assertEqual(read_project(self.selected, root=self.root).tasks["build.all"].dependencies,
                          ("build.a", "build.b", "build.c"))
+
+    def test_sources_resolve_once_after_the_last_overlay(self):
+        self.base.write_text(
+            '[tasks.tools.consumer]\nsource_dependencies = ["producer"]\n'
+            'source_test_commands = [["python3", "-B", "{{source.path}}/test.py"]]\n'
+            '[tasks.tools.consumer.source]\nref = "producer"\n'
+            '[tasks.producer]\nsource_test_commands = [["{{source.path}}/check", "--dir={{source.path}}"]]\n'
+            '[tasks.producer.source]\nurl = "https://example.invalid/project"\n'
+        )
+        self.selected.write_text('include = "../base.toml"\n[tasks.producer.source]\npath = "src/variant path"\n')
+        self.assertEqual(read_profile(self.base).document["tasks"]["tools"]["consumer"]["source"],
+                         {"path": "source/producer"})
+        profile = read_profile(self.selected, root=self.root)
+        tasks = profile.document["tasks"]
+        self.assertEqual(tasks["tools"]["consumer"]["source"], {"path": "src/variant path"})
+        self.assertEqual(tasks["producer"]["test_commands"], [["src/variant path/check", "--dir=src/variant path"]])
+        self.assertEqual(tasks["tools"]["consumer"]["test_commands"],
+                         [["python3", "-B", "src/variant path/test.py"]])
+        project = read_project(self.selected, root=self.root)
+        self.assertEqual(project.tasks["download.consumer"].dependencies, ("source.download.producer",))
+        snapshot = self.root / "effective.toml"
+        snapshot.write_bytes(project.effective_config)
+        self.assertEqual(read_profile(snapshot).document, profile.document)
+        self.assertEqual(profile_digest(read_profile(snapshot).document), profile_digest(profile.document))
+
+    def test_source_binding_diagnostics(self):
+        self.base.write_text(
+            '[tasks.lib.source]\nurl = "https://example.invalid/lib"\n'
+            '[tasks.component]\nsource_dependencies = ["lib"]\n'
+            'source_test_commands = [["python3", "{{source.path}}/test.py"]]\n'
+            '[tasks.component.source]\nref = "lib"\n'
+        )
+        cases = [
+            ('[tasks.component.source]\nref = "missing"', "one enabled Git source"),
+            ('[tasks.lib]\nstatus = "disabled"', "one enabled Git source"),
+            ('[tasks.lib.source]\ntype = "docker"', "one enabled Git source"),
+            ('[tasks.other.lib.source]\nurl = "https://example.invalid/lib2"', "found 2"),
+            ('[tasks.component.source]\npath = "wrong"', "expected 'source/lib'.*got 'wrong'"),
+            ('[tasks.component.source]\nurl = "https://example.invalid/b"', "another source"),
+            ('[tasks.component]\nsource_dependencies = []', "source_dependencies"),
+            ('[tasks.component]\ntest_commands = [["python3", "wrong/test.py"]]', "test_commands conflicts"),
+            ('[tasks.component]\nsource_test_commands = [["echo", "wrong"]]', "must reference"),
+            ('[tasks.component]\nsource_test_commands = [["{{source.path}}/../other/test"]]', "cannot traverse"),
+            ('[tasks.component]\nsource_test_commands = []', "nonempty"),
+        ]
+        for override, message in cases:
+            self.selected.write_text('include = "../base.toml"\n' + override + '\n')
+            with self.subTest(override=override), self.assertRaisesRegex(DevtoolError, "variant.toml: tasks.component.*" + message):
+                read_project(self.selected, root=self.root)
+
+    def test_disabled_implicit_source_and_ordinary_tests(self):
+        self.base.write_text(
+            '[tasks.a]\nstatus = "disabled"\nsource_test_commands = [["ignored"]]\n'
+            '[tasks.a.source]\nref = "missing"\n'
+            '[tasks.b]\ntest_commands = [["echo", "ordinary"]]\n'
+            '[tasks.b.source]\npath = "src/local"\n'
+        )
+        self.assertEqual(read_project(self.base).tasks["test.b"].commands, (("echo", "ordinary"),))
+
+    def test_command_parts_overlay_and_engine_version(self):
+        self.base.write_text("""
+[command_parts]
+common = ["--version", "{{engine}}"]
+extra = []
+[parameters.engine]
+derive = "engine_version"
+[tasks.lib]
+build_commands = [["make", {part="common"}, {part="extra"}]]
+[commands]
+check = ["echo", {part="extra"}]
+""")
+        self.selected.write_text('include = "../base.toml"\n[command_parts]\nextra = ["MODE=with space"]\n')
+        project = read_project(self.selected, root=self.root)
+        plan = make_plan(project, "build.lib")
+        self.assertEqual(plan.steps[0].argv, ("make", "--version", __version__, "MODE=with space"))
+        self.assertEqual(make_plan(project, "check").steps[0].argv, ("echo", "MODE=with space"))
+        self.assertEqual(make_plan(read_project(self.base), "check").steps[0].argv, ("echo",))
+        with self.assertRaisesRegex(DevtoolError, "cannot override"):
+            make_plan(project, "build.lib", {"engine": "0.0.0"})
+        self.base.write_text(self.base.read_text().replace('part="common"', 'part="missing"'))
+        with self.assertRaisesRegex(DevtoolError, "unknown command part"):
+            read_project(self.base)
 
     def test_digest_covers_effective_inheritance(self):
         original = profile_digest(read_profile(self.selected, root=self.root).document)

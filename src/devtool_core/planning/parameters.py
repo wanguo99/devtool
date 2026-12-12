@@ -8,10 +8,13 @@ import re
 import shlex
 from pathlib import Path
 
+from .. import __version__
 from ..model import DevtoolError, PLACEHOLDER, Project, ExcludedValues
 
 
 def derived_default(kind, project):
+    if kind == "engine_version":
+        return __version__
     if kind == "half_cpus":
         try: count=len(os.sched_getaffinity(0))
         except (AttributeError,OSError): count=os.cpu_count() or 1
@@ -40,6 +43,9 @@ class ParameterResolver:
         unknown = set(self.overrides) - set(project.parameters)
         if unknown:
             raise DevtoolError("unknown parameters: " + ", ".join(sorted(unknown)))
+        for name in self.overrides:
+            if project.parameters[name].derive == "engine_version":
+                raise DevtoolError(f"cannot override engine version parameter {name}")
         self.values = {
             name: spec.parse(self.overrides[name], name) if name in self.overrides else spec.default
             for name, spec in project.parameters.items()

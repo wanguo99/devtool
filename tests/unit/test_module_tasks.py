@@ -50,6 +50,36 @@ class ModuleTasks(unittest.TestCase):
         code, output, error = self.call(*args)
         self.assertEqual(code, 0, output + error)
 
+    def test_download_only_dependencies_follow_component_and_refresh_selection(self):
+        self.load({"tasks": {
+            "workers": {"worker": {
+                "source": {"url": "https://example.invalid/worker"},
+                "source_dependencies": ["lib"],
+                "download_dependencies": ["base"],
+                "build_commands": [["echo", "build"]],
+            }},
+            "lib": {"source": {"url": "https://example.invalid/lib"}},
+            "base": {"default": False, "source": {"type": "docker", "url": "example.invalid/base:1"}},
+            "extras": {"tool": {"default": False, "source": {"url": "https://example.invalid/tool"}}},
+        }})
+        for selection in ("worker", "workers", "all"):
+            for flag, action in (([], "download"), (["--refresh"], "refresh")):
+                plan = self.cli_plan("download", selection, *flag)
+                self.assertEqual([s["task"] for s in plan["steps"]],
+                                 [f"source.{action}.{name}" for name in ("worker", "lib", "base")])
+        self.assertEqual(self.cli_plan("download", "tool")["steps"][0]["task"], "source.download.tool")
+        self.assertEqual(self.cli_plan("download", "extras")["steps"][0]["task"], "source.download.tool")
+        self.assertEqual([s["task"] for s in self.cli_plan("build", "worker")["steps"]], ["build.worker"])
+
+    def test_invalid_download_dependencies(self):
+        for value in ("x", ["missing"], ["x"], ["dep", "dep"], ["old"]):
+            with self.subTest(value=value), self.assertRaises(DevtoolError):
+                self.load({"tasks": {
+                    "x": {"source": {"url": "https://example.invalid/x"}, "download_dependencies": value},
+                    "dep": {"source": {"url": "https://example.invalid/dep"}},
+                    "old": {"status": "disabled", "source": {"url": "https://example.invalid/disabled"}},
+                }})
+
     def test_module_commands_groups_and_explicit_clean(self):
         config = {'defaults': {'env': {'COMMON': 'global'}},
              'tasks': {'apps': {'frontend': {'source': {'path': 'web'},

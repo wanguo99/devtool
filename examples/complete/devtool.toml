@@ -19,7 +19,14 @@ enabled = false
 path = ".devtool/transfer-history.jsonl"
 max_records = 1000
 
+[command_parts]
+report = ["Engine", "{{engine}}"]
+
+[parameters.engine]
+derive = "engine_version"
+
 [commands]
+"doctor.version" = ["echo", { part = "report" }]
 doctor = ["uname", "-m"]
 update = ["./scripts/update-service.sh"]
 build = ["./scripts/build.sh"]
@@ -39,6 +46,8 @@ backup = ["./scripts/backup.sh"]
 
 [tasks.modules-demo.module-demo]
 default = true
+download_dependencies = ["builder-demo"]
+source_test_commands = [["make", "-C", "{{source.path}}", "test"]]
 build_commands = [["make", "-C", "source/module-demo", "-j8"]]
 clean_commands = [["make", "-C", "source/module-demo", "clean"]]
 deploy_commands = [["docker", "compose", "--project-directory", "source/module-demo", "up", "-d"]]

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.14.6
+
+- Resolve source-bound test commands and shared checkout references after TOML overlays. Include additional download dependencies in module and group preparation.
+- Expand named argument lists before planning and expose the running engine version as a read-only derived parameter.
+
 ## 0.14.5
 
 - Resolve multi-level TOML includes within the project, rejecting cycles and preserving merge order.

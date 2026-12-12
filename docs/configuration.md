@@ -19,6 +19,19 @@ path = "source/worker-feature"
 Validation, planning and remote preparation all use the effective configuration. Remote preparation provides a complete default TOML and preserves project-relative source profiles.
 
 
+### Reusing command arguments
+
+Define named string arrays in `[command_parts]` and reference them with an inline `{ part = "name" }` in an argument array. A profile can override a whole part, including with an empty list. The loader expands parts once after merging profiles, before binding source paths and rendering parameters. Each string is one argument. Plans and effective configuration snapshots contain the expanded arrays. A parameter with `derive = "engine_version"` supplies the running Devtool version and rejects command-line overrides.
+
+```toml
+[command_parts]
+flags = ["--verbose"]
+[parameters.engine]
+derive = "engine_version"
+[commands]
+package = ["my-packager", { part = "flags" }, "--producer", "{{engine}}"]
+```
+
 ## Project prefixes
 
 Keep stable project naming prefixes together in the optional `prefixes` object:
@@ -127,8 +140,31 @@ Commands run from the project root regardless of the download location. Prefer a
 | `env` | Common non-secret environment for module operations; inherits `defaults.env`. |
 | `default` | Whether the module participates in default `all` operations (default true). An inline `source.default` can also specify the selection. |
 | `source_dependencies` | Optional list of other downloadable task names in `tasks`. Download and refresh include their transitive source dependencies once; references to disabled, unknown or cyclic source tasks are rejected. It does not imply build/deploy dependencies. |
+| `download_dependencies` | Extra names to include in download and refresh, such as a tool image. The same dependency expansion applies. The two lists must have distinct entries. Consumers of the effective profile can identify source inputs separately. |
+| `source.ref` | Name of one enabled Git task listed in `source_dependencies`. Resolves to its canonical checkout path. Declare the URL, branch and path on the owning Git task. A conflicting path or a second source declaration fails validation. |
+| `source_test_commands` | Nonempty list of argument arrays. Each command must use `{{source.path}}` for the resolved Git checkout or explicit local directory. The reader expands the marker after all profile overlays, including path overrides, and stores ordinary `test_commands` in the effective configuration. Conflicting test commands fail validation. |
 | `status` | `"enabled"` (default) or `"disabled"`. A disabled task is excluded from all native execution and group selection, including explicit selection. Its state/name are checked but its inactive recipe and source layout are not resolved until enabled. `list` and `validate` report disabled names. Use `status_commands` for the service status operation. The aggregate `tasks.all` object is not a disableable module. |
 | `forward_args` | Optional boolean (default false). For a single-command operation, pass additional business arguments without requiring `--` or duplicate option declarations. Put the module name before business flags. Engine controls remain reserved; after `--` all arguments are literal. A group with a single such member aliases that member; multi-member groups require an explicit single-command recipe to forward arguments. |
+
+In this example, `devtool download checker` prepares the shared checkout and its tool image. A feature profile only needs to override `tasks.app.source.path` and `branch` to redirect both download and test plans.
+
+```toml
+[tasks.app.source]
+url = "https://example.invalid/app.git"
+branch = "main"
+
+[tasks.checker]
+source_dependencies = ["app"]
+download_dependencies = ["tools"]
+source_test_commands = [["python3", "{{source.path}}/tests/check.py"]]
+
+[tasks.checker.source]
+ref = "app"
+
+[tasks.tools.source]
+type = "docker"
+url = "registry.example.invalid/test-tools:1"
+```
 
 A task group is a nested object containing tasks or further groups. Each leaf is identified by a globally unique name and belongs to every enclosing group; group names are also unique so CLI selection is unambiguous. The explicit `groups` and module-level `cwd` properties are not accepted. Module commands run at the project root. For advanced full-task and per-operation step definitions, an explicit working directory remains available when genuinely needed.
 

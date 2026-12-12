@@ -28,7 +28,9 @@ def parse_parameters(data):
         default = param.parse(spec["default"], key) if "default" in spec else None
         derive = spec.get("derive", "")
         derivations = {"half_cpus":"integer", "host_arch":"string", "utc_tag":"string", "project_root":"string",
-                       "home":"string", "uid":"integer", "gid":"integer"}
+                       "home":"string", "uid":"integer", "gid":"integer", "engine_version":"string"}
+        if derive == "engine_version" and "default" in spec:
+            raise DevtoolError(f"engine version cannot have a default for {key}")
         if isinstance(derive, dict):
             if "default" in spec:
                 raise DevtoolError(f"invalid derived default for {key}")

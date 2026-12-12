@@ -286,6 +286,8 @@ url = "https://example.invalid/old.git"
 
 Disabled tasks do not generate executable operations or source downloads; they appear in `list` and `validate`. Declaring an enabled task's source dependency as disabled is an error.
 
+Use `download_dependencies` for extra downloads such as a tool image that the component does not consume as source code. A module can select one of its Git dependencies with `source.ref` to share its existing checkout. To keep tests aligned with a feature profile, use `source_test_commands = [["python3", "{{source.path}}/tests/check.py"]]`. The profile reader fills in the checkout path after applying all overrides. See [module-oriented tasks](docs/configuration.md#module-oriented-tasks).
+
 The dedicated engineering commands are config, download, build, deploy, start, stop and update. `update` executes a configured service-update recipe (`update_commands`); it never implicitly fetches sources or restarts anything. Use `download --refresh` for source refresh. Additional operations (clean, status, tests, logs, maintenance) are configured tasks, available by name or through `task NAME`. Planning, validation and history remain generic inspection utilities.
 
 Download, build, clean and deployment are separate phases, not implicit dependencies. Tasks can share source entries and use the existing dependency, target, artifact and transfer controls. See [module-oriented tasks](docs/configuration.md#module-oriented-tasks) for the complete fields and [example](examples/modules/devtool.toml).

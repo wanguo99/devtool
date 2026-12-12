@@ -9,6 +9,7 @@ devtool                         Source-checkout launcher
 devtool.toml                    This repository's own engineering tasks
 src/devtool_core/
   model.py                      Shared configuration and plan contracts
+  profile.py                    TOML overlays, source-bound tests and resolved snapshots
   cli/                          CLI syntax, command dispatch and internal helpers
   config/                       TOML discovery, schema, options, task parsing
   planning/                     Task dependency graph and parameter resolution

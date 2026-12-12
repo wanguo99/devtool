@@ -7,7 +7,7 @@ import json
 import math
 from pathlib import Path
 
-from .model import DevtoolError
+from .model import DevtoolError, identifier, strings, text
 
 
 CONFIG = "devtool.toml"
@@ -58,6 +58,117 @@ def _merge(base, overlay):
     return result
 
 
+def _expand_command_parts(document):
+    """Expand named argument lists after inheritance and before snapshotting."""
+    parts = document.pop("command_parts", {})
+    if not isinstance(parts, dict):
+        raise DevtoolError("command_parts must be a table")
+    for key, values in parts.items():
+        identifier(key, "command part")
+        strings(values, f"command_parts.{key}")
+    if not parts:
+        return
+
+    def expand(command):
+        if not isinstance(command, list):
+            return command
+        result = []
+        for word in command:
+            if isinstance(word, dict) and set(word) == {"part"}:
+                name = identifier(word["part"], "command part")
+                if name not in parts:
+                    raise DevtoolError(f"unknown command part {name!r}")
+                result.extend(parts[name])
+            else:
+                result.append(word)
+        return result
+
+    def visit(node):
+        for key, value in node.items():
+            if isinstance(value, dict):
+                visit(value)
+            elif isinstance(value, list) and (key == "commands" or key.endswith("_commands")):
+                node[key] = [expand(command) for command in value]
+
+    commands = document.get("commands")
+    if isinstance(commands, dict):
+        for key, value in commands.items():
+            commands[key] = expand(value)
+    if isinstance(document.get("tasks"), dict):
+        visit(document["tasks"])
+
+
+def _source_modules(tasks, prefix):
+    """Read source declarations without importing the full configuration loader."""
+    if not isinstance(tasks, dict):
+        return
+    for name, task in tasks.items():
+        if not isinstance(task, dict) or task.get("status") == "disabled":
+            continue
+        label = f"{prefix}.{name}"
+        if "source" in task or "source_test_commands" in task:
+            yield name, task, label
+        elif all(isinstance(value, dict) for value in task.values()):
+            yield from _source_modules(task, label)
+
+
+def _source_tests(task, source_path, label):
+    commands = task.pop("source_test_commands")
+    field = f"{label}.source_test_commands"
+    if not isinstance(commands, list) or not commands:
+        raise DevtoolError(f"{field} must be a nonempty list of argument arrays")
+    marker = "{{source.path}}"
+    resolved = []
+    for index, command in enumerate(commands):
+        argv = strings(command, f"{field}[{index}]")
+        paths = [word for word in argv if marker in word]
+        if not paths:
+            raise DevtoolError(f"{field}[{index}] must reference {marker}")
+        if any(".." in Path(word.partition(marker)[2]).parts for word in paths):
+            raise DevtoolError(f"{field}[{index}] cannot traverse above {source_path!r}")
+        resolved.append([word.replace(marker, source_path) for word in argv])
+    if "test_commands" in task and task["test_commands"] != resolved:
+        raise DevtoolError(f"{label}.test_commands conflicts with {field}: expected tests from "
+                           f"{source_path!r}, got a separate test_commands override")
+    task["test_commands"] = resolved
+
+
+def _resolve_source_bindings(document, path):
+    """Expand references after all overlays, before fingerprinting or transfer."""
+    modules = list(_source_modules(document.get("tasks"), f"{path}: tasks"))
+    checkouts = {}
+    for name, task, _ in modules:
+        source = task.get("source")
+        if isinstance(source, dict) and "url" in source and source.get("type", "git") == "git":
+            checkouts.setdefault(name, []).append(source.get("path", "source/" + name))
+
+    for name, task, label in modules:
+        source = task.get("source")
+        if not isinstance(source, dict):
+            if "source_test_commands" in task:
+                raise DevtoolError(f"{label}.source_test_commands requires a source")
+            continue
+        if "ref" in source:
+            ref = identifier(source["ref"], f"{label}.source.ref")
+            matches = checkouts.get(ref, [])
+            if len(matches) != 1:
+                raise DevtoolError(f"{label}.source.ref expected one enabled Git source {ref!r}, found {len(matches)}")
+            if ref not in strings(task.get("source_dependencies", []), f"{label}.source_dependencies"):
+                raise DevtoolError(f"{label}.source.ref {ref!r} must appear in source_dependencies")
+            if set(source) - {"ref", "path"}:
+                raise DevtoolError(f"{label}.source.ref cannot declare another source")
+            if "path" in source and source["path"] != matches[0]:
+                raise DevtoolError(f"{label}.source.path expected {matches[0]!r} from {ref!r}, got {source['path']!r}")
+            source = {"path": matches[0]}
+            task["source"] = source
+        if "source_test_commands" in task:
+            if source.get("type", "git") != "git":
+                raise DevtoolError(f"{label}.source_test_commands requires a checkout or local path")
+            default = "source/" + name if "url" in source else None
+            source_path = text(source.get("path", default), f"{label}.source.path")
+            _source_tests(task, source_path, label)
+
+
 def read_profile(path: Path, *, root: Path | None = None) -> Profile:
     path = path.resolve()
     root = (root or path.parent).resolve()
@@ -83,6 +194,8 @@ def read_profile(path: Path, *, root: Path | None = None) -> Profile:
     document = {}
     for layer in reversed(layers):
         document = _merge(document, layer)
+    _expand_command_parts(document)
+    _resolve_source_bindings(document, path)
     return Profile(path, document, dict(reversed(sources.items())))
 
 

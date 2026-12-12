@@ -17,7 +17,8 @@ class OutputTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(); self.addCleanup(tmp.cleanup)
         self.base = Path(tmp.name); self.root = self.base/'project'; self.root.mkdir()
-        env = patch.dict(os.environ, {k:v for k,v in os.environ.items() if k not in ('DEVTOOL_STATE_HOME','DEVTOOL_OUTPUT_ROOT')}, clear=True)
+        inherited = {"DEVTOOL_STATE_HOME", "DEVTOOL_OUTPUT_ROOT", "DEVTOOL_OUTPUT_PROJECT_ROOT"}
+        env = patch.dict(os.environ, {k: v for k, v in os.environ.items() if k not in inherited}, clear=True)
         env.start(); self.addCleanup(env.stop)
         (self.root/'configs').mkdir()
         (self.root/'configs/base.toml').write_text('[commands]\ncheck = ["echo", "ok"]\n')

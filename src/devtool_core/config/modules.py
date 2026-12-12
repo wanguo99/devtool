@@ -11,7 +11,7 @@ from .tasks import environment, TASK_FIELDS
 OPERATIONS = ("build", "clean", "deploy", "test", "start", "stop", "status", "logs", "update")
 SOURCE_FIELDS = {"type", "url", "path", "branch", "revision", "submodules", "default", "platform"}
 OPERATION_FIELDS = {*OPERATIONS, *(operation + "_commands" for operation in OPERATIONS)}
-MODULE_FIELDS = {"source", "source_dependencies", "default", *OPERATION_FIELDS}
+MODULE_FIELDS = {"source", "source_dependencies", "download_dependencies", "default", *OPERATION_FIELDS}
 
 
 def task_leaves(tree):
@@ -87,7 +87,7 @@ def expand_module_tasks(data: dict) -> tuple[dict, dict, tuple[str, ...]]:
 
     for name, raw in modules.items():
         identifier(name, "module task name")
-        if name == "all" and set(raw) & {"source", "source_dependencies", "default"}:
+        if name == "all" and set(raw) & {"source", "source_dependencies", "download_dependencies", "default"}:
             raise DevtoolError("tasks.all defines aggregate recipes, not another source or module")
         if name in commands:
             raise DevtoolError(f"module task {name!r} conflicts with an explicit command")
@@ -109,6 +109,7 @@ def expand_module_tasks(data: dict) -> tuple[dict, dict, tuple[str, ...]]:
         if type(forward_args) is not bool:
             raise DevtoolError(f"{label}.forward_args must be boolean")
         refs = strings(spec.get("source_dependencies", []), f"{label}.source_dependencies")
+        refs += strings(spec.get("download_dependencies", []), f"{label}.download_dependencies")
         if len(set(refs)) != len(refs) or name in refs:
             raise DevtoolError(f"duplicate source references in {label}")
         if "url" in source:
