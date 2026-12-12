@@ -6,7 +6,7 @@ Devtool simplifies development and operations by running project-defined command
 
 ## 1. Build or download the executable
 
-Use the architecture-appropriate Linux executable. Build it with `./scripts/build-binary.sh` (Docker), or `./devtool build binary` in this source checkout. The output is `dist/linux-$(uname -m)/devtool`; see [binary distribution](docs/binary.md). Copy this single file into any project. The executable contains its Python runtime; configured external commands still require their project tools.
+Use the architecture-appropriate Linux executable. Build it with `./scripts/build-binary.sh` (Docker), or `./devtool build binary` in this source checkout. For offline packaging, set `DEVTOOL_BINARY_BUILDER` to a trusted local SHA-256 image ID. The output is `dist/linux-$(uname -m)/devtool`; see [binary distribution](docs/binary.md). Copy this single file into any project. The executable contains its Python runtime; configured external commands still require their project tools.
 
 For source development the repository launcher requires Python 3.11+; no runtime third-party Python dependencies are needed. The executable discovers a local `output/.devtool.toml` selection or legacy `.devtool.toml` / `devtool.toml` in the current directory or an ancestor (hidden selection takes precedence). `--project DIR` selects the project root, and `-c FILE` / `--config FILE` selects a TOML file relative to that root (or an absolute file). Project configuration uses TOML.
 

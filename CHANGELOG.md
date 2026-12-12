@@ -2,6 +2,7 @@
 
 ## 0.14.7
 
+- Run binary packaging from an immutable local builder without overwriting shared tags. Fix the build process hash seed for reproducible Python archives.
 - Resolve complete Docker source URLs from fixed string defaults before planning downloads or building configurations.
 - Share ordered dependency traversal with profile consumers. Each module visits a common transitive source once.
 - Allow modules to declare required Git dependencies and bind a build argument to a downloaded image digest. Report missing dependencies before a checkout or command runs.
