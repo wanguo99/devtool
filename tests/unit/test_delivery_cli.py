@@ -1,6 +1,7 @@
 """An independent release must be approved and fully verified before connecting."""
 from contextlib import redirect_stdout, redirect_stderr
 import io
+import base64
 import json
 from pathlib import Path
 import tempfile
@@ -51,6 +52,31 @@ class ManagedCLI(unittest.TestCase):
             status = main(["--project", str(self.root), "--device-config", "host.toml", *arguments])
         self.assertEqual(status != 0, error, output.getvalue())
         return output.getvalue()
+
+    def test_pinned_host_key_is_local_and_scoped_to_one_connection(self):
+        wire = b"\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20" + bytes(range(32))
+        key = "ssh-ed25519 " + base64.b64encode(wire).decode()
+        path = self.root / "host.toml"
+        extra = f'port=2222\nhost_key="{key}"\npassword="canary"'
+        path.write_text(path.read_text().replace("[device]", "[device]\n" + extra))
+        pins = []
+
+        def inspect_pin(*args, **kwargs):
+            pin = Path(kwargs["known_hosts"])
+            pins.append(pin)
+            self.assertEqual(pin.read_text(), f"[example.invalid]:2222 {key}\n")
+            return {"state": "READY"}
+
+        self.run_remote.side_effect = inspect_pin
+        with patch("devtool_core.cli.managed.password_session") as session:
+            output = self.invoke("deploy", "--plan-only", *self.release)
+            session.assert_not_called()
+            for auth in ([], ["--ssh-auth", "key"]):
+                output += self.invoke("status", "--instance-project", "demo", "--instance-root", "/opt/demo", *auth)
+                self.assertFalse(pins[-1].exists())
+            session.assert_called_once_with("test@example.invalid", "canary", port=2222, known_hosts=str(pins[0]))
+        self.assertNotIn(key, output)
+        self.assertNotIn("canary", output)
 
     def test_offline_release_and_approval(self):
         result = self.invoke("deploy", "--plan-only", *self.release)

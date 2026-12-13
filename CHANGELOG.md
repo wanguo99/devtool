@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.17.2
+
+- Support a per-device Ed25519 SSH host key for managed connections from fresh controller accounts.
+- Accept device TOML files from ordinary Git checkouts without modifying their permissions. Continue to reject world-writable files and links.
+
 ## 0.17.1
 
 - Measure unique firmware layers concurrently and bind managed transfer reservations to the initial target revision.

@@ -1,7 +1,7 @@
 """Verify a portable release before constructing its target transaction."""
 from __future__ import annotations
 
-from contextlib import nullcontext
+from contextlib import ExitStack
 import re
 
 from ..delivery import managed
@@ -9,7 +9,7 @@ from ..delivery.managed_target import validate, validate_private, Rejected
 from ..model import DevtoolError
 from ..planning.device import bind
 from ..runtime.output import output_root
-from ..runtime.ssh_session import command_options, password_session
+from ..runtime.ssh_session import command_options, device_known_hosts, password_session
 
 DIGEST = re.compile("[a-f0-9]{64}")
 DELIVERY = {"deploy", "update"}
@@ -145,17 +145,18 @@ def operate(args, root, declaration, device, profiles, *, project=None):
         if not directory or not project:
             raise DevtoolError("choose a project or specify both instance selectors")
     host, port = device["host"], device.get("port", 22)
-    session = nullcontext()
+    password = device.get("password")
+    use_password = password is not None
     if args.passwd_file or args.ssh_auth:
         auth = (["--passwd-file", args.passwd_file] if args.passwd_file else []) + (
             ["--ssh-auth", args.ssh_auth] if args.ssh_auth else [])
         _, auth_host, _, password = command_options(auth)
-        if auth_host is not None:
-            session = password_session(host, password, port=port)
-    elif "password" in device:
-        session = password_session(host, device["password"], port=port)
-    common = dict(host=host, root=directory, project=project, port=port)
-    with session:
+        use_password = auth_host is not None
+    with ExitStack() as stack:
+        known_hosts = stack.enter_context(device_known_hosts(host, port, device.get("host_key")))
+        if use_password:
+            stack.enter_context(password_session(host, password, port=port, known_hosts=known_hosts))
+        common = dict(host=host, root=directory, project=project, port=port, known_hosts=known_hosts)
         revision = args.expected_revision
         if operation in {"stop", "start", "rollback"} and revision is None:
             revision = managed.run("status", **common)["revision"]

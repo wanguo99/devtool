@@ -9,7 +9,7 @@ REFERENCE = re.compile(r"\{\{device\.(" + PATH + r")(?:@([1-9][0-9]{0,8}))?\}\}"
 
 def _field(path):
     if (not isinstance(path, str) or not re.fullmatch(PATH, path)
-            or re.split(r"[.\[]", path)[0] in {"password", "host", "port"}):
+            or re.split(r"[.\[]", path)[0] in {"password", "host", "port", "host_key"}):
         raise DevtoolError("invalid or reserved device field")
     return path
 

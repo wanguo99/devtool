@@ -410,9 +410,22 @@ are allowed. A one-shot helper declares `oneshot=true` and an existing
 `image_key`. The engine never executes these tasks on the local machine.
 The project owns service names, topology and authorization labels.
 
-Use a private owner-only TOML with `[device]` (host in user@host form,
+Use an owned, regular TOML file up to 128 KiB. Normal Git checkout modes
+such as 0644 and 0664 work without a permission change. Symlinks, multiple
+hard links and world-writable files are rejected. Anyone with read access
+can see inline secrets. Limit access to the repository and its copies.
+
+Define the device with `[device]` (host in user@host form,
 optional port and password) and `[profiles.KEY]`. Each public path names
 one scalar relative to either table. Paths cannot shadow each other.
+
+An optional `device.host_key` accepts one previously verified OpenSSH
+`ssh-ed25519 BASE64` public host key without a comment. The controller
+checks that key for the selected host and port in a temporary known-hosts
+file for both password and key authentication. It does not enroll the host
+in a user's SSH files. Verify the new key independently before rotating it.
+Without this field, OpenSSH uses its regular host trust configuration.
+
 The example expects an account table plus an edge profile with a cores
 array. `files` maps private paths under secrets/ to JSON inputs.
 A direct path serializes one value. Use `{from="accounts", select="choice"}`

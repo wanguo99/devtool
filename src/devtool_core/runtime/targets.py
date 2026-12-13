@@ -62,6 +62,9 @@ def ssh_base(target: Target, *, session=True):
     if target.kind != "ssh" or not SSH_HOST.fullmatch(target.host) or not 1 <= target.port <= 65535:
         raise DevtoolError("invalid SSH target")
     cmd = ["ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=10", "-p", str(target.port)]
+    if target.known_hosts:
+        from .ssh_session import host_key_options
+        cmd += host_key_options(target.known_hosts)
     if target.identity:
         cmd += ["-i", target.identity]
     if session:

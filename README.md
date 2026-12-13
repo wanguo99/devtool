@@ -526,7 +526,7 @@ to exactly one endpoint. Password authentication does not itself install
 Devtool on a remote host. Cross-version portable adapter migration is not
 provided: retire the old instance and install a newly sealed package.
 
-See [managed device inputs](docs/configuration.md#managed-device-inputs) for optional target selection, offline checks and declaration export.
+Device TOML files support ordinary Git checkout modes (0644 and 0664). Devtool reads them without changing permissions. An optional device host key enables strict SSH verification without per-user enrollment. See [managed device inputs](docs/configuration.md#managed-device-inputs) for optional target selection, offline checks and declaration export.
 
 [Managed Compose delivery](docs/managed.md) supports independently verified packages and target-side transactions. The controller measures up to four distinct layers at once. The target streams cached image members into Docker without staging a full tar file. Deploy retries require identical private input files. Updates retain the installed bindings.
 For a new deployment on the same host, an explicit `--cache-from /absolute/retired-instance` can reuse verified OCI bytes from another retired project. Each project retains its own ledger and cache.

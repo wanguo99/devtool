@@ -1,6 +1,7 @@
 """Decode project-owned device contracts without opening a device during builds."""
 from __future__ import annotations
 
+import base64
 import os
 from pathlib import Path, PurePosixPath
 import re
@@ -16,14 +17,14 @@ SERVICE = re.compile(r"[a-zA-Z][a-zA-Z0-9_.-]*")
 
 
 def read_device(path: Path):
-    """Fail closed on links, public modes, oversized files and ambiguous inputs."""
+    """Accept ordinary checkout modes without changing the caller’s file."""
     path = Path(os.path.abspath(path))
     if path.resolve() != path or path.suffix != ".toml":
         raise DevtoolError("device must be a direct TOML file")
     try:
         with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
             info = os.fstat(stream.fileno())
-            if (info.st_uid != os.getuid() or info.st_nlink != 1 or info.st_mode & 0o077
+            if (info.st_uid != os.getuid() or info.st_nlink != 1 or info.st_mode & 0o002
                     or not stat.S_ISREG(info.st_mode) or info.st_size > LIMIT):
                 raise ValueError
             raw = stream.read(LIMIT + 1)
@@ -42,6 +43,12 @@ def read_device(path: Path):
         port = device.get("port", 22)
         if type(port) is not int or not 1 <= port <= 65535:
             raise ValueError
+        if "host_key" in device:
+            key = device["host_key"]
+            if not isinstance(key, str) or not re.fullmatch(r"ssh-ed25519 [A-Za-z0-9+/]{68}", key):
+                raise ValueError
+            if not base64.b64decode(key.split()[1], validate=True).startswith(b"\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20"):
+                raise ValueError
         if "password" in device:
             value = device["password"]
             if not isinstance(value, str) or not value or len(value.encode()) > 4096 or any(c in value for c in "\r\n\0"):
@@ -49,7 +56,7 @@ def read_device(path: Path):
         return device, profiles
     except (OSError, ValueError, RecursionError):
         # Never quote parse errors, offending input, or secret values.
-        raise DevtoolError("invalid device configuration (private regular TOML, owner only)") from None
+        raise DevtoolError("invalid device configuration (expected an owned, regular TOML file, not world-writable)") from None
 
 
 def contract(data):

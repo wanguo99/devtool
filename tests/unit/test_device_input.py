@@ -94,7 +94,7 @@ class Devices(unittest.TestCase):
             bind(project.device, {"account": {}}, {"edge": {"cores": "invalid"}})
         with self.assertRaises(DevtoolError):
             bind(project.device, {"account": {}, "cores": ["0"]}, {"edge": {"cores": ["2"]}})
-        for name in ("password", "account.entry", "host", "undeclared"):
+        for name in ("password", "account.entry", "host", "host_key", "undeclared"):
             text = EXAMPLE.read_text().replace("device.cores[0]", "device." + name)
             if name != "undeclared":
                 text = text.replace('["cores[0]"]', '["' + name + '"]')
@@ -124,14 +124,36 @@ class Devices(unittest.TestCase):
         with self.assertRaises(DevtoolError):
             bind(declaration, {}, {"other": {}})
 
+    def test_device_checkout_modes_are_preserved(self):
+        for mode in (0o400, 0o600, 0o644, 0o664):
+            with self.subTest(mode=mode):
+                self.device.chmod(mode)
+                before = self.device.stat()
+                for flags in ([], ["-c", "project.toml"]):
+                    result = self.invoke(*flags, "device-check", "--device-config", "host.toml")
+                    self.assertEqual(json.loads(result)["project_checked"], bool(flags))
+                self.invoke("-c", "project.toml", "plan", "deploy", "--device-config", "host.toml")
+                after = self.device.stat()
+                self.assertEqual((after.st_mode, after.st_ctime_ns), (before.st_mode, before.st_ctime_ns))
+
+    def test_invalid_host_key_rejected_offline(self):
+        text = self.device.read_text()
+        for key in ("canary", "ssh-ed25519 " + "A" * 68, "ssh-ed25519 " + "A" * 68 + "\\nextra"):
+            self.device.write_text(text.replace("[device]", '[device]\nhost_key="' + key + '"'))
+            self.invoke("device-check", "--device-config", "host.toml", fail=True)
+
     def test_device_input_rejections(self):
         check = ("device-check", "--device-config", "host.toml")
         for flags in (("--host", "tester@other"), ("--device-config=host.toml",), ("--ssh-auth", "key"),
                       ("--", "trailing"), ("--environment", "file")):
             self.invoke(*check, *flags, fail=True)
-        self.device.chmod(0o644)
+        self.device.chmod(0o666)
         self.invoke(*check, fail=True)
-        self.device.chmod(0o600)
+        self.device.chmod(0o644)
+        alias = self.root / "alias.toml"
+        alias.hardlink_to(self.device)
+        self.invoke(*check, fail=True)
+        alias.unlink()
         link = self.root / "link.toml"
         link.symlink_to(self.device)
         self.invoke("device-check", "--device-config", link.name, fail=True)

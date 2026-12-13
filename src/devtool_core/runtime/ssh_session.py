@@ -136,7 +136,29 @@ ASKPASS = '#!/usr/bin/env python3\nimport os, socket, sys\nif os.environ.get("SS
 
 
 @contextmanager
-def password_session(host, password=None, *, port=22):
+def device_known_hosts(host, port, key):
+    """Bind a validated host key to exactly one destination for this invocation."""
+    if key is None:
+        yield None
+        return
+    name = valid_host(host).split("@")[1]
+    if port != 22:
+        name = f"[{name}]:{port}"
+    with tempfile.TemporaryDirectory(prefix="devtool-host-", dir="/tmp") as directory:
+        path = Path(directory) / "known_hosts"
+        path.write_text(f"{name} {key}\n", encoding="ascii")
+        yield str(path)
+
+
+def host_key_options(known_hosts):
+    if not known_hosts:
+        return []
+    return ["-o", "UserKnownHostsFile=" + known_hosts, "-o", "GlobalKnownHostsFile=none",
+            "-o", "UpdateHostKeys=no", "-o", "VerifyHostKeyDNS=no", "-o", "HostKeyAlgorithms=ssh-ed25519"]
+
+
+@contextmanager
+def password_session(host, password=None, *, port=22, known_hosts=None):
     """Keep one OpenSSH master alive, interactive or one-shot local askpass."""
     valid_host(host)
     if not 1 <= port <= 65535:
@@ -176,7 +198,8 @@ def password_session(host, password=None, *, port=22):
                        DEVTOOL_ASKPASS_SOCKET=str(secret_socket), DISPLAY="devtool")
         command = ["ssh", "-F", "/dev/null", "-N", "-S", socket,
                    "-o", "ControlMaster=yes", "-o", "ControlPersist=no",
-                   "-o", "BatchMode=no", "-o", "StrictHostKeyChecking=" + ("ask" if tty else "yes"),
+                   *host_key_options(known_hosts), "-o", "BatchMode=no",
+                   "-o", "StrictHostKeyChecking=" + ("ask" if tty and not known_hosts else "yes"),
                    "-o", "ConnectTimeout=10", "-o", "NumberOfPasswordPrompts=1",
                    "-o", "PreferredAuthentications=" + ("password,keyboard-interactive" if tty else "password"),
                    "-o", "PubkeyAuthentication=no", "-o", "ClearAllForwardings=yes",

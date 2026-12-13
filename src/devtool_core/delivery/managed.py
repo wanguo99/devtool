@@ -142,9 +142,10 @@ def _send(target, images, missing, request_id):
 
 def run(operation, *, host, root, project, spec=None, images=None, files=None, port=22,
         expected_revision=None, request_id=None, apply=False, plan_sha256=None,
-        grants=(), service=None, tail=100, dry_run=False, cache_from=None, verification=None, partial=False):
+        grants=(), service=None, tail=100, dry_run=False, cache_from=None, verification=None, partial=False, known_hosts=None):
     """Use only after verifying the release root and all project bindings."""
-    target = Target("managed", "ssh", absolute_remote(str(root)), host=host, port=port)
+    target = Target("managed", "ssh", absolute_remote(str(root)), host=host, port=port,
+                    known_hosts=known_hosts or "")
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", project) or not re.fullmatch(r"/[a-zA-Z0-9_./-]+", target.workdir):
         raise DevtoolError("Invalid project name or remote directory")
     request = dict(operation=operation, root=target.workdir, project=project, expected_revision=expected_revision,

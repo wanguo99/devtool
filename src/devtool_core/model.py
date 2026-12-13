@@ -140,6 +140,7 @@ class Target:
     engine: str = ""
     shared_root: str = ""
     userdir: str = ""
+    known_hosts: str = ""
 
 
 @dataclass(frozen=True)
