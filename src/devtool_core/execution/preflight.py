@@ -26,8 +26,21 @@ def inspect_plan(plan: Plan):
     for step in plan.all_steps():
         env = {**os.environ, **step.env}
         missing = [name for name in step.secret_env.values() if not os.environ.get(name)]
+        tools = set(step.tools)
+        if plan.components and step.task in plan.components["operations"]:
+            # The compiler command is resolved in the builder, not on the host.
+            tools.update(("docker", "git"))
+            available = True
+        elif plan.components and step.task in plan.components["actions"]:
+            # Registered controller actions have no external executable of that name.
+            available = True
+            if step.task == "build.image":
+                tools.add("docker")
+                tools.update(spec["image"][0] for spec in plan.components["components"].values())
+        else:
+            available = bool(command_path(step, env))
         result.append({"task": step.task, "index": step.index,
-                       "cwd_exists": step.cwd.is_dir(), "command_available": bool(command_path(step, env)),
+                       "cwd_exists": step.cwd.is_dir(), "command_available": available,
                        "missing_secret_references": missing,
-                       "missing_tools": [tool for tool in step.tools if not shutil.which(tool)]})
+                       "missing_tools": [tool for tool in sorted(tools) if not shutil.which(tool, path=env.get("PATH"))]})
     return result

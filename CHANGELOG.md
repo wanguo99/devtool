@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.16.1
+
+- Resolve build preflight tools in the correct environment. Check host image commands and the container engine without searching PATH for internal actions.
+
 ## 0.16.0
 
 - Add component builds with persistent project-selected directories, immutable exports and project-owned image commands.

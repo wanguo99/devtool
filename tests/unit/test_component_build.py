@@ -47,6 +47,19 @@ class ComponentBuild(unittest.TestCase):
         self.assertEqual(p.components["components"]["server"]["build_dir"], "build/sample/server")
         self.assertFalse((self.root / "output").exists())
 
+    def test_preflight_checks_host_tools_and_internal_actions(self):
+        from devtool_core.execution.preflight import inspect_plan
+        plan = self.plan(target="build.all")
+        with patch("shutil.which", side_effect=lambda cmd, **kw: cmd if cmd in ("docker", "git") else None):
+            build, seal = inspect_plan(plan)
+            self.assertTrue(build["command_available"] and seal["command_available"])
+            self.assertEqual(build["missing_tools"], [])
+            self.assertEqual(seal["missing_tools"], ["make"])
+        with patch("shutil.which", return_value=None):
+            build, seal = inspect_plan(plan)
+            self.assertEqual(build["missing_tools"], ["docker", "git"])
+        self.assertFalse((self.root / "output").exists())
+
     def test_invalid_members_and_paths(self):
         for old, new in [('task = "web"', 'task = "unknown"'), ("target/{{build_id}}", "target/current"),
                          ("build/{{config_key}}", "build/../other"), ("linux/amd64", "linux/bad"),
