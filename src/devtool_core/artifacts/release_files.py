@@ -66,20 +66,33 @@ def referenced(root, inventory, ref, name):
     return read(root / name, inventory[name])
 
 
-def inventory(root):
+def _stamp(path):
+    info = path.lstat()
+    return (info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
+def file_set(root):
+    """Capture directory membership and object identity without reading payloads."""
     require(root.is_dir() and root.resolve() == root, "expected a canonical firmware directory")
-    result = {}
+    result = {".": _stamp(root)}
     for i, path in enumerate(root.rglob("*")):
         require(i < MAX_MEMBERS, "firmware member limit exceeded")
         name = member_name(path.relative_to(root).as_posix())
         require(not any(ord(ch) < 32 for ch in name), "invalid firmware path")
-        mode = path.lstat().st_mode
-        if stat.S_ISDIR(mode):
-            continue
-        require(stat.S_ISREG(mode) and not mode & (stat.S_ISUID | stat.S_ISGID),
+        info = result[name] = _stamp(path)
+        mode = info[2]
+        require(stat.S_ISDIR(mode) or stat.S_ISREG(mode) and not mode & (stat.S_ISUID | stat.S_ISGID),
                 "unsafe firmware member")
-        if name != "SHA256SUMS":
-            result[name] = digest_file(path)
+    return result
+
+
+def inventory(root):
+    result, inodes = {}, {}
+    for name, info in file_set(root).items():
+        if stat.S_ISREG(info[2]) and name != "SHA256SUMS":
+            if info not in inodes:
+                inodes[info] = digest_file(root / name)
+            result[name] = inodes[info]
     return result
 
 

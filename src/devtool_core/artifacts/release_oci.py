@@ -1,15 +1,15 @@
 """Export one local image and verify its Docker and OCI identities offline."""
 from __future__ import annotations
 
-import shutil
+import hashlib
 import subprocess
 import tarfile
 import uuid
 
-from ..runtime import run_checked
+from ..model import DevtoolError
+from ..runtime import external_environment, run_checked
 from ..runtime.docker import DIGEST_IMAGE, docker_identity, image_ref, pull_image_ref
-from .archive import read_members
-from .identity import digest_file
+from .archive import MAX_MEMBERS, member_name
 from .release_files import canonical_digest, read, reference, referenced, require, sha, write
 
 
@@ -71,7 +71,7 @@ def _describe(payload, entries, tag, architecture, identity, source_ref):
             "layers": [{"digest": item["digest"], "size": item["size"]} for item in doc["layers"]]}
 
 
-def verify_image(root, files, slot, image, architecture):
+def verify_image(root, files, slot, image, architecture, payloads=None):
     prefix = f"oci/{slot}/"
     archive = referenced(root, files, image["archive"], prefix + "archive.json")
     require(archive["schema"] == 1 and archive["kind"] == "docker-oci-save" and
@@ -92,26 +92,57 @@ def verify_image(root, files, slot, image, architecture):
     expected = _describe(root / prefix / "payload", entries, archive["image"], architecture,
                          archive["identity"], image["source_ref"])
     require(all(image[k] == value for k, value in expected.items()), "image declaration differs")
+    if payloads is not None:
+        folder = root / prefix / "payload"
+        index, = read(folder / "index.json", entries["index.json"]["sha256"])["manifests"]
+        payloads[folder] = dict(config=image["config_digest"], tag=image["tag"], index=index["digest"],
+                                entries={name: [item["sha256"], item["size"]] for name, item in entries.items()},
+                                layers=[_blob(item["digest"]) for item in image["layers"]])
     return {prefix + "archive.json"} | {prefix + "payload/" + name for name in entries}
 
 
-def _save(directory, tag, architecture, scratch):
-    entries = {}
-    payload = directory / "payload"
-    with scratch.open("xb") as output:
-        run_checked(["docker", "save", "--platform", "linux/" + architecture, tag], stdout=output)
-    with tarfile.open(scratch) as archive:
-        for name, item in sorted(read_members(archive).items()):
+def _extract(stream, payload):
+    """Read docker save once. Check every name before creating anything on disk."""
+    entries, names = {}, set()
+    with tarfile.open(fileobj=stream, mode="r|*", bufsize=1024 * 1024) as archive:
+        for item in archive:
+            name = member_name(item.name)
+            require(name not in names and len(names) < MAX_MEMBERS and not item.mode & 0o7000,
+                    "duplicate, excessive or unsafe Docker save member")
+            names.add(name)
             if item.isdir():
                 continue
-            require(item.isfile(), "invalid Docker save member")
+            require(item.isfile() and item.size >= 0, "invalid Docker save member")
+            require(name in {"manifest.json", "repositories", "index.json", "oci-layout"}
+                    or name.startswith("blobs/sha256/"), "unexpected Docker save member")
             path = payload / name
             path.parent.mkdir(parents=True, exist_ok=True)
+            digest = hashlib.sha256()
             with archive.extractfile(item) as source, path.open("xb") as output:
-                shutil.copyfileobj(source, output, 1024 * 1024)
-            entries[name] = {"path": name, "size": item.size, "sha256": digest_file(path)}
-    scratch.unlink()
-    return entries
+                while chunk := source.read(1024 * 1024):
+                    digest.update(chunk)
+                    output.write(chunk)
+                require(output.tell() == item.size, "truncated Docker save member")
+            if name.startswith("blobs/"):
+                require(name == "blobs/sha256/" + digest.hexdigest(), "incorrect Docker save blob")
+            entries[name] = {"path": name, "size": item.size, "sha256": digest.hexdigest()}
+    return dict(sorted(entries.items()))
+
+
+def _save(directory, tag, architecture):
+    argv = ["docker", "save", "--platform", "linux/" + architecture, tag]
+    with subprocess.Popen(argv, stdout=subprocess.PIPE, env=external_environment()) as proc:
+        try:
+            entries = _extract(proc.stdout, directory / "payload")
+            # Drain trailing tar padding before waiting for the writer.
+            while proc.stdout.read(1024 * 1024):
+                pass
+            require(proc.wait() == 0, "Docker save failed")
+            return entries
+        except BaseException:
+            if proc.poll() is None:
+                proc.kill()
+            raise
 
 
 def export_image(root, slot, ref, architecture, build_id, component):
@@ -129,7 +160,10 @@ def export_image(root, slot, ref, architecture, build_id, component):
     run_checked(["docker", "tag", digest, tag])
     try:
         require(docker_identity(tag) == identity, "temporary export identity differs")
-        entries = _save(directory, tag, architecture, root.parent / (slot + ".tar"))
+        try:
+            entries = _save(directory, tag, architecture)
+        except (tarfile.TarError, EOFError) as exc:
+            raise DevtoolError("invalid or truncated Docker save stream") from exc
     finally:
         if docker_identity(tag, missing_ok=True) == identity:
             run_checked(["docker", "image", "rm", tag], stdout=subprocess.DEVNULL)

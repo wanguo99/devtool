@@ -26,11 +26,11 @@ def package(root, build_id, **options):
                   "tasks": {"worker": worker, "prepare": init, "store": other}}
     firmware = {"topology": "demo", "services": {"worker": "app", "store": "base"},
                 "runtime_contract": "demo-v1", "members": {"app": {"task": "tool.worker"}, "base": {"source": "fixed"}}}
-    component = {"component": "tool.worker", "build_id": build_id, "target_sha256": "c" * 64,
+    component = {"component": "tool.worker", "base_image": BASE, "build_id": build_id, "target_sha256": "c" * 64,
                  "test_only": False, "sources": {"code": {"sha256": "d"*64}}, "runtime_layer_sha256": LAYERS["app"]}
     params = dict(deployment=deployment, firmware=firmware, architecture="arm64", platform="board",
                   profile_sha256=PROFILE, images={"app": IMAGE, "base": BASE}, components={"app": component},
-                  expected_layers=LAYERS, expected_auxiliary={"base": BASE})
+                  expected_layers=LAYERS, expected_auxiliary={"base": BASE}, expected_bases={"app": BASE})
     with local_docker():
         return seal(root, build_id, **{**params, **options})
 
@@ -44,7 +44,7 @@ class ReleaseTests(unittest.TestCase):
 
     def test_explicit_reimage_and_immutable_targets(self):
         row = package(self.root, "other", images={}, components={}, reuse={"app": self.first, "base": self.first},
-                      reuse_roots={"base": self.sha})
+                      reuse_roots={"base": self.sha, "app": self.sha})
         other = self.root / "image/other"
         orig = verify(self.first, expected_root=self.sha)
         new = verify(other, expected_root=row["manifest_sha256"], purpose="install")
@@ -57,10 +57,24 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaises(DevtoolError):
             candidate(self.root, profile_sha256="b"*64)
 
+    def test_reuse_requires_one_approval_per_slot_and_matching_base(self):
+        reused = dict(images={}, components={}, reuse={"app": self.first, "base": self.first})
+        approved = {"app": self.sha, "base": self.sha}
+        for i, roots in enumerate(({}, {"app": self.sha}, dict(approved, app="0" * 64),
+                                   dict(approved, extra=self.sha))):
+            with self.subTest(i=i), self.assertRaises(DevtoolError):
+                package(self.root, f"bad-{i}", **reused, reuse_roots=roots)
+        bad = {"app": "example.invalid/another@" + IMAGE}
+        with self.assertRaisesRegex(DevtoolError, "base image"):
+            package(self.root, "wrong-base", **reused, reuse_roots=approved, expected_bases=bad)
+        with self.assertRaisesRegex(DevtoolError, "base image"):
+            package(self.root, "retained-base", images={"base": BASE}, components={},
+                    retain_from=self.first, retain_root=self.sha, expected_bases=bad)
+
     def test_failed_attempt_blocks_implicit_selection(self):
         with self.assertRaises(DevtoolError):
             package(self.root, "bad", images={"base": BASE}, components={}, reuse={"app": self.first},
-                    expected_layers={"app": "a" * 64})
+                    reuse_roots={"app": self.sha}, expected_layers={"app": "a" * 64})
         self.assertFalse((self.root / "image/bad").exists())
         with self.assertRaises(DevtoolError):
             candidate(self.root, profile_sha256=PROFILE)

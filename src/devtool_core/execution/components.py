@@ -14,13 +14,14 @@ from ..artifacts.snapshot import digest, observe
 from ..model import DevtoolError
 from ..runtime import external_environment
 from ..runtime.output import output_root, secure_child
-from .component_build import build_component, capture, checked, image, key, layer_digest, lock, require
+from .component_build import build_component, capture, checked, image, inputs, key, layer_digest, lock, require
 from .state import atomic_json
 from .releases import protect
 
 
-def candidate(job, output, build_id=None):
-    result = firmware.candidate(output, profile_sha256=job["profile_sha256"], build_id=build_id)
+def candidate(job, output, build_id=None, *, verification=None):
+    result = firmware.candidate(output, profile_sha256=job["profile_sha256"], build_id=build_id,
+                                verification=verification)
     if not build_id:
         directory = output / "image" / key(result["release_id"])
         sources = checked(directory / "sources.json")["components"]
@@ -38,11 +39,11 @@ def candidate(job, output, build_id=None):
     return result
 
 
-def select(project, build_id=None):
+def select(project, build_id=None, *, verification=None):
     require(project.components, "project has no component declarations")
     job = dict(project.components, root=str(project.root),
                profile_sha256=hashlib.sha256(project.effective_config).hexdigest())
-    return candidate(job, output_root(project.root), build_id)
+    return candidate(job, output_root(project.root), build_id, verification=verification)
 
 
 def pairs(items):
@@ -64,28 +65,36 @@ def package(job, work, output, explicit, argv):
     args.add_argument("--retain-root")
     args = args.parse_args(argv)
     reuse, targets = pairs(args.reuse), pairs(args.target)
+    roots = pairs(args.reuse_root)
+    require(reuse.keys() == roots.keys(), "each reused member requires an approved root")
     require(not targets.keys() & reuse.keys(), "duplicate image slot")
     require(not explicit or targets or reuse, "explicit target or sealed input required")
     if not explicit:
         targets = {k: str(output / v["output_dir"]) for k, v in job["components"].items()}
     require(targets.keys() <= job["components"].keys(), "unknown target key")
     refs = {} if args.retain_from else {k: v for k, v in job["auxiliary"].items() if k not in reuse}
+    layers = {}
+    for slot, spec in job["components"].items():
+        src = spec["primary"]
+        inputs(job, work, [src])
+        layers[slot] = layer_digest(work / "inputs" / src / "tree", spec["image_inputs"])
     components = {}
     temporary = []
     try:
         for slot, path in targets.items():
             target = Path(path).absolute()
-            tag, row = image(job, work, target, slot)
+            tag, row = image(job, work, target, slot, layers[slot])
             refs[slot] = tag
             temporary.append(tag)
             components[slot] = row
         return firmware.seal(output, build_id, deployment=job["deployment"], firmware=fw,
                             architecture=fw["architecture"], platform=fw["platform"],
                             profile_sha256=job["profile_sha256"], images=refs, components=components,
-                            reuse={k: Path(v) for k, v in reuse.items()}, reuse_roots=pairs(args.reuse_root),
+                            reuse={k: Path(v) for k, v in reuse.items()}, reuse_roots=roots,
                             retain_from=args.retain_from, retain_root=args.retain_root,
                             test_only=any(v["test_only"] for v in job["components"].values()),
-                            expected_layers={k: v["runtime_layer_sha256"] for k, v in job["components"].items()},
+                            expected_layers=layers,
+                            expected_bases={k: v["base_image"] for k, v in job["components"].items()},
                             expected_auxiliary=job["auxiliary"])
     finally:
         for tag in temporary:
@@ -143,9 +152,6 @@ def execute(job, task, argv, work):
         from . import releases
         return (releases.clean_local if action == "clean-local" else releases.release_local_reference)(output, argv)
     parser = argparse.ArgumentParser(prog=action, allow_abbrev=False)
-    if action == "inspect-runtime-layer":
-        parser.add_argument("layer", type=Path)
-        return dict(sha256=layer_digest(parser.parse_args(argv).layer.absolute()))
     if action == "verify-firmware":
         parser.add_argument("path", type=Path)
         parser.add_argument("--expected-root", required=True)

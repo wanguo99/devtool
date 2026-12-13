@@ -4,18 +4,14 @@ name = "demo"
 topology = "edge"
 runtime_contract = "edge-v2"
 
-[firmware.services]
-web = "server"
-
 [device]
 project = "demo"
-profile = "edge"
 root = "/srv/demo"
 public = ["cores[0]"]
 files = {"secrets/credentials.json" = "account"}
 required = {deploy = ["maintenance"]}
 [tasks."deploy.web"]
-target = "device.web"
+image_key = "server"
 commands = [["server", "--cores", "{{device.cores[0]}}"]]
 container = { container_name = "demo-web", cpuset = "{{device.cores[0]}}" }
 check = ["test", "-f", "/ready"]

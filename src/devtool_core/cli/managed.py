@@ -5,7 +5,7 @@ from contextlib import nullcontext
 import re
 
 from ..delivery import managed
-from ..delivery.managed_target import validate, Rejected
+from ..delivery.managed_target import validate, validate_private, Rejected
 from ..model import DevtoolError
 from ..planning.device import bind
 from ..runtime.output import output_root
@@ -31,7 +31,7 @@ def add_options(parser):
     parser.add_argument("--passwd-file")
 
 
-def verify(args, root, project):
+def verify(args, root, project, verification):
     from ..artifacts import firmware
 
     if args.image or args.expected_root:
@@ -43,13 +43,13 @@ def verify(args, root, project):
             raise DevtoolError("select a configured project or an explicit approved package")
         from ..execution.components import select
 
-        candidate = select(project, build_id=args.build_id)
+        candidate = select(project, build_id=args.build_id, verification=verification)
         args.expected_root = candidate["manifest_sha256"]
         image = output_root(root) / "image" / candidate["release_id"]
     purpose = {"deploy": "install", "update": "update"}.get(args.operation, "inspect")
     existing = root / args.existing if args.existing else None
     doc = firmware.verify(image, expected_root=args.expected_root, purpose=purpose,
-                          existing=existing, existing_root=args.existing_root)
+                          existing=existing, existing_root=args.existing_root, verification=verification)
     return doc, image
 
 
@@ -92,6 +92,7 @@ def specification(doc, image, args, device, profiles):
                 docker_root=storage.get("docker_root"), docker_storage=storage)
     try:
         validate(spec)
+        validate_private(spec, private)
     except Rejected as exc:
         raise DevtoolError(str(exc)) from None
     if args.action and (args.operation != "update" or args.action not in doc["images"]):
@@ -105,7 +106,10 @@ def operate(args, root, declaration, device, profiles, *, project=None):
     operation = args.operation
     call = {}
     if operation in DELIVERY or operation == "device-check":
-        doc, image = verify(args, root, project)
+        from ..artifacts.firmware import Verification
+
+        verification = Verification()
+        doc, image = verify(args, root, project, verification)
         if declaration is not None and declaration != doc["deploy"]:
             raise DevtoolError("project deployment declaration differs from approved release")
         declaration = doc["deploy"]
@@ -121,10 +125,12 @@ def operate(args, root, declaration, device, profiles, *, project=None):
         if not args.image:
             from ..execution.components import protect
 
-            result = protect(output_root(root), doc["release_id"], "delivery-" + args.expected_root)
+            result = protect(output_root(root), doc["release_id"], "delivery-" + args.expected_root,
+                             verification=verification)
             if result["manifest_sha256"] != args.expected_root:
                 raise DevtoolError("could not protect the approved release")
-        call = dict(spec=spec, images=images, files=private if operation == "deploy" else None)
+        call = dict(spec=spec, images=images, verification=verification, files=private,
+                    partial=bool(args.action) or doc["scope"] == "partial")
         if args.cache_from is not None:
             call["cache_from"] = args.cache_from
     elif operation not in LEDGER or args.action or any((args.build_id, args.image, args.expected_root,

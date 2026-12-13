@@ -70,7 +70,7 @@ def compile_members(data, config, root, deployment):
         operations[operation] = slot
         build = fields(row.get("build"), {"commands", "builder_image", "build_dir", "output_dir",
                                           "description", "forward_args", "test_only"}, task + ".build")
-        image = fields(row.pop("image", None), {"commands", "base_image", "runtime_dir", "runtime_sha256", "dependencies"},
+        image = fields(row.pop("image", None), {"commands", "base_image", "inputs"},
                        task + ".image")
         primary = row.get("source", {}).get("path", sources.get(task, {}).get("path"))
         inputs = [n for n in source_order(task, deps) if n in sources]
@@ -87,35 +87,34 @@ def compile_members(data, config, root, deployment):
         require(type(comp["test_only"]) is bool, "test_only must be boolean")
         require("{{build_id}}" not in comp["build_dir"] and "{{build_id}}" in comp["output_dir"],
                 "build_id belongs only in the component output directory")
-        comp["runtime_dir"] = text(image.get("runtime_dir"), "runtime_dir")
-        runtime = Path(comp["runtime_dir"])
-        require(not runtime.is_absolute() and ".." not in runtime.parts and runtime.parts,
-                "runtime_dir must be project-relative")
-        comp["runtime_layer_sha256"] = text(image.get("runtime_sha256"), "runtime_sha256")
-        require(re.fullmatch("[a-f0-9]{64}", comp["runtime_layer_sha256"]), "invalid runtime layer digest")
-        comp["dependencies"] = list(strings(image.get("dependencies", []), "image dependencies"))
+        paths = list(strings(image.get("inputs"), "image inputs"))
+        seen = []
+        for path in paths:
+            item = Path(path)
+            require(item.parts and not item.is_absolute() and ".." not in item.parts and item.as_posix() == path
+                    and not any(item.is_relative_to(p) or p.is_relative_to(item) for p in seen),
+                    "expected distinct source-relative image inputs")
+            seen.append(item)
+        require(paths, "missing image inputs")
+        comp["image_inputs"] = paths
         commands = build.get("commands")
         require(isinstance(commands, list) and len(commands) == 1, "one build command required")
         args = strings(commands[0], "component arguments")
         require(args and not build.get("forward_args", False), "fixed component command required")
         build["forward_args"] = False
-        build["commands"] = [[arg.replace("{{build_dir}}", "/work/build")
-                               .replace("{{output_dir}}", "/work/export/result")
-                               .replace("{{deps_dir}}", "/inputs/deps") for arg in args]]
         cmds = image.get("commands")
         require(isinstance(cmds, list) and len(cmds) == 1, "one image command required")
         comp["image"] = list(strings(cmds[0], "image arguments"))
         require(comp["image"], "empty image command")
         components[slot] = comp
     require(components, "at least one built member is required")
-    requires = list(dict.fromkeys(dep for c in components.values() for dep in c["dependencies"]))
     generated = {
-        "image": {"build": {"dependencies": [*operations, *requires], "commands": [["seal"]]}},
+        "image": {"build": {"dependencies": list(operations), "commands": [["seal"]]}},
         "all": {"build": {"dependencies": ["build.image"]}},
-        "reimage": {"dependencies": requires, "commands": [["reimage"]], "forward_args": True},
+        "reimage": {"commands": [["reimage"]], "forward_args": True},
     }
     for name in ("describe-members", "candidate", "verify-firmware", "protect-firmware", "clean-local",
-                 "source-lock", "inspect-runtime-layer", "release-local-reference"):
+                 "source-lock", "release-local-reference"):
         generated[name] = {"commands": [[name]], "forward_args": True}
     require(not generated.keys() & leaves.keys(), "reserved component task name")
     data["tasks"].update(generated)

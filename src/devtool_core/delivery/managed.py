@@ -14,7 +14,7 @@ import uuid
 from ..model import DevtoolError, Target
 from ..runtime import external_environment
 from ..runtime.targets import absolute_remote, ssh_base
-from .managed_target import digest, valid_cache_root
+from .managed_target import private_hashes, valid_cache_root
 from .oci_layout import read_json, verify_docker_manifest
 from .rsync import rsync_options
 
@@ -95,6 +95,24 @@ def _describe(identity, path):
         raise DevtoolError("Invalid single-image OCI payload") from exc
 
 
+def _verified_images(verification, images):
+    """Use only the inventory authenticated during this delivery. Measure each layer once."""
+    verification.assert_current()
+    allocations, result = {}, {}
+    for identity, path in images.items():
+        path = Path(path).absolute()
+        row = verification.payload(path, identity)
+        total = 0
+        for name in row["layers"]:
+            digest, size = row["entries"][name]
+            if (digest, size) not in allocations:
+                allocations[digest, size] = _unpacked(path / name)
+            total += allocations[digest, size]
+        result[identity] = dict(tag=row["tag"], index=row["index"], entries=row["entries"], allocation=total)
+    verification.assert_current()
+    return result
+
+
 def _send(target, images, missing, request_id):
     counts = []
     for key, names in missing.items():
@@ -117,7 +135,7 @@ def _send(target, images, missing, request_id):
 
 def run(operation, *, host, root, project, spec=None, images=None, files=None, port=22,
         expected_revision=None, request_id=None, apply=False, plan_sha256=None,
-        grants=(), service=None, tail=100, dry_run=False, cache_from=None):
+        grants=(), service=None, tail=100, dry_run=False, cache_from=None, verification=None, partial=False):
     """Use only after verifying the release root and all project bindings."""
     target = Target("managed", "ssh", absolute_remote(str(root)), host=host, port=port)
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", project) or not re.fullmatch(r"/[a-zA-Z0-9_./-]+", target.workdir):
@@ -130,26 +148,31 @@ def run(operation, *, host, root, project, spec=None, images=None, files=None, p
             raise DevtoolError("Invalid deployment cache source")
         request["cache_from"] = str(cache_from)
     if operation not in ("deploy", "update"):
-        if any(v is not None for v in (spec, images, files)):
+        if partial or any(v is not None for v in (spec, images, files)):
             raise DevtoolError("Existing instances use their recorded configuration")
         if expected_revision is None and operation in ("start", "stop", "rollback"):
             status = _call(target, {**request, "operation": "status"})
             request["expected_revision"] = status["revision"]
         return _call(target, request)
-    if apply or plan_sha256 or not spec or operation == "update" and files:
+    if apply or plan_sha256 or not spec or partial and operation != "update":
         raise DevtoolError("Delivery requires an approved deployment specification")
     images = images or {}
     key = request_id or uuid.uuid4().hex
     if not re.fullmatch(r"[a-zA-Z0-9_-]{1,96}", key):
         raise DevtoolError("Unsafe request ID")
-    request.update(request_id=key, spec=spec, phase="probe",
-                   images={k: _describe(k, Path(path)) for k, path in images.items()})
-    private = {name: base64.b64encode(value).decode() for name, value in (files or {}).items()}
-    if private:
-        request["private_sha256"] = digest(private)
+    private = dict(files or {})
+    request.update(request_id=key, spec=spec, partial=partial, private_sha256=private_hashes(private))
+    # Catch ledger conflicts before expanding layers. The normal probe still
+    # verifies the exact request signature, including replays and retry inputs.
+    _call(target, {**request, "phase": "check"})
+    archives = (_verified_images(verification, images) if verification is not None else
+                {k: _describe(k, Path(path)) for k, path in images.items()})
+    request.update(phase="probe", images=archives)
     probe = _call(target, request)
     if dry_run or probe.get("replayed"):
         return probe
+    if verification is not None:
+        verification.assert_current()
     request.update(phase="prepare", expected_revision=probe["revision"])
     prepared = _call(target, request)
     if prepared.get("replayed"):
@@ -159,7 +182,11 @@ def run(operation, *, host, root, project, spec=None, images=None, files=None, p
     for image, entries in prepared["missing"].items():
         if image not in images or not set(entries) <= request["images"][image]["entries"].keys():
             raise DevtoolError("Unexpected requested image members")
+    if verification is not None:
+        verification.assert_current()
     counters = _send(target, images, prepared["missing"], key)
-    request.update(phase="activate", files=private)
+    if verification is not None:
+        verification.assert_current()
+    request.update(phase="activate", files={name: base64.b64encode(value).decode() for name, value in private.items()})
     receipt = _call(target, request)
     return {**receipt, "rsync_bytes": counters}

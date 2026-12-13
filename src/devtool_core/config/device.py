@@ -52,29 +52,21 @@ def read_device(path: Path):
         raise DevtoolError("invalid device configuration (private regular TOML, owner only)") from None
 
 
-def validate_firmware(value, profile, tasks):
-    """Validate the image mapping without adding producer metadata to device exports."""
-    spec = fields(value, {"topology", "runtime_contract", "services", "platform", "architecture", "members"}, "firmware")
-    if spec.get("topology") != profile:
-        raise DevtoolError("firmware.topology must match device.profile")
-    identifier(spec.get("runtime_contract"), "firmware runtime contract")
-    services = mapping(spec.get("services"), "firmware.services")
-    if not services or services.keys() != {name for name, task in tasks.items() if not task.get("oneshot")}:
-        raise DevtoolError("firmware.services must match the regular device tasks")
-    for image in services.values():
-        identifier(image, "firmware image key")
-    for task in tasks.values():
-        if task.get("oneshot") and task["image_key"] not in services.values():
-            raise DevtoolError("one-shot tasks must reference a declared firmware image")
-
-
 def contract(data):
     if "device" not in data:
         if "firmware" in data:
             raise DevtoolError("firmware requires managed device tasks")
         return None, {}
-    config = fields(data["device"], {"profile", "root", "project", "public", "files",
-                                     "required", "networks", "volumes"}, "device")
+    firmware = data.get("firmware")
+    allowed = {"root", "project", "public", "files", "required", "networks", "volumes"}
+    if firmware is None:
+        allowed.add("profile")
+    else:
+        fields(firmware, {"topology", "runtime_contract", "platform", "architecture", "members"}, "firmware")
+        identifier(firmware.get("runtime_contract"), "firmware runtime contract")
+    config = fields(data["device"], allowed, "device")
+    if firmware is not None:
+        config["profile"] = identifier(firmware.get("topology"), "firmware topology")
     identifier(config.get("profile"), "device profile")
     project = config.get("project")
     if not isinstance(project, str) or not re.fullmatch("[a-z0-9][a-z0-9_-]*", project):
@@ -89,27 +81,25 @@ def contract(data):
         identifier(op, "operation")
         for grant in strings(grants, "required grants"):
             identifier(grant, "grant")
-    for path in config.get("files", {}):
-        if not re.fullmatch(r"secrets/[a-zA-Z0-9_][a-zA-Z0-9_.-]*", path):
-            raise DevtoolError("device files must be direct children of secrets/")
-    tasks, targets = {}, {}
+    tasks, targets, services = {}, {}, {}
     for key, item in mapping(data.get("tasks", {}), "tasks").items():
-        if not isinstance(item, dict) or not str(item.get("target", "")).startswith("device."):
+        if not key.startswith("deploy.") or key == "deploy.all":
             continue
-        fields(item, {"commands", "dependencies", "container", "target", "check", "description", "image_key", "oneshot"}, key)
-        service = identifier(item["target"][7:], "device service")
-        if key != "deploy." + service:
-            raise DevtoolError("device service requires a matching deploy task")
+        fields(item, {"commands", "dependencies", "container", "check", "description", "image_key", "oneshot"}, key)
+        service = identifier(key[7:], "device service")
+        item["target"] = "device." + service
         row = {"container": mapping(item.pop("container", {}), "container"), "commands": item.get("commands")}
         if set(row["container"]) & {"image", "command", "build"}:
             raise DevtoolError("managed images and commands are bound separately")
         commands = row["commands"]
         if not isinstance(commands, list) or len(commands) != 1 or not strings(commands[0], key):
             raise DevtoolError("managed tasks need exactly one argv array")
-        if "image_key" in item or "oneshot" in item:
-            if item.pop("oneshot", False) is not True:
-                raise DevtoolError("extra services must be one-shot tasks")
+        if "oneshot" in item:
+            if item.pop("oneshot") is not True:
+                raise DevtoolError("oneshot must be true when specified")
             row.update(oneshot=True, image_key=identifier(item.pop("image_key", None), "image key"))
+        elif firmware is not None:
+            services[service] = identifier(item.pop("image_key", None), "image key")
         if "check" in item:
             row["check"] = list(strings(item.pop("check"), key + ".check"))
             if not row["check"]:
@@ -123,8 +113,14 @@ def contract(data):
         targets[item["target"]] = Target(item["target"], "managed", root)
     if not tasks or any(set(row.get("dependencies", [])) - tasks.keys() for row in tasks.values()):
         raise DevtoolError("missing managed deployment tasks")
-    if "firmware" in data:
-        validate_firmware(data["firmware"], config["profile"], tasks)
+    if firmware is not None:
+        if not services or any(t.get("oneshot") and t["image_key"] not in services.values() for t in tasks.values()):
+            raise DevtoolError("one-shot tasks must reference a regular service image")
+        firmware["services"] = services
+        for task in tasks.values():
+            for argv in [*task["commands"], task.get("check", [])]:
+                for index, arg in enumerate(argv):
+                    argv[index] = arg.replace("{{firmware.topology}}", config["profile"])
     declaration = {"schema": 1, **config, "tasks": tasks}
     validate_references(declaration)
     return declaration, targets

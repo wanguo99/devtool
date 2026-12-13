@@ -131,7 +131,10 @@ actual component command in the operation plan. The runner dispatches the
 internal component helper with a private per-operation plan. It freezes
 Git working files, serializes writers by canonical path, launches the
 compiler without network access and publishes a new target by rename.
-Image actions execute trusted project commands on the controller.
+Image actions execute trusted project commands on the controller against
+the same frozen checkout. Declared files provide the runtime digest.
+A verification context can share validated results within one command.
+It checks filesystem identities before reuse and expires with the command.
 The controller never searches prior target receipts to skip compilation.
 The persistent build directory belongs to the component.
 

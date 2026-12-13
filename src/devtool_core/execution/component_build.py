@@ -84,7 +84,12 @@ def run_builder(job, work, component, build, export, argv, revision):
             "--security-opt", "no-new-privileges", "--tmpfs", "/tmp:rw,exec,mode=1777",
             "--user", f"{os.getuid()}:{os.getgid()}", "--env", "HOME=/tmp",
             "--env", "PYTHONDONTWRITEBYTECODE=1", "--env", "BUILDER_IMAGE_ID=" + builder["Id"],
-            "--env", "SOURCE_REVISION=" + revision]
+            "--env", "SOURCE_REVISION=" + revision, "--env", "BUILD_DIR=/work/build",
+            "--env", "OUTPUT_DIR=/work/export/result", "--env", "DEPS_DIR=/inputs/deps"]
+    if job["profile"]:
+        args.extend(["--env", "ARTIFACT_PROFILE=" + job["profile"]])
+    if "jobs" in job:
+        args.extend(["--env", "BUILD_JOBS=" + job["jobs"]])
     for name_in in component["inputs"]:
         dest = "/inputs/component" if name_in == primary else "/inputs/deps/" + name_in.split(".")[-1]
         args.extend(mount(work / "inputs" / name_in / "tree", dest))
@@ -152,45 +157,45 @@ def read_target(target, component, job, slot):
     return row
 
 
-def layer_digest(directory):
-    entries = inventory(directory)
-    require(entries.get("Dockerfile.runtime", {}).get("type") == "file", "missing runtime recipe")
+def layer_digest(tree, paths):
+    """Hash exactly the declared inputs from the frozen component checkout."""
+    selected = []
+    for name in paths:
+        path = tree / name
+        require(path.resolve() == path and path.is_relative_to(tree) and path.exists(),
+                "missing or unsafe image input: " + name)
+        selected.append(path)
+        if path.is_dir():
+            selected.extend(path.rglob("*"))
+    entries = inventory(tree, selected)
     for name, row in entries.items():
-        require((name in ("Dockerfile.runtime", "files", "files/runtime") or name.startswith("files/runtime/"))
-                and not any(p.startswith(".") for p in Path(name).parts)
-                and row["type"] != "link" and not row.get("mode", 0) & 0o6000, "unsafe runtime layer")
+        require(row["type"] != "link" and not row.get("mode", 0) & 0o6000, "unsafe image input")
         if row["type"] == "file":
-            with (directory / name).open("rb") as data:
-                require(data.read(4) != b"\x7fELF", "runtime layer contains executable binary")
+            with (tree / name).open("rb") as data:
+                require(data.read(4) != b"\x7fELF", "image input contains executable binary")
     return digest(entries)
 
 
-def image(job, work, target, slot):
+def image(job, work, target, slot, expected_layer):
     component = job["components"][slot]
     row = read_target(target, component, job, slot)
     src = component["primary"]
     source = inputs(job, work, [src])[src]
     require(row["artifact_profile"] == job["profile"], "target artifact profile differs")
-    runtime = Path(job["root"]) / component["runtime_dir"]
-    require(runtime.is_relative_to(Path(job["root"])) and layer_digest(runtime) == component["runtime_layer_sha256"],
-            "runtime layer digest differs")
+    tree = work / "inputs" / src / "tree"
     tag = "devtool-local:" + uuid.uuid4().hex
-    values = dict(target_dir=str(target), base_image=component["base_image"], image_ref=tag, runtime_dir=str(runtime))
-    def expand(arg):
-        for var, value in values.items():
-            arg = arg.replace("{{" + var + "}}", value)
-        return arg
-    command = [expand(arg) for arg in component["image"]]
     env = external_environment()
-    env.update(SOURCE_REVISION=row["sources"][src]["head"], BUILDER_IMAGE_ID=row["compiler_image"])
+    env.update(SOURCE_REVISION=row["sources"][src]["head"], BUILDER_IMAGE_ID=row["compiler_image"],
+               TARGET_DIR=str(target), BASE_IMAGE=component["base_image"], IMAGE_REF=tag,
+               ARTIFACT_PROFILE=job["profile"])
     try:
-        subprocess.run(command, cwd=work / "inputs" / src / "tree", env=env, check=True)
-        require(layer_digest(runtime) == component["runtime_layer_sha256"], "runtime layer changed")
+        subprocess.run(component["image"], cwd=tree, env=env, check=True)
+        require(layer_digest(tree, component["image_inputs"]) == expected_layer, "image inputs changed")
         require(read_target(target, component, job, slot) == row, "component output changed during image build")
         descriptor = inspect(tag)
         require(descriptor["Architecture"] == job["firmware"]["architecture"], "wrong image architecture")
     except BaseException:
         subprocess.run(["docker", "image", "rm", tag], env=env, capture_output=True)
         raise
-    row.update(runtime_layer_sha256=component["runtime_layer_sha256"], image_source_sha256=source["sha256"])
+    row.update(runtime_layer_sha256=expected_layer, image_source_sha256=source["sha256"])
     return tag, row

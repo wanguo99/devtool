@@ -404,7 +404,7 @@ Projects can define native CLI option names via `[options]`, computed defaults v
 
 A project can declare a device profile and an absolute deployment root as in
 [the offline example](../examples/device-project.toml). Each service is a task
-named `deploy.NAME` with target `device.NAME`, one argv array and optional
+named `deploy.NAME` with an `image_key` for firmware delivery, one argv array and optional
 `check`, `dependencies` and `container` fields. Only service dependencies
 are allowed. A one-shot helper declares `oneshot=true` and an existing
 `image_key`. The engine never executes these tasks on the local machine.
@@ -415,6 +415,9 @@ optional port and password) and `[profiles.KEY]`. Each public path names
 one scalar relative to either table. Paths cannot shadow each other.
 The example expects an account table plus an edge profile with a cores
 array. `files` maps private paths under secrets/ to JSON inputs.
+A direct path serializes one value. Use `{from="accounts", select="choice"}`
+to serialize just the record indexed by the selected profile's `choice`.
+A missing selection fails binding. Public references cannot access that collection.
 No private file content or authentication is returned by a plan.
 
 - `devtool device-check --device-config FILE` checks file access and structure.
@@ -434,13 +437,18 @@ See [managed delivery](managed.md) for the verifier and transaction CLI.
 
 ## Firmware service mapping
 
-The optional `[firmware]` table belongs to a managed project. Use a `topology` equal to `device.profile`, an identifier for `runtime_contract` and a nonempty `[firmware.services]` table mapping each regular device service to an image key. Several services can share an image. One-shot tasks use their own `image_key` from the same set and do not appear in the mapping. The engine validates the effective TOML after includes and passes it to build tools. Device exports remain independent of the firmware table. See [device project](../examples/device-project.toml).
+Declare `firmware.topology` once. It selects the device profile and expands
+`{{firmware.topology}}` in service commands and checks. A standalone device
+project without firmware sets `device.profile` directly. Each regular
+`deploy.NAME` declares its `image_key`. Multiple services may share a key.
+One-shot tasks use an existing regular image key. The loader derives managed
+targets and the sealed service mapping. See [device project](../examples/device-project.toml).
 
 ## Component projects
 
 See [component.toml](../examples/component.toml) for a complete plan.
 A project with `firmware.members` declares `platform`, `architecture`,
-`topology`, `runtime_contract` and a service-to-member map. Every image
+`topology`, `runtime_contract` and a member table. Every image
 slot has exactly one source. Use `{ task = "group.leaf" }` to compile
 a member, or `{ source = "group.base" }` for a pinned Docker download.
 One-shot jobs reference existing slots through their deployment task.
@@ -456,21 +464,25 @@ selected project path without its extension or leading configs directory.
 Separate incompatible targets and modes by directory. Keep batch IDs out
 of persistent paths. Each task MUST run its own incremental build logic.
 
-Build argv placeholders `{{build_dir}}`, `{{output_dir}}` and `{{deps_dir}}`
-refer to /work/build, /work/export/result and /inputs/deps. The current
-directory is /inputs/component. All source snapshots are read-only.
+The compiler receives `BUILD_DIR=/work/build`, `OUTPUT_DIR=/work/export/result`
+and `DEPS_DIR=/inputs/deps` as environment variables. When the project declares
+`jobs` and `build_profile`, the engine exports `BUILD_JOBS` and `ARTIFACT_PROFILE`.
+The current directory is /inputs/component. All source snapshots are read-only.
 Dependencies use their leaf names. The compiler receives SOURCE_REVISION
 and BUILDER_IMAGE_ID, writes intermediates under the build mount and
 creates result in the empty export mount. Unsafe links and hardlinked
 output files are refused. A surviving writer marker under state/component-locks
 requires checking the exact recorded Docker container before retrying.
 
-Image tables accept a fixed runtime directory relative to the project,
-its approved content digest, optional preparation dependencies and one
-trusted command array. Use `{{target_dir}}`, `{{runtime_dir}}`,
-`{{base_image}}` and `{{image_ref}}` in the command. The component builds
-the supplied local tag. Each target may set `test_only = true` on its
-build table. Restrictions propagate to packages and retained members.
+Declare `image.inputs` as a nonempty list of disjoint files and directories
+relative to the primary checkout. Include the recipe, packaging script and
+runtime files. The controller hashes the frozen inputs and rejects links,
+ELF payloads and changed files. The image command receives `TARGET_DIR`,
+`BASE_IMAGE`, `IMAGE_REF`, `ARTIFACT_PROFILE`, `SOURCE_REVISION` and
+`BUILDER_IMAGE_ID`. Build the supplied local tag. Each target may set
+`test_only = true` on its build table. Restrictions propagate to packages
+and retained members. Reassembly checks the current image inputs and pinned
+base even for sealed members. Independent verification requires no source.
 
 - `build NAME` exports targets. `build image` and `build` assemble complete releases.
 - `describe-members` lists resolved inputs. `candidate` checks the latest eligible release.
@@ -483,5 +495,4 @@ build table. Restrictions propagate to packages and retained members.
 - `protect-firmware -- --build-id ID --reference NAME` protects a batch.
   Preview retirement with `clean-local -- --build-id ID --kind target --local-only`.
   Application requires the matching preview digest. Retirement never clears persistent build trees.
-- Use `inspect-runtime-layer -- DIR` for the reviewed layer digest.
-  Keep the installed controller and root approval independent of sealed content.
+- Keep the installed controller and root approval independent of sealed content.

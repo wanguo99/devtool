@@ -44,20 +44,40 @@ class Devices(unittest.TestCase):
     def test_firmware_service_map(self):
         source = EXAMPLE.read_text()
         self.assertNotIn("firmware", read_project(self.project).device)
-        for wrong in ('topology = "other"', 'runtime_contract = ""', 'unknown = "value"',
+        for wrong in ('topology = ""', 'runtime_contract = ""', 'unknown = "value"',
                       'services.web = ""', 'services.old = "old"'):
             with self.subTest(wrong=wrong), self.assertRaises(DevtoolError):
                 self.project.write_text('include = "base.toml"\n[firmware]\n' + wrong + '\n')
                 (self.root / "base.toml").write_text(source)
                 read_project(self.project)
         for image, valid in (("server", True), ("missing", False)):
-            self.project.write_text(source + '\n[tasks."deploy.seed"]\ntarget="device.seed"\n'
+            self.project.write_text(source + '\n[tasks."deploy.seed"]\n'
                                     'oneshot=true\ncommands=[["seed"]]\nimage_key="' + image + '"\n')
             if valid:
                 self.assertIn("seed", read_project(self.project).device["tasks"])
             else:
                 with self.assertRaises(DevtoolError):
                     read_project(self.project)
+
+    def test_single_topology_and_private_selection(self):
+        source = EXAMPLE.read_text().replace('"server", "--cores"', '"server", "{{firmware.topology}}", "--cores"')
+        source = source.replace('= "account"', '= {from="accounts", select="choice"}')
+        self.project.write_text(source)
+        project = read_project(self.project)
+        device = {"accounts": {"one": {"entry": "a"}, "two": {"entry": "b"}}}
+        profile = {"choice": "two", "cores": ["0"]}
+        graph, files = bind(project.device, device, {"edge": profile})
+        self.assertEqual(graph["tasks"]["web"]["commands"][0], ["server", "edge", "--cores", "0"])
+        self.assertEqual(json.loads(files["secrets/credentials.json"]), {"entry": "b"})
+        for bad in ("absent", 1, None):
+            with self.assertRaises(DevtoolError):
+                bind(project.device, device, {"edge": dict(profile, choice=bad)})
+        for old, new in (('[device]', '[device]\\nprofile = "edge"'),
+                         ('image_key =', 'target = "device.web"\\nimage_key ='),
+                         ('["cores[0]"]', '["cores[0]", "accounts.one.entry"]')):
+            self.project.write_text(source.replace(old, new))
+            with self.assertRaises(DevtoolError):
+                read_project(self.project)
 
     def test_selection_and_binding(self):
         checked = self.invoke("--device-config=host.toml", "device-check", "-c", "project.toml")

@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from devtool_core.config import read_project
 from devtool_core.execution import components
-from devtool_core.execution.component_build import read_target
+from devtool_core.execution.component_build import layer_digest, read_target
 from devtool_core.execution.source_lock import restore
 from devtool_core.model import DevtoolError
 from devtool_core.planning.planner import make_plan
@@ -42,8 +42,7 @@ class ComponentBuild(unittest.TestCase):
     def test_public_plan_uses_project_command(self):
         p = self.plan(target="build.all")
         self.assertEqual(p.tasks, ("build.web", "build.image", "build.all"))
-        self.assertEqual(p.steps[0].argv, ("make", "build", "BUILD_DIR=/work/build",
-                                           "OUTPUT_DIR=/work/export/result"))
+        self.assertEqual(p.steps[0].argv, ("make", "build"))
         self.assertEqual(p.components["components"]["server"]["build_dir"], "build/sample/server")
         self.assertFalse((self.root / "output").exists())
 
@@ -87,6 +86,34 @@ class ComponentBuild(unittest.TestCase):
                          ('name = "example"', 'name = "demo"\nverifier = "other"')]:
             with self.subTest(new=new), self.assertRaises(DevtoolError):
                 self.config.write_text(EXAMPLE.replace(old, new))
+                self.plan()
+
+    def test_frozen_image_inputs(self):
+        paths = self.plan().components["components"]["server"]["image_inputs"]
+        recipe = self.src / "Makefile"
+        recipe.write_text("build:")
+        with self.assertRaises(DevtoolError):
+            layer_digest(self.src, paths)
+        folder = self.src / "packaging"
+        folder.mkdir()
+        entry = folder / "run"
+        entry.write_text("start")
+        before = layer_digest(self.src, paths)
+        (self.src / "main").write_text("v2")
+        self.assertEqual(layer_digest(self.src, paths), before)
+        entry.chmod(0o755)
+        self.assertNotEqual(layer_digest(self.src, paths), before)
+        entry.write_bytes(b"\x7fELF")
+        with self.assertRaises(DevtoolError):
+            layer_digest(self.src, paths)
+        entry.unlink()
+        entry.symlink_to("../main")
+        with self.assertRaises(DevtoolError):
+            layer_digest(self.src, paths)
+        for decl in ('runtime_dir = "other"', 'inputs = ["../escape"]', 'inputs = ["a", "a/b"]',
+                     'inputs = []', 'runtime_sha256 = "' + "a" * 64 + '"'):
+            self.config.write_text(EXAMPLE.replace('inputs = ["Makefile", "packaging"]', decl))
+            with self.assertRaises(DevtoolError):
                 self.plan()
 
     def test_incremental_directory_is_owned_by_the_component(self):

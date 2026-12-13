@@ -5,17 +5,8 @@ import ipaddress
 import json
 import re
 
-from ..model import DevtoolError, SENSITIVE, strings
-
-PATH = r"[A-Za-z_][A-Za-z0-9_-]*(?:\.[A-Za-z_][A-Za-z0-9_-]*|\[[0-9]{1,5}\])*"
-REFERENCE = re.compile(r"\{\{device\.(" + PATH + r")(?:@([1-9][0-9]{0,8}))?\}\}")
-
-
-def _field(path):
-    if (not isinstance(path, str) or not re.fullmatch(PATH, path)
-            or re.split(r"[.\[]", path)[0] in {"password", "host", "port"}):
-        raise DevtoolError("invalid or reserved device field")
-    return path
+from ..runtime.device_fields import REFERENCE, private_field, validate_fields
+from ..model import DevtoolError
 
 
 def _resolve(device, profile, path):
@@ -47,12 +38,7 @@ def _walk(item, substitute):
 
 
 def validate_references(declaration):
-    public = set(strings(declaration.get("public", []), "device.public"))
-    private = [_field(path) for path in declaration.get("files", {}).values()]
-    for path in public:
-        _field(path)
-        if SENSITIVE.search(path) or any(path == p or path.startswith((p + ".", p + "[")) for p in private):
-            raise DevtoolError("private field cannot be made public")
+    public = validate_fields(declaration)
 
     def check(value):
         for ref in REFERENCE.finditer(value):
@@ -82,7 +68,13 @@ def bind(declaration, device, profiles):
     files = {}
     try:
         for name, field in declaration.get("files", {}).items():
-            value = _resolve(device, profile, field)
+            path, selector = private_field(field)
+            value = _resolve(device, profile, path)
+            if selector is not None:
+                selected = _resolve(device, profile, selector)
+                if not isinstance(value, dict) or not isinstance(selected, str) or selected not in value:
+                    raise DevtoolError("invalid private record selection")
+                value = value[selected]
             files[name] = json.dumps(value, ensure_ascii=False, allow_nan=False).encode()
     except (TypeError, ValueError, RecursionError):
         raise DevtoolError("invalid private device binding") from None

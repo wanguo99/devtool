@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.17.0
+
+- Move component parameters into the build and image environments. Hash declared image inputs from the primary checkout. Remove runtime directory preparation and manual layer digests.
+- Derive managed targets and service mappings from deployment tasks. Use one firmware topology. Support selected private records and generation-specific full updates.
+- Require approved roots for reused images and check base identity. Share verification within a command, stream image exports and check remote state before transfer planning.
+
 ## 0.16.3
 
 - Allow pure component builds to share the project read lock. Keep build directory writers, other resources and mixed plans exclusive.

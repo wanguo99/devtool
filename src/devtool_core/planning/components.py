@@ -24,6 +24,8 @@ def resolve(project, params, steps):
     if not re.fullmatch("[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}", build_id):
         raise DevtoolError("invalid build_id")
     meta.update(build_id=build_id, profile=str(params.value("build_profile")) if "build_profile" in project.parameters else "")
+    if "jobs" in project.parameters:
+        meta["jobs"] = str(params.value("jobs"))
     seen = []
     for slot, component in meta["components"].items():
         for key, namespace in (("build_dir", "build"), ("output_dir", "target")):
@@ -40,9 +42,5 @@ def resolve(project, params, steps):
         if not re.fullmatch(r"(?:[^@\s]+@)?sha256:[0-9a-f]{64}", builder):
             raise DevtoolError("builder_image must be immutable")
         component["builder_image"] = builder
-        def argument(arg):
-            for var in ("target_dir", "image_ref", "runtime_dir", "base_image"):
-                arg = arg.replace("{{" + var + "}}", "{{{{" + var + "}}}}")
-            return params.render(arg)
-        component["image"] = [argument(arg) for arg in component["image"]]
+        component["image"] = [params.render(arg) for arg in component["image"]]
     return meta

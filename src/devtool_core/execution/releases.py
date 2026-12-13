@@ -32,11 +32,12 @@ def _guard(state):
     return lock(state / "locks" / "releases.lock")
 
 
-def protect(output, build_id, reference, local_only=False):
+def protect(output, build_id, reference, local_only=False, *, verification=None):
     """Pin approved bytes before opening any remote connection."""
     state = _state(output)
     with _guard(state):
-        record = firmware.candidate(output, profile_sha256=None, build_id=key(build_id))
+        record = firmware.candidate(output, profile_sha256=None, build_id=key(build_id),
+                                    verification=verification)
         row = dict(schema=1, release_id=build_id, manifest_sha256=record["manifest_sha256"],
                    kind="local-only" if local_only else "delivery")
         path = secure_child(state / "firmware-references") / (key(reference) + ".json")

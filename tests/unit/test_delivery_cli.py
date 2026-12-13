@@ -69,6 +69,30 @@ class ManagedCLI(unittest.TestCase):
         self.assertEqual((spec["entrypoint"], spec["command"], spec["cpuset"]), (["app"], ["--start"], "1"))
         self.assertEqual(spec["image"], IMAGE)
 
+    def test_update_binds_device_files_and_action_scope(self):
+        self.deployment["files"] = {"secrets/entry": "account"}
+        self.deployment["tasks"]["worker"]["container"]["volumes"] = ["./secrets/entry:/entry:ro"]
+        self.test_only = True
+        self.seal()
+        host = self.root / "host.toml"
+        with host.open("a") as stream:
+            stream.write('[device.account]\nentry="first"\n')
+        for action, expected in [((), "first"), (("app",), "second")]:
+            if action:
+                host.write_text(host.read_text().replace("first", "second"))
+            output = self.invoke("update", *action, *self.release, "--allow-test-only")
+            self.assertNotIn(expected, output)
+            kwargs = self.run_remote.call_args.kwargs
+            self.assertEqual(kwargs["partial"], bool(action))
+            self.assertEqual(json.loads(kwargs["files"]["secrets/entry"]), {"entry": expected})
+
+    def test_offline_plan_rejects_missing_private_file(self):
+        self.deployment["tasks"]["worker"]["container"]["volumes"] = ["./secrets/entry:/entry:ro"]
+        self.test_only = True
+        self.seal()
+        self.invoke("update", *self.release, "--plan-only", error=True)
+        self.run_remote.assert_not_called()
+
     def test_scope_and_auth(self):
         self.test_only = True
         self.seal()

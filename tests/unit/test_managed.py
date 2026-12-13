@@ -133,6 +133,11 @@ class ManagedTests(unittest.TestCase):
     def call(self, op, **kwargs):
         return managed.run(op, **self.client, **kwargs)
 
+    def update(self, **kwargs):
+        kwargs.setdefault("files", {"secrets/entry": BINDING})
+        kwargs.setdefault("partial", True)
+        return self.call("update", **kwargs)
+
     def deploy(self, **kwargs):
         kwargs.setdefault("files", {"secrets/entry": BINDING})
         return self.call("deploy", spec=spec(), grants=["permit"], images={IMAGE: "archive"}, **kwargs)
@@ -155,12 +160,12 @@ class ManagedTests(unittest.TestCase):
         with self.assertRaises(target.Rejected):
             self.deploy()
         with self.assertRaises(target.Rejected):
-            self.call("update", spec=spec(NEXT), images={NEXT: "archive"})
+            self.update(spec=spec(NEXT), images={NEXT: "archive"})
         self.call("stop")
         with self.assertRaises(target.Rejected):
-            self.call("update", spec=spec(NEXT))
-        self.assertTrue(self.call("update", spec=spec())["unchanged"])
-        queued = self.call("update", spec=spec(NEXT), images={NEXT: "archive"}, request_id="beta")
+            self.update(spec=spec(NEXT))
+        self.assertTrue(self.update(spec=spec())["unchanged"])
+        queued = self.update(spec=spec(NEXT), images={NEXT: "archive"}, request_id="beta")
         self.assertEqual(queued["state"], "STAGED")
         self.assertEqual((self.root / "generations/beta/secrets/entry").read_bytes(), BINDING)
         with self.assertRaises(target.Rejected):
@@ -210,13 +215,14 @@ class ManagedTests(unittest.TestCase):
         self.assertEqual(self.call("status")["transfer"], "alpha")
         self.assertEqual(self.deploy(request_id="alpha")["state"], "READY")
 
-    def test_no_private_inputs_preserve_existing_signatures(self):
+    def test_empty_private_binding_is_signed(self):
         declaration = spec()
         declaration["compose"]["services"]["api"]["volumes"].pop(0)
         args = dict(spec=declaration, images={IMAGE: "archive"}, grants=["permit"], request_id="alpha")
         self.call("deploy", **args)
         saved = json.loads((self.root / "ledger.json").read_bytes())
-        self.assertEqual(saved["completed"]["alpha"], target.digest(["deploy", declaration, {IMAGE: self.archives[IMAGE]}]))
+        self.assertEqual(saved["completed"]["alpha"], target.digest(
+            ["deploy", declaration, {IMAGE: self.archives[IMAGE]}, False, {}]))
         self.assertTrue(self.call("deploy", files={}, **args)["replayed"])
         with self.assertRaises(target.Rejected):
             self.call("deploy", files={"secrets/entry": BINDING}, **args)
@@ -236,9 +242,65 @@ class ManagedTests(unittest.TestCase):
         with self.assertRaises(target.Rejected):
             self.call("clean", expected_revision=self.call("status")["revision"],
                       apply=True, plan_sha256="bad")
-        with self.assertRaises(DevtoolError):
-            self.call("update", spec=spec(), files={"secrets/entry": b"new"})
+        with self.assertRaisesRegex(target.Rejected, "Partial update"):
+            self.update(spec=spec(), files={"secrets/entry": b"new"})
         self.assertEqual(self.call("status")["state"], "STOPPED")
+
+    def test_update_private_only_rotation_and_rollback(self):
+        self.deploy(request_id="alpha", files={"secrets/entry": BINDING, "secrets/old": b"obsolete"})
+        self.call("stop")
+        new_files = {"secrets/entry": b"new"}
+        args = dict(spec=spec(), images={IMAGE: "archive"}, files=new_files, request_id="beta")
+        result = self.call("update", **args)
+        self.assertEqual(result["state"], "STAGED")
+        old = self.root / "generations/alpha/secrets/entry"
+        new = self.root / "generations/beta/secrets/entry"
+        self.assertEqual(new.read_bytes(), b"new")
+        self.assertEqual(old.read_bytes(), BINDING)
+        self.assertFalse((new.parent / "old").exists())
+        self.assertEqual(new.stat().st_mode & 0o777, 0o600)
+        self.assertTrue(self.call("update", **args)["replayed"])
+        with self.assertRaisesRegex(target.Rejected, "previously used"):
+            self.call("update", **dict(args, files={"secrets/entry": BINDING}))
+        with self.assertRaisesRegex(target.Rejected, "previously used"):
+            self.call("update", **args, partial=True)
+        for op, generation in [("start", "beta"), ("rollback", "alpha")]:
+            self.call(op, grants=["permit"])
+            ledger = json.loads((self.root / "ledger.json").read_text())
+            self.assertEqual(ledger["current"]["request_id"], generation)
+        self.assertEqual(old.read_bytes(), BINDING)
+        self.assertEqual(new.read_bytes(), b"new")
+
+    def test_partial_rejects_changed_private_inventory_before_transfer(self):
+        self.deploy(files={"secrets/entry": BINDING, "secrets/other": b"extra"})
+        self.call("stop")
+        before = (self.root / "ledger.json").read_bytes()
+        with patch.object(managed, "_describe", side_effect=AssertionError("expensive scan")):
+            for files in ({"secrets/entry": BINDING}, {"secrets/entry": b"new", "secrets/other": b"extra"},
+                          {"secrets/entry": BINDING, "secrets/renamed": b"extra"}, {}):
+                with self.subTest(files=list(files)), self.assertRaises(target.Rejected):
+                    self.update(spec=spec(NEXT), images={NEXT: "archive"}, files=files, dry_run=True)
+        self.assertEqual((self.root / "ledger.json").read_bytes(), before)
+
+    def test_update_private_binding_verified_at_activation_and_resume(self):
+        self.deploy(request_id="alpha")
+        self.call("stop")
+        args = dict(spec=spec(NEXT), images={NEXT: "archive", IMAGE: "archive"}, request_id="beta",
+                    files={"secrets/entry": b"new"})
+        call = managed._call
+
+        def tamper(client, request):
+            if request["phase"] == "activate":
+                request["files"]["secrets/entry"] = "e30="
+            return call(client, request)
+
+        with patch.object(managed, "_call", tamper), self.assertRaisesRegex(target.Rejected, "Private inputs"):
+            self.call("update", **args)
+        self.assertFalse((self.root / "generations/beta").exists())
+        with self.assertRaisesRegex(target.Rejected, "reserved"):
+            self.call("update", **dict(args, files={"secrets/entry": BINDING}))
+        self.assertEqual(self.call("update", **args)["state"], "STAGED")
+        self.assertEqual((self.root / "generations/beta/secrets/entry").read_bytes(), b"new")
 
     def test_oci_transfer_import_and_resume(self):
         contents = b"shared"
@@ -379,14 +441,14 @@ class ManagedTests(unittest.TestCase):
             with self.assertRaises(target.Rejected):
                 target.preflight(declaration, set())
         with self.assertRaises(target.Rejected):
-            target.private_files(self.root, {"secrets/../escape": "Zm9v"})
+            target.validate_private(spec(), {"secrets/../escape": b"foo", "secrets/entry": b"ok"})
 
     def test_unknown_and_recovery(self):
         self.deploy()
         self.call("stop")
-        self.call("update", spec=spec(NEXT), images={NEXT: "archive"})
+        self.update(spec=spec(NEXT), images={NEXT: "archive"})
         self.assertEqual(self.apply("recover")["state"], "STOPPED")
-        self.call("update", spec=spec(NEXT), images={NEXT: "archive"})
+        self.update(spec=spec(NEXT), images={NEXT: "archive"})
         self.daemon.fail = True
         with self.assertRaises(target.Rejected):
             self.call("start", grants=["permit"])
@@ -546,7 +608,7 @@ class ManagedTests(unittest.TestCase):
             check.assert_called_with({3, 4, 5})
             folder = self.root / "generations" / "fixture"
             target.secure(folder)
-            target.private_files(folder, {"secrets/entry": "e30="})
+            target.publish(folder / "secrets/entry", b"{}")
             record = {"spec": item, "request_id": "fixture", "ids": {"init": IMAGE, "api": IMAGE}}
             target.compose_file(folder, record, APP, "fixture")
             compose = json.loads((folder / "compose.json").read_text())

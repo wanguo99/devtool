@@ -531,7 +531,7 @@ See [managed device inputs](docs/configuration.md#managed-device-inputs) for opt
 [Managed Compose delivery](docs/managed.md) supports independently verified packages and target-side transactions. Deploy retries require identical private input files. Updates retain the installed bindings.
 For a new deployment on the same host, an explicit `--cache-from /absolute/retired-instance` can reuse verified OCI bytes from another retired project. Each project retains its own ledger and cache.
 
-Managed projects can declare a service-to-image mapping in `[firmware.services]`. See the [device example](examples/device-project.toml).
+Managed firmware projects declare `firmware.topology` once and an `image_key` on each deployment task. See the [device example](examples/device-project.toml).
 
 ## Component builds and portable releases
 
@@ -546,7 +546,7 @@ for mounts and operation semantics.
 ./devtool -c examples/component.toml plan build web
 ```
 
-The component owns incremental compilation. Each invocation exports a fresh
+Declare source-relative `image.inputs` alongside the image command. The controller supplies build directories and packaging parameters through the environment. The component owns incremental compilation. Each invocation exports a fresh
 target. The controller can verify independent schema 2 firmware with
 `devtool artifact verify-firmware --image DIR --expected-root SHA` using an
 approved root obtained separately.

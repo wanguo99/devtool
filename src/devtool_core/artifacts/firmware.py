@@ -1,6 +1,7 @@
 """Sealed schema 2 firmware, verified without any source checkout or Docker daemon."""
 from __future__ import annotations
 
+from copy import deepcopy
 from datetime import datetime, timezone
 import fcntl
 import json
@@ -14,10 +15,11 @@ import time
 from graphlib import TopologicalSorter
 
 from .. import __version__
-from ..model import DevtoolError, SENSITIVE
+from ..runtime.device_fields import REFERENCE, validate_fields
+from ..model import DevtoolError
 from ..runtime.output import secure_child
 from .identity import digest_file
-from .release_files import (canonical_digest, checked_inventory, finish, key, read, reference,
+from .release_files import (canonical_digest, checked_inventory, file_set, finish, key, read, reference,
                             referenced, require, sha, write)
 from .release_oci import export_image, verify_image
 
@@ -27,22 +29,10 @@ FIELDS = {"schema", "kind", "architecture", "platform", "topology", "runtime_con
           "compatibility", "services", "sources", "content_sha256", "test_only", "fixture",
           "deployment_sha256"}
 INPUT_ERRORS = (ValueError, AttributeError, KeyError, IndexError, TypeError, OSError, RecursionError)
-DEVICE_FIELD = r"[A-Za-z_][A-Za-z_0-9-]*(?:\.[A-Za-z_][A-Za-z_0-9-]*|\[[0-9]{1,5}\])*"
-PLACEHOLDER = re.compile(r"\{\{device\.(" + DEVICE_FIELD + r")(?:@[1-9][0-9]{0,8})?\}\}")
 
 
 def _public_inputs(deploy):
-    public = deploy.get("public", [])
-    files = deploy.get("files", {})
-    require(isinstance(public, list) and len(set(public)) == len(public)
-            and all(re.fullmatch(r"secrets/[a-zA-Z0-9_][a-zA-Z0-9_.-]*", f) for f in files),
-            "invalid deployment input declaration")
-    for name in [*public, *files.values()]:
-        require(re.fullmatch(DEVICE_FIELD, name) and re.split(r"[.\[]", name)[0] not in {"host", "password", "port"},
-                "invalid deployment field")
-    for name in public:
-        require(not SENSITIVE.search(name) and not any(name == path or name.startswith((path + ".", path + "["))
-                                                     for path in files.values()), "private deployment field")
+    public = validate_fields(deploy)
 
     def check(value):
         if isinstance(value, dict):
@@ -53,8 +43,8 @@ def _public_inputs(deploy):
             for item in value:
                 check(item)
         elif isinstance(value, str):
-            plain = PLACEHOLDER.sub("", value)
-            require(all(match[1] in public for match in PLACEHOLDER.finditer(value))
+            plain = REFERENCE.sub("", value)
+            require(all(match[1] in public for match in REFERENCE.finditer(value))
                     and "{{" not in plain and "}}" not in plain and "\0" not in value,
                     "invalid deployment placeholder")
         else:
@@ -141,7 +131,7 @@ def _verify_sources(image, doc, files, members):
     return components
 
 
-def _check(image, approved):
+def _check(image, approved, payloads=None):
     image = Path(image).absolute()
     doc = read(image / "manifest.json", sha(approved))
     require(doc.keys() == FIELDS and type(doc["schema"]) is int and doc["schema"] == 2
@@ -178,7 +168,7 @@ def _check(image, approved):
     for slot, item in images.items():
         key(item["build_id"])
         require(item["component"] is None or item["component"] in components, "unknown image component")
-        members.update(verify_image(image, files, key(slot), item, doc["architecture"]))
+        members.update(verify_image(image, files, key(slot), item, doc["architecture"], payloads))
     require(members == files.keys(), "unexpected firmware files")
     return doc, components
 
@@ -198,14 +188,47 @@ def _parent(doc, base, components):
             "retained image or runtime layer differs")
 
 
-def verify(image, *, expected_root, purpose="inspect", existing=None, existing_root=None):
+class Verification:
+    """One delivery operation. Never persist approvals or reuse them across invocations."""
+
+    def __init__(self):
+        self._releases = {}
+        self._payloads = {}
+
+    def check(self, image, approved):
+        path = Path(image).absolute()
+        if path not in self._releases:
+            before = file_set(path)
+            payloads = {}
+            data = _check(path, approved, payloads)
+            require(file_set(path) == before, "release changed during verification")
+            self._releases[path] = (approved, before, data)
+            self._payloads.update(payloads)
+        else:
+            self.assert_current()
+        original, _, data = self._releases[path]
+        require(original == approved, "release approval differs")
+        return deepcopy(data)
+
+    def assert_current(self):
+        for path, (_, expected, _) in self._releases.items():
+            require(file_set(path) == expected, "release changed after verification")
+
+    def payload(self, folder, config):
+        row = self._payloads.get(folder)
+        require(row and row["config"] == config, "unverified OCI payload or image identity")
+        return deepcopy(row)
+
+
+def verify(image, *, expected_root, purpose="inspect", existing=None, existing_root=None, verification=None):
     """Require an independent root approval. Never execute anything from the release."""
     try:
         require(purpose in {"inspect", "install", "update"}, "invalid verification purpose")
-        doc, _ = _check(image, expected_root)
+        check = verification.check if verification is not None else _check
+        doc, _ = check(image, expected_root)
         if doc["scope"] == "partial" and purpose == "update":
             require(existing is not None and existing_root is not None, "partial update needs an approved parent")
-            _parent(doc, *_check(existing, existing_root))
+            _parent(doc, *check(existing, existing_root))
         else:
             require(purpose != "install" or doc["scope"] == "complete", "cannot install partial firmware")
             require(existing is None and existing_root is None, "unexpected parent package")
@@ -229,7 +252,7 @@ def _engine():
             "engine": {"sha256": digest, "version": __version__, "release_sha256": canonical_digest(identity)}}
 
 
-def _member(slot, image, component, firmware, expected_layers, expected_auxiliary):
+def _member(slot, image, component, firmware, expected_layers, expected_auxiliary, expected_bases):
     if "members" in firmware:
         require(firmware["members"][slot].get("task") == image["component"], "firmware member task differs")
     if expected_auxiliary is not None:
@@ -237,13 +260,16 @@ def _member(slot, image, component, firmware, expected_layers, expected_auxiliar
             require(expected_auxiliary.get(slot) == image["source_ref"], "auxiliary source differs")
         else:
             require(slot not in expected_auxiliary, "expected auxiliary image")
+    if image["component"] is not None:
+        require(expected_bases and slot in expected_bases and
+                expected_bases[slot] == component.get("base_image"), "component base image differs")
     if expected_layers is not None:
         require(expected_layers.get(slot) == component.get("runtime_layer_sha256"), "runtime layer differs")
 
 
 def _assemble(root, build_id, deployment, firmware, architecture, platform, profile_sha256, images,
               components, reuse, reuse_roots, retain_from, retain_root, test_only, expected_layers,
-              expected_auxiliary):
+              expected_auxiliary, expected_bases):
     services = dict(firmware["services"])
     for name, task in deployment["tasks"].items():
         if task.get("oneshot"):
@@ -256,8 +282,11 @@ def _assemble(root, build_id, deployment, firmware, architecture, platform, prof
     included = images.keys() | reuse.keys()
     missing = required - included
     require(included and included <= required and not images.keys() & reuse.keys()
-            and components.keys() <= images.keys() and reuse_roots.keys() <= reuse.keys(),
+            and components.keys() <= images.keys(),
             "invalid, duplicated or missing firmware inputs")
+    require(reuse_roots.keys() == reuse.keys(), "each reused image requires an explicit approved root")
+    for approval in reuse_roots.values():
+        sha(approval)
     require(bool(missing) == (retain_from is not None) == (retain_root is not None),
             "partial releases require an approved parent and complete releases forbid one")
     manifest = dict(binding, schema=2, kind="firmware", release_id=build_id,
@@ -271,14 +300,11 @@ def _assemble(root, build_id, deployment, firmware, architecture, platform, prof
     def load(location, approved):
         path = Path(location).absolute()
         if path not in verified:
-            source = path / "manifest.json"
-            require(source.resolve() == source and source.is_file(), "invalid input manifest")
-            ref = approved if approved is not None else digest_file(source)
-            doc, rows = _check(path, ref)
+            doc, rows = _check(path, approved)
             require(_binding(doc) == binding and not doc["fixture"], "incompatible image source")
-            verified[path] = (ref, doc, rows)
+            verified[path] = (approved, doc, rows)
         ref, doc, rows = verified[path]
-        require(approved is None or ref == approved, "source package approval differs")
+        require(ref == approved, "source package approval differs")
         manifest["test_only"] |= doc["test_only"]
         return doc, rows
 
@@ -288,7 +314,7 @@ def _assemble(root, build_id, deployment, firmware, architecture, platform, prof
         retained = {}
         for slot in missing:
             image = base["images"][slot]
-            _member(slot, image, rows.get(image["component"], {}), firmware, expected_layers, expected_auxiliary)
+            _member(slot, image, rows.get(image["component"], {}), firmware, expected_layers, expected_auxiliary, expected_bases)
             retained[slot] = _identity(image)
         manifest["compatibility"]["retained_images"] = retained
         manifest["build"]["retained_runtime_layers"] = _layers(base, rows, missing)
@@ -297,7 +323,7 @@ def _assemble(root, build_id, deployment, firmware, architecture, platform, prof
     for slot in sorted(included):
         key(slot)
         if slot in reuse:
-            doc, rows = load(reuse[slot], reuse_roots.get(slot))
+            doc, rows = load(reuse[slot], reuse_roots[slot])
             image = doc["images"][slot]
             row = rows.get(image["component"], {})
             source = Path(reuse[slot]).absolute() / "oci" / slot
@@ -311,7 +337,7 @@ def _assemble(root, build_id, deployment, firmware, architecture, platform, prof
                 require(type(row["test_only"]) is bool and isinstance(row["sources"], dict), "invalid component")
             image = export_image(root, slot, images[slot], architecture, row.get("build_id", build_id),
                                  row.get("component"))
-        _member(slot, image, row, firmware, expected_layers, expected_auxiliary)
+        _member(slot, image, row, firmware, expected_layers, expected_auxiliary, expected_bases)
         manifest["images"][slot] = image
         if row:
             name = key(row["component"])
@@ -338,7 +364,7 @@ def _save_record(path, record):
 
 def seal(output, build_id, *, deployment, firmware, architecture, platform, profile_sha256, images,
          components, reuse=None, reuse_roots=None, retain_from=None, retain_root=None, test_only=False,
-         expected_layers=None, expected_auxiliary=None):
+         expected_layers=None, expected_auxiliary=None, expected_bases=None):
     """Stage one attempt, verify the bytes, then publish by directory rename."""
     base = Path(output).absolute()
     state = secure_child(base / "state" / "firmware" / key(build_id))
@@ -363,7 +389,7 @@ def seal(output, build_id, *, deployment, firmware, architecture, platform, prof
                 root.mkdir(mode=0o700)
                 approved = _assemble(root, build_id, deployment, firmware, architecture, platform,
                                      profile_sha256, images, components, reuse or {}, reuse_roots or {},
-                                     retain_from, retain_root, test_only, expected_layers, expected_auxiliary)
+                                     retain_from, retain_root, test_only, expected_layers, expected_auxiliary, expected_bases)
                 root.rename(destination)
             origins = {str(Path(path).absolute()) for path in (reuse or {}).values()}
             if retain_from is not None:
@@ -380,7 +406,7 @@ def seal(output, build_id, *, deployment, firmware, architecture, platform, prof
         os.close(fd)
 
 
-def candidate(output, *, profile_sha256, build_id=None):
+def candidate(output, *, profile_sha256, build_id=None, verification=None):
     """Select one recorded attempt. Never fall back after a failed or incomplete build."""
     base = Path(output).absolute()
     state = base / "state" / "firmware"
@@ -404,7 +430,8 @@ def candidate(output, *, profile_sha256, build_id=None):
                     require(batch["started_at_ns"] <= row["started_at_ns"],
                             "newer component build has not sealed firmware")
         require(row["state"] == "SEALED", "selected firmware is not sealed")
-        doc = verify(base / "image" / key(row["release_id"]), expected_root=row["manifest_sha256"])
+        doc = verify(base / "image" / key(row["release_id"]), expected_root=row["manifest_sha256"],
+                     verification=verification)
         require(doc["release_id"] == row["release_id"] and not doc["fixture"], "invalid release candidate")
         if build_id is None:
             require(doc["build"]["profile_sha256"] == sha(profile_sha256), "firmware profile differs")

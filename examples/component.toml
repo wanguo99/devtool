@@ -20,12 +20,11 @@ branch = "main"
 builder_image = "{{compiler}}"
 build_dir = "build/{{config_key}}/server"
 output_dir = "target/{{build_id}}/server"
-commands = [["make", "build", "BUILD_DIR={{build_dir}}", "OUTPUT_DIR={{output_dir}}"]]
+commands = [["make", "build"]]
 
 [tasks.web.image]
-runtime_dir = "packaging"
-runtime_sha256 = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
-commands = [["make", "image", "TARGET_DIR={{target_dir}}", "IMAGE_REF={{image_ref}}", "BASE_IMAGE={{base_image}}", "RUNTIME_DIR={{runtime_dir}}"]]
+inputs = ["Makefile", "packaging"]
+commands = [["make", "image"]]
 
 [tasks.base.source]
 type = "docker"
@@ -41,15 +40,11 @@ runtime_contract = "edge-v2"
 [firmware.members]
 server = { task = "web" }
 
-[firmware.services]
-web = "server"
-
 [device]
-profile = "edge"
 project = "example"
 root = "/srv/demo"
 
 [tasks."deploy.web"]
-target = "device.web"
+image_key = "server"
 commands = [["server"]]
 container = { container_name = "example-web", network_mode = "none" }

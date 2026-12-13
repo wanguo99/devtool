@@ -72,7 +72,9 @@ class RetirementTests(unittest.TestCase):
         self.assertTrue(clean_local(self.output, self.options[:-1])["blockers"])
         self.assertTrue(clean_local(self.output, ["--build-id", "build-a", "--kind", "target", "--local-only"])["blockers"])
         parent = self.output / "image/build-a"
-        package(self.output, "reimage", images={}, components={}, reuse={"app": parent, "base": parent})
+        root = read(self.state / "firmware/build-a/attempt.json")["manifest_sha256"]
+        package(self.output, "reimage", images={}, components={}, reuse={"app": parent, "base": parent},
+                reuse_roots={"app": root, "base": root})
         self.assertTrue(clean_local(self.output, self.options)["blockers"])
 
     def test_immutable_target_scope_and_persistent_build_tree(self):

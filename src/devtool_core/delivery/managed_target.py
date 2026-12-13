@@ -367,28 +367,41 @@ def stable_shape(spec):
     return (sorted(planned(compose, "")), compose.get("networks"), compose.get("volumes"))
 
 
-def delivery_signature(request):
-    identity = [request["operation"], request["spec"], request["images"]]
-    binding = request.get("private_sha256")
-    if binding is not None:
-        require(request["operation"] == "deploy" and isinstance(binding, str) and SHA.fullmatch(binding),
-                "Invalid private binding")
-        # Preserve existing signatures for deployments without files and for updates.
-        identity.append(binding)
-    if request["phase"] == "activate":
-        files = request.get("files", {})
-        require(isinstance(files, dict) and (digest(files) if files else None) == binding,
-                "Private inputs differ from the delivery request")
-    else:
-        require("files" not in request, "Private files require activation")
-    return digest(identity)
-
-
-def private_files(folder, files):
-    for name, data in files.items():
-        require(name.startswith("secrets/") and all(NAME.fullmatch(part) for part in name.split("/")),
+def validate_private(spec, files):
+    require(isinstance(files, dict), "Invalid private binding")
+    for name in files:
+        require(isinstance(name, str) and re.fullmatch(r"secrets/[a-zA-Z0-9_][a-zA-Z0-9_.-]*", name),
                 "Unsafe private file path")
-        publish(folder / name, base64.b64decode(data, validate=True))
+    for row in spec["compose"]["services"].values():
+        for mount in row.get("volumes", []):
+            if mount.startswith("./secrets/"):
+                require(mount[2:].split(":")[0] in files, "Missing private mount")
+
+
+def private_hashes(files):
+    return {name: hashlib.sha256(data).hexdigest() for name, data in files.items()}
+
+
+def private_inputs(request):
+    hashes = request["private_sha256"]
+    validate_private(request["spec"], hashes)
+    require(all(isinstance(value, str) and SHA.fullmatch(value) for value in hashes.values()),
+            "Invalid private binding")
+    if request["phase"] != "activate":
+        require("files" not in request, "Private files require activation")
+        return
+    supplied = request.get("files")
+    require(isinstance(supplied, dict) and supplied.keys() == hashes.keys(), "Private inputs differ")
+    try:
+        files = {name: base64.b64decode(data, validate=True) for name, data in supplied.items()}
+    except (ValueError, TypeError):
+        raise Rejected("Invalid private inputs") from None
+    require(private_hashes(files) == hashes, "Private inputs differ from the delivery request")
+    return files
+
+
+def private_record(record):
+    return {name: value for name, value in record["files"].items() if name.startswith("secrets/")}
 
 
 def compose_command(folder, project):
@@ -740,8 +753,29 @@ class Transaction:
         require(re.fullmatch("[a-zA-Z0-9_-]{1,96}", key), "Invalid request ID")
         validate(spec)
         grant(spec, op, request["grants"])
-        signature = delivery_signature(request)
-        if key in self.state.get("completed", {}):
+        partial = request["partial"]
+        require(type(partial) is bool and (not partial or op == "update"), "Invalid update scope")
+        files = private_inputs(request)
+        hashes = request["private_sha256"]
+        completed = key in self.state.get("completed", {})
+        if partial and not completed:
+            require(self.current and private_record(self.current) == hashes,
+                    "Partial update cannot change private inputs")
+        if request["phase"] == "check":
+            # Read-only hint. A completed ID may be replayed even after a
+            # revision change; only the subsequent signed probe can accept it.
+            if not completed:
+                self.guard(request)
+                reserved = self.state.get("transfer")
+                require(not reserved or (reserved["request_id"] == key and reserved["revision"] == self.rev),
+                        "Another transfer is reserved")
+                if op == "deploy":
+                    require(self.state["state"] == "EMPTY", "Fresh installation requires an empty instance")
+                else:
+                    require(self.state["state"] == "STOPPED", "Stop before updating")
+            return {"request_id": key}
+        signature = digest([op, spec, request["images"], partial, hashes])
+        if completed:
             require(signature == self.state["completed"][key], "Request ID previously used")
             return {**self.status(), "replayed": True, "request_id": key}
         self.guard(request)
@@ -771,6 +805,7 @@ class Transaction:
         retained = base.get("imported", {})
         archives = request["images"]
         require(archives.keys() <= desired <= archives.keys() | retained.keys(), "Incomplete image selection")
+        require(partial or archives.keys() == desired, "Full delivery requires every image")
         for image, archive in archives.items():
             require(re.fullmatch("sha256:[a-f0-9]{64}", image), "Invalid image key")
             check_archive(archive["entries"])
@@ -785,7 +820,8 @@ class Transaction:
             source = request.get("cache_from") if not reserved else None
             with retired_cache(source, self.root, self.project) if source else contextlib.nullcontext() as donor:
                 if not reserved:
-                    require(not (self.root / "incoming" / key).exists(), "Previously reserved request")
+                    require(not (self.root / "incoming" / key).exists() and not self.directory(request).exists(),
+                            "Previously reserved request")
                     reserved = dict(request_id=key, revision=self.rev, signature=signature, missing=missing)
                     self.write(transfer=reserved)
                 for path in ("cache", "incoming/" + key):
@@ -805,12 +841,8 @@ class Transaction:
         record = {"spec": spec, "request_id": key, "blobs": blobs}
         folder = self.directory(record)
         secure(folder)
-        if self.current:
-            old = self.directory(self.current) / "secrets"
-            if old.exists():
-                shutil.copytree(old, folder / "secrets")
-        else:
-            private_files(folder, request.get("files", {}))
+        for name, data in files.items():
+            publish(folder / name, data)
         pending = dict(operation=op, candidate=record, signature=signature)
         self.write(transfer=None, pending=pending)
         try:
@@ -823,6 +855,7 @@ class Transaction:
                     self.write()
             record.update(imported=imported_ids, ids={k: imported_ids[v["image"]] for k, v in services.items()})
             compose_file(folder, record, self.project, self.owner)
+            require(private_record(record) == hashes, "Private files changed")
             if op == "deploy":
                 self.write()
                 start(folder, record, self.project, self.owner)
@@ -834,7 +867,7 @@ class Transaction:
         if op == "deploy":
             changes = dict(current=record, failed=None)
             status = "READY"
-        elif self.current["spec"] == spec:
+        elif self.current["spec"] == spec and private_record(self.current) == hashes:
             status, changes = "STOPPED", {}
         else:
             status, changes = "STAGED", dict(staged=record)

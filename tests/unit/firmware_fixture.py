@@ -4,7 +4,7 @@ import hashlib
 import io
 import json
 import tarfile
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 
 def encoded(value):
@@ -42,13 +42,21 @@ def save(stream, tag):
 
 @contextmanager
 def local_docker():
-    def docker(argv, **kwargs):
+    def command(argv, **kwargs):
         assert argv[0] == "docker"
-        if argv[1] == "save":
-            save(kwargs["stdout"], argv[-1])
-        else:
-            assert argv[1:3] == ["tag", IMAGE] or argv[1:3] == ["image", "rm"]
+        assert argv[1:3] == ["tag", IMAGE] or argv[1:3] == ["image", "rm"]
+
+    def process(argv, **kwargs):
+        assert argv[:2] == ["docker", "save"]
+        proc = MagicMock()
+        proc.__enter__.return_value = proc
+        proc.stdout = io.BytesIO()
+        save(proc.stdout, argv[-1])
+        proc.stdout.seek(0)
+        proc.wait.return_value = 0
+        return proc
 
     with (patch("devtool_core.artifacts.release_oci.docker_identity", return_value=IMAGE + " linux/arm64"),
-          patch("devtool_core.artifacts.release_oci.subprocess.run", side_effect=docker)):
+          patch("devtool_core.artifacts.release_oci.run_checked", side_effect=command),
+          patch("devtool_core.artifacts.release_oci.subprocess.Popen", side_effect=process)):
         yield
