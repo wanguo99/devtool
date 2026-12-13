@@ -23,7 +23,7 @@ def read_project(config: Path, *, root: Path | None = None, allow_providers=Fals
     root = (root or config.parent).resolve()
     config = config.resolve()
     data = read_document(config, root=root)
-    fields(data, {"device", "schema", "project", "defaults", "parameters", "aliases", "tasks", "targets", "providers", "commands", "options", "transfer_history", "prefixes"}, "configuration")
+    fields(data, {"firmware", "device", "schema", "project", "defaults", "parameters", "aliases", "tasks", "targets", "providers", "commands", "options", "transfer_history", "prefixes"}, "configuration")
     effective = encode_document(data)
     name = configuration_name(data, root)
     transfer_history = parse_transfer_history(data, root)

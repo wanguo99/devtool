@@ -41,6 +41,24 @@ class Devices(unittest.TestCase):
         self.assertEqual(status != 0, fail, result)
         return result
 
+    def test_firmware_service_map(self):
+        source = EXAMPLE.read_text()
+        self.assertNotIn("firmware", read_project(self.project).device)
+        for wrong in ('topology = "other"', 'runtime_contract = ""', 'unknown = "value"',
+                      'services.web = ""', 'services.old = "old"'):
+            with self.subTest(wrong=wrong), self.assertRaises(DevtoolError):
+                self.project.write_text('include = "base.toml"\n[firmware]\n' + wrong + '\n')
+                (self.root / "base.toml").write_text(source)
+                read_project(self.project)
+        for image, valid in (("server", True), ("missing", False)):
+            self.project.write_text(source + '\n[tasks."deploy.seed"]\ntarget="device.seed"\n'
+                                    'oneshot=true\ncommands=[["seed"]]\nimage_key="' + image + '"\n')
+            if valid:
+                self.assertIn("seed", read_project(self.project).device["tasks"])
+            else:
+                with self.assertRaises(DevtoolError):
+                    read_project(self.project)
+
     def test_selection_and_binding(self):
         checked = self.invoke("--device-config=host.toml", "device-check", "-c", "project.toml")
         self.assertTrue(json.loads(checked)["project_checked"])

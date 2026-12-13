@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.15.6
+
+- Validate optional project firmware service mappings against managed tasks. Keep producer input in the effective TOML and device exports unchanged.
+
 ## 0.15.5
 
 - Add optional `deploy --cache-from REMOTE_ROOT` for managed installations. A new transfer may copy matching OCI content from a retired project on the same host and account. The destination verifies and owns its copies, and can resume independently.

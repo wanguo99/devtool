@@ -431,3 +431,7 @@ A public CIDR field may supply an address by offset, for example
 `{{device.nets[0]@2}}` selects the address two positions from the network
 base. Out-of-range offsets and IPv4 broadcast addresses are rejected.
 See [managed delivery](managed.md) for the verifier and transaction CLI.
+
+## Firmware service mapping
+
+The optional `[firmware]` table belongs to a managed project. Use a `topology` equal to `device.profile`, an identifier for `runtime_contract` and a nonempty `[firmware.services]` table mapping each regular device service to an image key. Several services can share an image. One-shot tasks use their own `image_key` from the same set and do not appear in the mapping. The engine validates the effective TOML after includes and passes it to build tools. Device exports remain independent of the firmware table. See [device project](../examples/device-project.toml).

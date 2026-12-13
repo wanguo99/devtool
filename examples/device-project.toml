@@ -1,5 +1,12 @@
 [project]
 name = "demo"
+[firmware]
+topology = "edge"
+runtime_contract = "edge-v2"
+
+[firmware.services]
+web = "server"
+
 [device]
 project = "demo"
 profile = "edge"
