@@ -105,6 +105,22 @@ class ComponentBuild(unittest.TestCase):
         with self.assertRaises(DevtoolError):
             components.candidate(p.components, output)
 
+    def test_source_permissions_are_reproducible_across_checkouts(self):
+        sources = self.plan().components["sources"]
+        main = self.src / "main"
+        main.chmod(0o600)
+        snap = self.root / "snapshot"
+        initial = observe(self.root, "web", sources["web"], snap)
+        self.assertEqual((snap / "main").stat().st_mode & 0o777, 0o644)
+        self.assertEqual(main.stat().st_mode & 0o777, 0o600)
+        main.chmod(0o664)
+        self.assertEqual(initial, observe(self.root, "web", sources["web"]))
+        other = self.root / "other"
+        other.mkdir()
+        restore(other, self.root, sources, {"web": initial})
+        main.chmod(0o755)
+        self.assertNotEqual(initial["sha256"], observe(self.root, "web", sources["web"])["sha256"])
+
     def test_working_copy_and_source_restore(self):
         sources = self.plan().components["sources"]
         initial = observe(self.root, "web", sources["web"])

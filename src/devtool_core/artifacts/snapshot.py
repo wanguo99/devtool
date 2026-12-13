@@ -57,6 +57,15 @@ def inventory(root, paths=None):
     return entries
 
 
+def source_inventory(repo):
+    # Git stores the owner execute bit, not checkout-specific umask permissions.
+    entries = inventory(repo, files(repo))
+    for row in entries.values():
+        if row["type"] == "file":
+            row["mode"] = 0o755 if row["mode"] & stat.S_IXUSR else 0o644
+    return entries
+
+
 def observe(root, key, spec, destination=None):
     repo = root / spec["path"]
     if (repo.resolve() != repo or not repo.is_relative_to(root) or not (repo / ".git").exists()
@@ -69,7 +78,7 @@ def observe(root, key, spec, destination=None):
             raise DevtoolError(f"revision differs: {key}")
     elif spec.get("branch") and branch != spec["branch"]:
         raise DevtoolError(f"branch differs: {key}")
-    entries = inventory(repo, files(repo))
+    entries = source_inventory(repo)
     links = {}
     for row in git(repo, "ls-files", "--stage", "-z", raw=True).split(b"\0"):
         if row.startswith(b"160000 "):
@@ -82,9 +91,11 @@ def observe(root, key, spec, destination=None):
         for name in entries:
             copied = destination / name
             copied.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(repo / name, copied, follow_symlinks=False)
+            shutil.copyfile(repo / name, copied, follow_symlinks=False)
+            if entries[name]["type"] == "file":
+                copied.chmod(entries[name]["mode"])
         if (inventory(destination, (destination / p for p in entries)) != entries
-                or inventory(repo, files(repo)) != entries or git(repo, "rev-parse", "HEAD") != head):
+                or source_inventory(repo) != entries or git(repo, "rev-parse", "HEAD") != head):
             raise DevtoolError("component source changed during capture")
     return dict(task=key, url=spec["url"], head=head, declared_branch=spec.get("branch", ""),
                 actual_branch=branch, gitlinks=links, dirty=bool(git(repo, "status", "--porcelain")),

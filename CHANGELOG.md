@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.16.2
+
+- Normalize Git source snapshots to 0644 or 0755 before hashing and compiling. Source locks can be restored across checkout umasks. Output and runtime layer verification still checks full permissions.
+
 ## 0.16.1
 
 - Resolve build preflight tools in the correct environment. Check host image commands and the container engine without searching PATH for internal actions.
