@@ -36,11 +36,16 @@ With a declaration, the worker compares the daemon ID, driver, driver type,
 runtime revision and Docker root, requires the additional declared storage
 roots to be accessible and checks each filesystem. Extra paths are operator
 attestations. The worker does not independently discover the runtime daemon's
-configuration. Capacity estimates account for archive staging and logical
-layer contents. Allow additional headroom for store-specific overhead.
+configuration. The instance reserves missing cache bytes and its free-space
+floor. Docker storage still accounts for import bytes and logical layer
+contents. When both share a filesystem the check adds these requirements.
+The worker streams the image to Docker without creating a temporary tar.
+It hashes cached members again during activation and checks the opened
+files against those identities before and after copying. A failed import
+or changed file stops activation. Inspect status before recovery. Allow additional headroom for store-specific overhead.
 
 When private inputs are present, the controller sends per-file digests of
-their paths and contents during the probe and reservation. Only activation
+their paths and contents during preflight and reservation. Only activation
 carries the files. The worker verifies them against the reservation before
 writing a generation. Use read-only mounts such as
 `./secrets/input.json:/run/secrets/input.json:ro`. The ledger records file

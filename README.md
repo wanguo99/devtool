@@ -528,7 +528,7 @@ provided: retire the old instance and install a newly sealed package.
 
 See [managed device inputs](docs/configuration.md#managed-device-inputs) for optional target selection, offline checks and declaration export.
 
-[Managed Compose delivery](docs/managed.md) supports independently verified packages and target-side transactions. Deploy retries require identical private input files. Updates retain the installed bindings.
+[Managed Compose delivery](docs/managed.md) supports independently verified packages and target-side transactions. The controller measures up to four distinct layers at once. The target streams cached image members into Docker without staging a full tar file. Deploy retries require identical private input files. Updates retain the installed bindings.
 For a new deployment on the same host, an explicit `--cache-from /absolute/retired-instance` can reuse verified OCI bytes from another retired project. Each project retains its own ledger and cache.
 
 Managed firmware projects declare `firmware.topology` once and an `image_key` on each deployment task. See the [device example](examples/device-project.toml).

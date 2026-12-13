@@ -2,12 +2,14 @@
 import copy
 import fcntl
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
 import stat
 import subprocess
 from types import SimpleNamespace
+import tarfile
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -308,11 +310,15 @@ class ManagedTests(unittest.TestCase):
         archive = self.archives[IMAGE]
         archive["entries"] = {"blobs/sha256/" + sha: [sha, len(contents)]}
         self.daemon.objects["image"].pop("v1")
-        def fake_command(args, **options):
-            if args[1:3] == ["image", "load"]:
-                self.daemon.objects["image"]["v1"] = {"Id": IMAGE}
-                return ""
-            return self.daemon.command(args, **options)
+
+        def fake_import(cache, entries, verified):
+            pipe = io.BytesIO()
+            target.stream_image(cache, entries, verified, pipe)
+            pipe.seek(0)
+            with tarfile.open(fileobj=pipe) as stream:
+                self.assertEqual(stream.extractfile("blobs/sha256/" + sha).read(), contents)
+            self.daemon.objects["image"]["v1"] = {"Id": IMAGE}
+
         def mock_rsync(client, images, missing, key):
             self.assertEqual(list(missing), [IMAGE])
             dest = self.root / "incoming" / key / IMAGE[7:] / missing[IMAGE][0]
@@ -322,7 +328,7 @@ class ManagedTests(unittest.TestCase):
         with patch.object(managed, "_send", side_effect=DevtoolError("interrupted")):
             with self.assertRaises(DevtoolError):
                 self.deploy(request_id="resume")
-        with patch.object(target, "command", fake_command), patch.object(managed, "_send", mock_rsync):
+        with patch.object(target, "import_image", fake_import), patch.object(managed, "_send", mock_rsync):
             result = self.deploy(request_id="resume")
             self.assertEqual(result["state"], "READY")
             self.assertEqual(result["rsync_bytes"]["sent"], 81)
@@ -466,7 +472,7 @@ class ManagedTests(unittest.TestCase):
     def test_recovered_install_keeps_data_and_requires_same_inputs(self):
         self.daemon.objects["image"].pop("v1")
 
-        def load(root, key, archive):
+        def load(root, key, archive, verified):
             self.daemon.objects["image"][archive["tag"]] = {"Id": key}
             return key
 
@@ -704,16 +710,61 @@ class DeliveryTests(unittest.TestCase):
             directory = Path(tmp)
             key = payload(directory / "payload")
             item = managed._describe(key, directory / "payload")
-            missing, size = target.cached_files(directory, {key: item, NEXT: item})
+            missing, size, verified = target.cached_files(directory, {key: item, NEXT: item})
+            self.assertEqual(verified, {})
             self.assertEqual(set(missing), {key})
             self.assertGreater(size, 0)
             (directory / "cache").mkdir()
             for name, (sha, _) in item["entries"].items():
                 (directory / "cache" / sha).write_bytes((directory / "payload" / name).read_bytes())
-            self.assertEqual(target.cached_files(directory, {key: item}), ({}, 0))
+            with patch.object(target, "checksum", wraps=target.checksum) as checksum:
+                missing, size, verified = target.cached_files(directory, {key: item, NEXT: item})
+                self.assertEqual((missing, size), ({}, 0))
+                with (patch.object(target, "imported", side_effect=[None, None, key]),
+                      patch.object(target, "import_image") as docker):
+                    self.assertEqual(target.load(directory, key, item, verified), key)
+                    docker.assert_called_once()
+                self.assertEqual(checksum.call_count, len(verified))
+            original = directory / "cache" / key[7:]
+            other = directory / "changed"
+            other.write_bytes(b"x" * original.stat().st_size)
+            os.utime(other, ns=(original.stat().st_atime_ns, original.stat().st_mtime_ns))
+            other.replace(original)
+            with (patch.object(target, "imported", return_value=None), patch.object(target, "import_image") as docker,
+                  self.assertRaisesRegex(target.Rejected, "cache changed")):
+                target.load(directory, key, item, verified)
+            docker.assert_not_called()
             (directory / "cache" / key[7:]).write_bytes(b"bad")
             with self.assertRaises(target.Rejected):
                 target.cached_files(directory, {key: item})
+
+    def test_failed_stream_stops_docker_and_cancels_deadline(self):
+        for status in (None, 1):
+            with (self.subTest(status=status), patch.object(target.subprocess, "Popen") as popen,
+                  patch.object(target.threading, "Timer") as timer, patch.object(target, "stream_image") as stream):
+                proc = popen.return_value.__enter__.return_value
+                proc.poll.return_value = proc.wait.return_value = status
+                if status is None:
+                    stream.side_effect = BrokenPipeError()
+                with self.assertRaisesRegex(target.Rejected, "Image import failed"):
+                    target.import_image(None, {}, {})
+                self.assertEqual(popen.call_args.args[0], ["docker", "image", "load"])
+                self.assertEqual(proc.kill.call_count, int(status is None))
+                timer.return_value.cancel.assert_called_once()
+                popen.return_value.__exit__.assert_called_once()
+
+    def test_capacity_reserves_cache_delta_and_engine_import_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            images = {IMAGE: {"entries": {"index.json": ["1" * 64, 100]}, "allocation": 300}}
+            with (patch.object(target, "command", return_value=json.dumps({"DockerRootDir": tmp})),
+                  patch.object(target.shutil, "disk_usage") as usage):
+                usage.return_value.free = 427
+                result = target.capacity(root, {"min_free_bytes": 20}, 7, images)
+                self.assertEqual((result["staging_bytes"], result["image_bytes"]), (27, 400))
+                usage.return_value.free -= 1
+                with self.assertRaisesRegex(target.Rejected, "Insufficient"):
+                    target.capacity(root, {"min_free_bytes": 20}, 7, images)
 
     def test_storage_identity_and_root_set(self):
         with tempfile.TemporaryDirectory() as tmp:

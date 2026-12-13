@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import tarfile
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -84,6 +85,39 @@ class ReleaseVerification(unittest.TestCase):
             self.assertEqual(records[other]["allocation"], 123)
             unpack.assert_called_once()
 
+    def test_measure_unique_layers_concurrently_and_charge_repeats(self):
+        self.verify()
+        row = self.session.payload(self.payload, IMAGE)
+        row.update(layers=["a", "b", "a"], entries={"a": ["1", 12], "b": ["2", 7]})
+        barrier = threading.Barrier(2, timeout=5)
+
+        def measure(path):
+            barrier.wait()
+            return {"a": 9, "b": 2}[path.name]
+
+        with patch.object(self.session, "payload", return_value=row), patch.object(managed, "_unpacked", measure):
+            self.assertEqual(managed._verified_images(self.session, {IMAGE: self.payload})[IMAGE]["allocation"], 20)
+
+    def test_revision_is_bound_before_reservation_and_probe_is_read_only(self):
+        self.verify()
+        phases = []
+
+        def call(_, request):
+            phases.append(request["phase"])
+            if request["phase"] != "check":
+                self.assertEqual(request["expected_revision"], "before")
+            return {"request_id": request["request_id"], "revision": "before" if request["phase"] == "check" else "after"}
+
+        with (patch.object(managed, "_call", call), patch.object(managed, "_send") as send,
+              patch.object(managed, "_unpacked", return_value=123)):
+            args = dict(host="dev@example.invalid", root="/srv/example", project="example",
+                        spec={"compose": {}}, images={IMAGE: self.payload}, verification=self.session)
+            managed.run("deploy", dry_run=True, **args)
+            with self.assertRaisesRegex(DevtoolError, "reservation changed"):
+                managed.run("deploy", **args)
+            self.assertEqual(phases, ["check", "probe", "check", "prepare"])
+            send.assert_not_called()
+
     def test_change_during_send_prevents_activation(self):
         self.verify()
         phases = []
@@ -101,7 +135,7 @@ class ReleaseVerification(unittest.TestCase):
               self.assertRaisesRegex(DevtoolError, "changed")):
             managed.run("deploy", host="dev@example.invalid", root="/srv/example", project="example",
                         spec={"compose": {}}, images={IMAGE: self.payload}, verification=self.session)
-        self.assertEqual(phases, ["check", "probe", "prepare"])
+        self.assertEqual(phases, ["check", "prepare"])
 
 
 class StreamExport(unittest.TestCase):

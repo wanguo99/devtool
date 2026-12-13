@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import uuid
 
 
@@ -501,22 +502,35 @@ def check_archive(entries):
                 "Unsafe image member")
 
 
+def stamp(info):
+    require(stat.S_ISREG(info.st_mode), "Regular cache file required")
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def verify_cached(path, sha, size):
+    info = path.lstat()
+    before = stamp(info)
+    require(info.st_size == size and checksum(path) == sha and stamp(path.lstat()) == before, "Corrupt image cache")
+    return before
+
+
 def cached_files(root, images):
     """Request each missing byte sequence once, even across multiple layouts."""
-    seen, missing, size = set(), {}, 0
+    seen, missing, size, verified = {}, {}, 0, {}
     for key, archive in images.items():
         check_archive(archive["entries"])
         for path, (sha, length) in archive["entries"].items():
             if sha in seen:
+                require(seen[sha] == length, "Inconsistent image member size")
                 continue
-            seen.add(sha)
+            seen[sha] = length
             file = root / "cache" / sha
             if file.exists():
-                require(checksum(file) == sha, "Corrupt image cache")
+                verified[sha] = verify_cached(file, sha, length)
             else:
                 missing.setdefault(key, []).append(path)
                 size += length
-    return missing, size
+    return missing, size, verified
 
 
 def valid_cache_root(value):
@@ -611,17 +625,54 @@ def imported(config, archive):
         return result["Id"]
 
 
-def load(root, key, archive):
+def stream_image(cache, entries, verified, pipe):
+    block = 1024 * 1024
+    with tarfile.open(fileobj=pipe, mode="w|", bufsize=block, copybufsize=block) as output:
+        for name, (sha, size) in entries.items():
+            path = cache / sha
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            with os.fdopen(fd, "rb") as source:
+                require(stamp(os.fstat(fd)) == verified[sha], "Image cache changed")
+                member = tarfile.TarInfo(name)
+                member.size = size
+                member.mode = 0o600
+                output.addfile(member, source)
+                require(stamp(os.fstat(fd)) == stamp(path.lstat()) == verified[sha], "Image cache changed")
+
+
+def import_image(cache, entries, verified):
+    try:
+        with subprocess.Popen(["docker", "image", "load"], stdin=subprocess.PIPE,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as proc:
+            timer = threading.Timer(1200, proc.kill)
+            timer.start()
+            try:
+                with proc.stdin:
+                    stream_image(cache, entries, verified, proc.stdin)
+                require(proc.wait() == 0, "Image import failed")
+            except BaseException:
+                if proc.poll() is None:
+                    proc.kill()
+                raise
+            finally:
+                timer.cancel()
+    except OSError:
+        raise Rejected("Image import failed") from None
+
+
+def load(root, key, archive, verified):
     if not imported(key, archive):
-        with tempfile.TemporaryDirectory(dir=root) as tmp:
-            file = Path(tmp) / "image.tar"
-            with tarfile.open(file, "w") as output:
-                for name, (sha, size) in archive["entries"].items():
-                    item = root / "cache" / sha
-                    require(checksum(item) == sha and item.stat().st_size == size, "Corrupt image cache")
-                    output.add(item, arcname=name, recursive=False)
-            require(not imported(key, archive), "Image tag allocated concurrently")
-            command(["docker", "image", "load", "--input", str(file)], timeout=1200)
+        # Cache hits were hashed during this activation. Verify newly promoted
+        # members at their final paths before exposing any bytes to Docker.
+        cache = root / "cache"
+        for sha, size in archive["entries"].values():
+            path = cache / sha
+            if sha not in verified:
+                verified[sha] = verify_cached(path, sha, size)
+            info = path.lstat()
+            require(info.st_size == size and stamp(info) == verified[sha], "Image cache changed")
+        require(not imported(key, archive), "Image tag allocated concurrently")
+        import_image(cache, archive["entries"], verified)
     result = imported(key, archive)
     require(result, "Image identity not found after load")
     return result
@@ -668,10 +719,10 @@ def storage_roots(info, spec):
 def capacity(root, spec, missing_bytes, archives):
     info = json.loads(command(["docker", "info", "--format", "{{json .}}"]))
     roots = storage_roots(info, spec)
-    # Cache and temporary import archive may reside on the same disk as Docker.
+    # Only missing cache entries need staging. Docker still needs import and expansion space.
     sizes = [sum(size for _, size in image["entries"].values()) for image in archives.values()]
     floor = max(0, spec.get("min_free_bytes", 0))
-    staging = missing_bytes + max(sizes, default=0) + floor
+    staging = missing_bytes + floor
     engine = sum(sizes) + sum(item.get("allocation", 0) for item in archives.values())
     while not root.exists():
         root = root.parent
@@ -763,7 +814,7 @@ class Transaction:
                     "Partial update cannot change private inputs")
         if request["phase"] == "check":
             # Read-only hint. A completed ID may be replayed even after a
-            # revision change; only the subsequent signed probe can accept it.
+            # revision change; only a matching full signature can accept it.
             if not completed:
                 self.guard(request)
                 reserved = self.state.get("transfer")
@@ -773,7 +824,7 @@ class Transaction:
                     require(self.state["state"] == "EMPTY", "Fresh installation requires an empty instance")
                 else:
                     require(self.state["state"] == "STOPPED", "Stop before updating")
-            return {"request_id": key}
+            return {"request_id": key, "revision": self.rev}
         signature = digest([op, spec, request["images"], partial, hashes])
         if completed:
             require(signature == self.state["completed"][key], "Request ID previously used")
@@ -811,7 +862,7 @@ class Transaction:
             check_archive(archive["entries"])
             require(not archive["tag"].startswith("-"), "Unsafe image tag")
         absent = {k: a for k, a in archives.items() if not imported(k, a)}
-        missing, size = cached_files(self.root, absent)
+        missing, size, verified = cached_files(self.root, absent)
         measured = capacity(self.root, spec, size, absent)
         result = {"capacity": measured, "revision": self.rev, "request_id": key, "blob_bytes": size}
         if request["phase"] == "probe":
@@ -848,7 +899,7 @@ class Transaction:
         try:
             imported_ids = {k: retained[k] for k in desired - archives.keys()}
             for config, archive in archives.items():
-                identity = load(self.root, config, archive)
+                identity = load(self.root, config, archive, verified)
                 imported_ids[config] = identity
                 if config in absent:
                     self.state.setdefault("tags", {})[archive["tag"]] = identity

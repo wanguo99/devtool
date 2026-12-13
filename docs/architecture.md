@@ -123,6 +123,8 @@ Ordinary task planning rejects unbound managed targets.
 
 The managed delivery controller sends a short-lived standalone worker over SSH. The worker owns target locking, checks, activation and recovery. No project module is installed on the target.
 
+The controller measures distinct authenticated layers with up to four threads and charges repeated layers per image. A lightweight revision read precedes measurement. A real transfer checks that revision and reserves the request under the target lock in one round trip. Read-only probes do not reserve transfers. Activation repeats preflight checks under a new lock, reuses digest checks only within that invocation and streams tar members through Docker stdin. The ledger stores no cache verification approvals.
+
 ## Component execution boundary
 
 The loader compiles `firmware.members` once into module tasks and typed

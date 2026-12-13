@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 from pathlib import Path
@@ -10,6 +11,7 @@ import shlex
 import subprocess
 import tarfile
 import uuid
+import zlib
 
 from ..model import DevtoolError, Target
 from ..runtime import external_environment
@@ -55,13 +57,13 @@ def _unpacked(layer):
     # target store, independently of byte reuse in the transfer cache.
     allocated = 0
     try:
-        with tarfile.open(layer, "r|*") as archive:
+        with tarfile.open(layer, "r|*", bufsize=64 * 1024) as archive:
             for entry in archive:
                 allocated += 4096 + ((entry.size + 4095) // 4096) * 4096
                 if allocated > 1 << 40:
                     raise DevtoolError("Layer exceeds capacity limit")
                 archive.members.clear()
-    except (tarfile.TarError, EOFError, OSError) as exc:
+    except (tarfile.TarError, EOFError, OSError, zlib.error) as exc:
         raise DevtoolError("Cannot measure OCI layer expansion") from exc
     return allocated
 
@@ -98,17 +100,22 @@ def _describe(identity, path):
 def _verified_images(verification, images):
     """Use only the inventory authenticated during this delivery. Measure each layer once."""
     verification.assert_current()
-    allocations, result = {}, {}
+    unique, layers, result = {}, {}, {}
     for identity, path in images.items():
         path = Path(path).absolute()
         row = verification.payload(path, identity)
-        total = 0
+        layers[identity] = []
         for name in row["layers"]:
-            digest, size = row["entries"][name]
-            if (digest, size) not in allocations:
-                allocations[digest, size] = _unpacked(path / name)
-            total += allocations[digest, size]
-        result[identity] = dict(tag=row["tag"], index=row["index"], entries=row["entries"], allocation=total)
+            key = tuple(row["entries"][name])
+            unique.setdefault(key, path / name)
+            layers[identity].append(key)
+        result[identity] = dict(tag=row["tag"], index=row["index"], entries=row["entries"])
+    # Start large compressed layers first. Only the controller runs workers.
+    ordered = sorted(unique, key=lambda key: key[1], reverse=True)
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        allocations = dict(zip(ordered, pool.map(_unpacked, (unique[key] for key in ordered)), strict=True))
+    for identity, keys in layers.items():
+        result[identity]["allocation"] = sum(allocations[key] for key in keys)
     verification.assert_current()
     return result
 
@@ -162,22 +169,18 @@ def run(operation, *, host, root, project, spec=None, images=None, files=None, p
         raise DevtoolError("Unsafe request ID")
     private = dict(files or {})
     request.update(request_id=key, spec=spec, partial=partial, private_sha256=private_hashes(private))
-    # Catch ledger conflicts before expanding layers. The normal probe still
-    # verifies the exact request signature, including replays and retry inputs.
-    _call(target, {**request, "phase": "check"})
+    # Bind the reservation to the revision observed before measuring layers.
+    # Only a dry run needs a separate read-only probe.
+    checked = _call(target, {**request, "phase": "check"})
+    if checked.get("request_id") != key or not checked.get("revision"):
+        raise DevtoolError("Invalid target revision receipt")
     archives = (_verified_images(verification, images) if verification is not None else
                 {k: _describe(k, Path(path)) for k, path in images.items()})
-    request.update(phase="probe", images=archives)
-    probe = _call(target, request)
-    if dry_run or probe.get("replayed"):
-        return probe
-    if verification is not None:
-        verification.assert_current()
-    request.update(phase="prepare", expected_revision=probe["revision"])
+    request.update(phase="probe" if dry_run else "prepare", images=archives, expected_revision=checked["revision"])
     prepared = _call(target, request)
-    if prepared.get("replayed"):
+    if dry_run or prepared.get("replayed"):
         return prepared
-    if prepared["revision"] != probe["revision"] or prepared["request_id"] != key:
+    if prepared["revision"] != checked["revision"] or prepared["request_id"] != key:
         raise DevtoolError("Transfer reservation changed")
     for image, entries in prepared["missing"].items():
         if image not in images or not set(entries) <= request["images"][image]["entries"].keys():

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.17.1
+
+- Measure unique firmware layers concurrently and bind managed transfer reservations to the initial target revision.
+- Stream verified cache entries to Docker. Remove temporary image archives from staging and retain Docker storage checks.
+
 ## 0.17.0
 
 - Move component parameters into the build and image environments. Hash declared image inputs from the primary checkout. Remove runtime directory preparation and manual layer digests.
