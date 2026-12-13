@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.16.3
+
+- Allow pure component builds to share the project read lock. Keep build directory writers, other resources and mixed plans exclusive.
+
 ## 0.16.2
 
 - Normalize Git source snapshots to 0644 or 0755 before hashing and compiling. Source locks can be restored across checkout umasks. Output and runtime layer verification still checks full permissions.

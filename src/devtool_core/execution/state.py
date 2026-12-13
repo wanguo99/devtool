@@ -89,7 +89,7 @@ class StateStore:
             secure_directory(directory)
 
     @contextmanager
-    def acquire(self, resources):
+    def acquire(self, resources, *, shared_project=False):
         self.prepare()
         with ExitStack() as held:
             for resource in sorted(set(resources)):
@@ -98,7 +98,8 @@ class StateStore:
                 fd = os.open(self.locks / (key + ".lock"), flags, 0o600)
                 stream = held.enter_context(os.fdopen(fd, "a+"))
                 try:
-                    fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    mode = fcntl.LOCK_SH if shared_project and resource == "project" else fcntl.LOCK_EX
+                    fcntl.flock(stream, mode | fcntl.LOCK_NB)
                 except BlockingIOError as exc:
                     raise DevtoolError(f"resource already locked: {resource}") from exc
             yield

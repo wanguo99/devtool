@@ -47,6 +47,27 @@ class ComponentBuild(unittest.TestCase):
         self.assertEqual(p.components["components"]["server"]["build_dir"], "build/sample/server")
         self.assertFalse((self.root / "output").exists())
 
+    def test_only_component_builds_share_the_project_lock(self):
+        from devtool_core.execution.runner import _component_build_only
+        from devtool_core.execution.state import StateStore
+        build = self.plan(target="build.web")
+        self.assertTrue(_component_build_only(build))
+        self.assertFalse(_component_build_only(self.plan(target="build.image")))
+        self.assertFalse(_component_build_only(self.plan(target="reimage")))
+        store = StateStore(self.root / "state")
+        with store.acquire(["project", "custom"], shared_project=True):
+            with store.acquire(build.resources, shared_project=True):
+                with self.assertRaisesRegex(DevtoolError, "locked: project"):
+                    with store.acquire(["project"]):
+                        self.fail("writer entered during build")
+            with self.assertRaisesRegex(DevtoolError, "locked: custom"):
+                with store.acquire(["custom"], shared_project=True):
+                    self.fail("explicit resource lost exclusivity")
+        with store.acquire(["project"]):
+            with self.assertRaisesRegex(DevtoolError, "locked: project"):
+                with store.acquire(build.resources, shared_project=True):
+                    self.fail("build entered during write")
+
     def test_preflight_checks_host_tools_and_internal_actions(self):
         from devtool_core.execution.preflight import inspect_plan
         plan = self.plan(target="build.all")

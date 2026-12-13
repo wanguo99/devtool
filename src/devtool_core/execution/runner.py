@@ -22,6 +22,13 @@ class UnknownOutcome(DevtoolError):
     pass
 
 
+def _component_build_only(plan: Plan) -> bool:
+    # Read-only captures can coexist. Each writer still takes the actual build
+    # directory lock. Never share the project with arbitrary dependencies.
+    return bool(plan.components and plan.steps and
+                all(step.task in plan.components["operations"] for step in plan.all_steps()))
+
+
 def execute(plan: Plan, *, state_root: Path | None = None, log_limit=LOG_LIMIT, json_output=False) -> int:
     if log_limit < 0:
         raise DevtoolError("log limit must be nonnegative")
@@ -37,7 +44,7 @@ def execute(plan: Plan, *, state_root: Path | None = None, log_limit=LOG_LIMIT, 
     # Resolve every explicit reference before any command can mutate the project.
     for step in plan.all_steps():
         resolve_environment(step)
-    with store.acquire(plan.resources):
+    with store.acquire(plan.resources, shared_project=_component_build_only(plan)):
         directory, record = store.create(redactor.data(plan.public()))
         if not legacy:
             directory = secure_child(output / 'build' / 'logs' / store.root.name / record['id'])
