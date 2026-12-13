@@ -1,0 +1,114 @@
+"""Generic component project, fixed inputs and invocation isolation."""
+import os
+import subprocess
+import tempfile
+from pathlib import Path
+import unittest
+from unittest.mock import patch
+
+from devtool_core.config import read_project
+from devtool_core.execution import components
+from devtool_core.execution.component_build import read_target
+from devtool_core.execution.source_lock import restore
+from devtool_core.model import DevtoolError
+from devtool_core.planning.planner import make_plan
+from devtool_core.runtime.output import prepare_output
+from devtool_core.artifacts.snapshot import observe
+
+
+EXAMPLE = (Path(__file__).resolve().parents[2] / "examples/component.toml").read_text()
+
+
+class ComponentBuild(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.enterContext(patch.dict(os.environ, {"DEVTOOL_OUTPUT_ROOT": str(self.root / "output"),
+                                                  "DEVTOOL_OUTPUT_PROJECT_ROOT": str(self.root)}))
+        self.config = self.root / "sample.toml"
+        self.config.write_text(EXAMPLE)
+        self.src = self.root / "source/web"
+        self.src.mkdir(parents=True)
+        def git(*args):
+            subprocess.run(["git", "-C", self.src, *args], check=True, capture_output=True)
+        git("init", "-b", "main")
+        git("remote", "add", "origin", "https://example.invalid/server.git")
+        (self.src / "main").write_text("v1")
+        git("add", "main")
+        git("-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "-m", "one")
+
+    def plan(self, build_id="release-a", target="build.web"):
+        return make_plan(read_project(self.config, root=self.root), target, {"build_id": build_id})
+
+    def test_public_plan_uses_project_command(self):
+        p = self.plan(target="build.all")
+        self.assertEqual(p.tasks, ("build.web", "build.image", "build.all"))
+        self.assertEqual(p.steps[0].argv, ("make", "build", "BUILD_DIR=/work/build",
+                                           "OUTPUT_DIR=/work/export/result"))
+        self.assertEqual(p.components["components"]["server"]["build_dir"], "build/sample/server")
+        self.assertFalse((self.root / "output").exists())
+
+    def test_invalid_members_and_paths(self):
+        for old, new in [('task = "web"', 'task = "unknown"'), ("target/{{build_id}}", "target/current"),
+                         ("build/{{config_key}}", "build/../other"), ("linux/amd64", "linux/bad"),
+                         ('name = "example"', 'name = "demo"\nverifier = "other"')]:
+            with self.subTest(new=new), self.assertRaises(DevtoolError):
+                self.config.write_text(EXAMPLE.replace(old, new))
+                self.plan()
+
+    def test_incremental_directory_is_owned_by_the_component(self):
+        output = prepare_output(self.root)
+        calls = []
+        def compile(job, work, component, build, export, argv, revision):
+            calls.append(build)
+            (build / "counter").write_text(str(len(calls)))
+            (export / "result").mkdir()
+            (export / "result/file").write_text((build / "counter").read_text())
+            return component["builder_image"]
+        for ident in ("a", "b"):
+            p = self.plan(ident)
+            work = self.root / ident / "work"
+            work.mkdir(parents=True)
+            components.begin(output, p.components, work)
+            with patch("devtool_core.execution.component_build.run_builder", compile):
+                components.execute(p.components, p.steps[0].task, p.steps[0].argv, work)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[0], calls[1])
+        self.assertEqual((output / "target/a/server/file").read_text(), "1")
+        second = output / "target/b/server"
+        self.assertEqual((second / "file").read_text(), "2")
+        (second / "file").write_text("unexpected mutation")
+        with self.assertRaises(DevtoolError):
+            read_target(second, p.components["components"]["server"], p.components, "server")
+        with self.assertRaises(FileExistsError):
+            components.begin(output, p.components, work)
+
+    def test_a_failed_full_build_is_never_a_candidate(self):
+        p = self.plan(target="build.all")
+        output = prepare_output(self.root)
+        components.begin(output, p.components, self.root / "work")
+        components.fail(output, p.components, self.root)
+        receipt = output / "state/firmware/release-a/attempt.json"
+        self.assertEqual(components.checked(receipt)["state"], "FAILED")
+        with self.assertRaises(DevtoolError):
+            components.candidate(p.components, output)
+
+    def test_working_copy_and_source_restore(self):
+        sources = self.plan().components["sources"]
+        initial = observe(self.root, "web", sources["web"])
+        other = self.root / "clone"
+        other.mkdir()
+        restore(other, self.root, sources, {"web": initial})
+        self.assertEqual(initial, observe(other, "web", sources["web"]))
+        with self.assertRaises(DevtoolError):
+            restore(other, self.root, sources, {"web": initial})
+        (self.src / "main").unlink()
+        (self.src / "new").write_text("local")
+        snap = self.root / "snapshot"
+        modified = observe(self.root, "web", sources["web"], snap)
+        self.assertNotEqual(initial["sha256"], modified["sha256"])
+        self.assertTrue(modified["dirty"])
+        self.assertFalse((snap / "main").exists())
+        self.assertEqual((snap / "new").read_text(), "local")
+        (self.src / "escape").symlink_to(self.root)
+        with self.assertRaises(DevtoolError):
+            observe(self.root, "web", sources["web"])

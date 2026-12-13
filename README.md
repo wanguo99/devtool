@@ -532,3 +532,21 @@ See [managed device inputs](docs/configuration.md#managed-device-inputs) for opt
 For a new deployment on the same host, an explicit `--cache-from /absolute/retired-instance` can reuse verified OCI bytes from another retired project. Each project retains its own ledger and cache.
 
 Managed projects can declare a service-to-image mapping in `[firmware.services]`. See the [device example](examples/device-project.toml).
+
+## Component builds and portable releases
+
+Use [the component example](examples/component.toml) to plan a project-owned
+compiler command and image command. The example uses illustrative repositories
+and digests. See [the configuration reference](docs/configuration.md#component-projects)
+for mounts and operation semantics.
+
+```sh
+./devtool -c examples/component.toml validate
+./devtool -c examples/component.toml plan build
+./devtool -c examples/component.toml plan build web
+```
+
+The component owns incremental compilation. Each invocation exports a fresh
+target. The controller can verify independent schema 2 firmware with
+`devtool artifact verify-firmware --image DIR --expected-root SHA` using an
+approved root obtained separately.

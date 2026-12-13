@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.16.0
+
+- Add component builds with persistent project-selected directories, immutable exports and project-owned image commands.
+- Seal and verify schema 2 firmware inside the controller. Remove external verifier options. Use explicit roots for standalone delivery.
+
 ## 0.15.6
 
 - Validate optional project firmware service mappings against managed tasks. Keep producer input in the effective TOML and device exports unchanged.

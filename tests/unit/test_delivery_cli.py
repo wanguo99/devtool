@@ -1,6 +1,5 @@
-"""No external targets. Verify both trust inputs before opening a session."""
+"""An independent release must be approved and fully verified before connecting."""
 from contextlib import redirect_stdout, redirect_stderr
-import hashlib
 import io
 import json
 from pathlib import Path
@@ -8,7 +7,13 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from devtool_core.artifacts.firmware import seal
 from devtool_core.cli.application import main
+
+if __package__:
+    from .firmware_fixture import IMAGE, local_docker
+else:
+    from firmware_fixture import IMAGE, local_docker
 
 
 class ManagedCLI(unittest.TestCase):
@@ -16,33 +21,29 @@ class ManagedCLI(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
-        exe = self.root / "verifier"
-        exe.write_text('#!/bin/sh\ncat "$2/manifest.json"\n')
-        exe.chmod(0o700)
         host = self.root / "host.toml"
         host.write_text('[device]\nhost="test@example.invalid"\n[profiles.demo]\ncores=["1"]\n')
         host.chmod(0o600)
-        (self.root / "bundle").mkdir()
-        self.path = self.root / "bundle/manifest.json"
-        self.options = ["--image", "bundle", "--verifier", "verifier",
-                        "--verifier-sha256", hashlib.sha256(exe.read_bytes()).hexdigest()]
-        self.doc = dict(schema=2, release_id="trial", architecture="arm64", fixture=False, test_only=False,
-                        services={"worker": "app"}, images={"app": {"config_digest": "sha256:" + "1"*64}},
-                        compatibility={}, deploy={
-                            "project": "demo", "profile": "demo", "root": "/opt/demo",
-                            "required": {"deploy": ["maintenance"]}, "public": ["cores[0]"],
-                            "tasks": {"worker": {"commands": [["app", "--start"]],
-                            "container": {"container_name": "worker", "cpuset": "{{device.cores[0]}}",
-                                          "network_mode": "none"}}}})
+        self.test_only = False
+        self.deployment = {
+            "schema": 1, "project": "demo", "profile": "demo", "root": "/opt/demo",
+            "required": {"deploy": ["maintenance"]}, "public": ["cores[0]"],
+            "tasks": {"worker": {"commands": [["app", "--start"]],
+                                 "container": {"container_name": "worker", "cpuset": "{{device.cores[0]}}",
+                                               "network_mode": "none"}}}}
         self.seal()
         transport = patch("devtool_core.delivery.managed.run", return_value={"state": "READY"})
         self.run_remote = transport.start()
         self.addCleanup(transport.stop)
 
     def seal(self):
-        raw = json.dumps(self.doc).encode()
-        self.path.write_bytes(raw)
-        self.release = [*self.options, "--expected-root", hashlib.sha256(raw).hexdigest()]
+        release = "trial" if self.test_only else "normal"
+        with local_docker():
+            row = seal(self.root, release, firmware={"topology": "demo", "services": {"worker": "app"},
+                                                    "runtime_contract": "demo-v1"},
+                       deployment=self.deployment, platform="board", architecture="arm64",
+                       profile_sha256="a" * 64, images={"app": IMAGE}, components={}, test_only=self.test_only)
+        self.release = ["--image", "image/" + release, "--expected-root", row["manifest_sha256"]]
 
     def invoke(self, *arguments, error=False):
         output = io.StringIO()
@@ -56,7 +57,7 @@ class ManagedCLI(unittest.TestCase):
         self.assertFalse(json.loads(result)["activation_allowed"])
         self.invoke("deploy", *self.release, error=True)
         self.invoke("deploy", "--grant", "maintenance", *self.release[:-1], "0" * 64, error=True)
-        (self.root / "verifier").write_text("#!/bin/false")
+        (self.root / "image/normal/sources.json").write_text("{}")
         self.invoke("deploy", *self.release, "--grant", "maintenance", error=True)
         self.run_remote.assert_not_called()
 
@@ -66,10 +67,10 @@ class ManagedCLI(unittest.TestCase):
         self.assertEqual(call["host"], "test@example.invalid")
         spec = call["spec"]["compose"]["services"]["worker"]
         self.assertEqual((spec["entrypoint"], spec["command"], spec["cpuset"]), (["app"], ["--start"], "1"))
-        self.assertEqual(spec["image"], "sha256:" + "1"*64)
+        self.assertEqual(spec["image"], IMAGE)
 
     def test_scope_and_auth(self):
-        self.doc["test_only"] = True
+        self.test_only = True
         self.seal()
         self.invoke("deploy", *self.release, "--grant", "maintenance", error=True)
         self.invoke("deploy", *self.release, "--plan-only", "--grant", "maintenance", error=True)
@@ -81,11 +82,9 @@ class ManagedCLI(unittest.TestCase):
         self.invoke("status", "--instance-project", "demo", "--instance-root", "/opt/demo")
         self.run_remote.assert_called_once()
 
-    def test_project_verifier_identity(self):
-        project = self.root / "project.toml"
-        example = (Path(__file__).resolve().parents[2] / "examples/device-project.toml").read_text()
-        project.write_text(example.replace("[project]", '[project]\nverifier="verifier"\nverifier_sha256="'
-                                           + self.options[-1] + '"'))
-        self.invoke("-c", "project.toml", "deploy", *self.release, error=True)
-        self.invoke("-c", "project.toml", "deploy", "--build-id", "unsealed", error=True)
+    def test_no_external_verifier_or_unapproved_release(self):
+        with self.assertRaises(SystemExit):
+            self.invoke("deploy", "--grant", "maintenance", *self.release, "--verifier", "other", error=True)
+        self.invoke("deploy", "--grant", "maintenance", "--build-id", "unsealed", error=True)
+        self.invoke("deploy", "--grant", "maintenance", *self.release[:-2], error=True)
         self.run_remote.assert_not_called()

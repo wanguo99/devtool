@@ -1,6 +1,6 @@
 # Managed Compose transactions
 
-Use an independently approved release and verifier, one explicit SSH target
+Use an independently approved release and controller, one explicit SSH target
 and an absolute instance directory. The controller uses Python 3.11+ or the portable binary. The target needs Python 3.10+, rsync,
 Docker Compose v2 with the wait option and iproute2. The controller passes
 the packaged standard-library worker to Python over SSH stdin and checks
@@ -176,14 +176,12 @@ mounts. Cleanup checks the generated project, role and owner labels.
 
 ## CLI
 
-Use `-c PROJECT` with a project-relative executable at `project.verifier`
-and its independently approved lowercase SHA-256 in `project.verifier_sha256`.
-The project declaration is trusted input. The executable provides the
-firmware-candidate, protect-firmware and verify-native commands. Candidate
-selection is bound to the effective project. Use an explicit `--build-id`
-to select a specific compatible release. A standalone package instead
-requires `--image DIR --expected-root SHA --verifier FILE --verifier-sha256 SHA`.
-Keep the verifier outside the bundle. Never take trust inputs from the package.
+Use `-c PROJECT` for the latest eligible release of the current component
+project. Use `--build-id` for an explicit sealed batch. Independent delivery
+requires `--image DIR --expected-root SHA` from an approved source. The
+controller verifies the sealed declaration and OCI inventories before
+contacting a target. Verify the controller distribution independently.
+Do not take trust inputs or executable verification code from a bundle.
 
 ```sh
 ./devtool -c project.toml deploy --device-config host.toml --plan-only

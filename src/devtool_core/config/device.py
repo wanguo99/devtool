@@ -54,7 +54,7 @@ def read_device(path: Path):
 
 def validate_firmware(value, profile, tasks):
     """Validate the image mapping without adding producer metadata to device exports."""
-    spec = fields(value, {"topology", "runtime_contract", "services"}, "firmware")
+    spec = fields(value, {"topology", "runtime_contract", "services", "platform", "architecture", "members"}, "firmware")
     if spec.get("topology") != profile:
         raise DevtoolError("firmware.topology must match device.profile")
     identifier(spec.get("runtime_contract"), "firmware runtime contract")

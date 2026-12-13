@@ -122,3 +122,22 @@ and keeps file bytes separate. The CLI selects this route before authentication.
 Ordinary task planning rejects unbound managed targets.
 
 The managed delivery controller sends a short-lived standalone worker over SSH. The worker owns target locking, checks, activation and recovery. No project module is installed on the target.
+
+## Component execution boundary
+
+The loader compiles `firmware.members` once into module tasks and typed
+relationships. The planner resolves paths and parameters, preserving the
+actual component command in the operation plan. The runner dispatches the
+internal component helper with a private per-operation plan. It freezes
+Git working files, serializes writers by canonical path, launches the
+compiler without network access and publishes a new target by rename.
+Image actions execute trusted project commands on the controller.
+The controller never searches prior target receipts to skip compilation.
+The persistent build directory belongs to the component.
+
+The artifact layer inventories immutable files and checks every referenced
+OCI member within a schema 2 release. It has no transport dependency.
+The managed CLI verifies the independent approval before planning delivery.
+Runtime state, release references and retirement journals live separately
+from component directories. A failed or incomplete latest batch cannot
+implicitly select an earlier release.

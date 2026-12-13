@@ -9,7 +9,9 @@ def internal_main(argv):
         print("devtool: missing internal helper", file=sys.stderr)
         return 2
     name, *arguments = argv
-    if name == "transport":
+    if name == "execution.components":
+        from ..execution.components import main
+    elif name == "transport":
         from .transport import main
     elif name == "sources":
         from ..sources.cli import main

@@ -183,6 +183,12 @@ def _bind_build_image(task, label, images):
     if not repository or not sep or not re.fullmatch(r"sha256:[a-f0-9]{64}", digest):
         raise DevtoolError(f"{label}.build_image_source {name!r} must be pinned by SHA-256")
     _require_dependencies(task, label, "download_dependencies", [name])
+    if isinstance(task.get("image"), dict):
+        image = task["image"]
+        if image.get("base_image", url) != url:
+            raise DevtoolError(f"{label}.image.base_image differs from the bound image")
+        image["base_image"] = url
+        return
     build = task.get("build", {})
     commands = task.get("build_commands", build.get("commands") if isinstance(build, dict) else None)
     marker = "{{source.image_digest}}"

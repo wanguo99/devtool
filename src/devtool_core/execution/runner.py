@@ -75,6 +75,10 @@ def execute(plan: Plan, *, state_root: Path | None = None, log_limit=LOG_LIMIT, 
         steps_by_task = {}
         for step in plan.steps:
             steps_by_task.setdefault(step.task, []).append(step)
+        if plan.components:
+            component_file = directory / "component-plan.json"
+            with component_file.open("x", encoding="utf-8") as helper:
+                json.dump(plan.components, helper)
         def logged(step,phase="command"):
             nonlocal current, capture, current_step, receipts
             if step.target_kind != 'ssh':
@@ -97,6 +101,11 @@ def execute(plan: Plan, *, state_root: Path | None = None, log_limit=LOG_LIMIT, 
                 step = replace(step, env={**step.env, RECEIPT_ENV: receipts.name if receipts else ""})
             record["steps"].append(current);store.save(record)
             print(redactor.text(f"[{step.task}:{phase}:{step.index}] {shlex.join(step.argv)}"),file=sys.stderr,flush=True)
+            if plan.components and phase == "command" and (
+                    step.task in plan.components["operations"] or step.task in plan.components["actions"]):
+                from ..runtime import helper_command
+                step = replace(step, argv=(*helper_command("execution.components"),
+                                           str(component_file), step.task, *step.argv))
             fd=os.open(directory/label,os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600)
             def progress(status, details):
                 current.update(status=status, interruption=details)
@@ -191,6 +200,13 @@ def execute(plan: Plan, *, state_root: Path | None = None, log_limit=LOG_LIMIT, 
                 save_transfer()
             if receipts is not None:
                 receipts.cleanup()
+            if plan.components and "build_id" in plan.components:
+                if code:
+                    from .components import fail
+                    fail(Path(env["DEVTOOL_OUTPUT_ROOT"]), plan.components, directory)
+                work = directory / "component-work"
+                if work.is_dir():
+                    shutil.rmtree(work)
             record.update(exit_code=code, finished_at=now())
             store.save(record)
         if code:

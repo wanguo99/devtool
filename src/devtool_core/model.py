@@ -168,6 +168,7 @@ class Project:
     prefixes: dict[str, str] = field(default_factory=dict)
     effective_config: bytes | None = None
     device: dict | None = None
+    components: dict | None = None
 
     @property
     def remote_workspace_prefix(self):
@@ -228,6 +229,8 @@ class Plan:
     effective_config: bytes | None = None
     ssh_targets: tuple[tuple[str, int], ...] = ()
 
+    components: dict | None = None
+
     def all_steps(self):
         return (*self.steps, *(step for steps in self.recovery_steps.values() for step in steps),
                 *(step for steps in self.cleanup_steps.values() for step in steps))
@@ -245,6 +248,8 @@ class Plan:
                 "required_tools": {task: list(tools) for task,tools in self.required_tools.items()},
                 "on_failure": {task: [step.public() for step in steps] for task,steps in self.recovery_steps.items()},
                 "cleanup": {task: [step.public() for step in steps] for task,steps in self.cleanup_steps.items()}}
+        if self.components:
+            value["component_plan"] = {k: self.components[k] for k in ("components", "auxiliary", "profile_sha256")}
         if self.transfer_history.enabled:
             value["transfer_history"] = self.transfer_history.public()
         if self.config is not None:

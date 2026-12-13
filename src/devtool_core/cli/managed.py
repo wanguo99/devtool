@@ -2,18 +2,13 @@
 from __future__ import annotations
 
 from contextlib import nullcontext
-import hashlib
-import json
-import os
-from pathlib import Path
 import re
-import subprocess
 
 from ..delivery import managed
 from ..delivery.managed_target import validate, Rejected
 from ..model import DevtoolError
 from ..planning.device import bind
-from ..runtime import external_environment
+from ..runtime.output import output_root
 from ..runtime.ssh_session import command_options, password_session
 
 DIGEST = re.compile("[a-f0-9]{64}")
@@ -23,7 +18,7 @@ LEDGER = {"start", "stop", "status", "rollback", "logs", "clean", "clean-cache",
 
 
 def add_options(parser):
-    for flag in ("build-id", "image", "expected-root", "verifier", "verifier-sha256", "existing", "existing-root",
+    for flag in ("build-id", "image", "expected-root", "existing", "existing-root",
                  "request-id", "expected-revision", "plan-sha256", "service", "instance-root", "instance-project"):
         parser.add_argument("--" + flag)
     for flag in ("plan-only", "allow-test-only", "apply"):
@@ -36,59 +31,25 @@ def add_options(parser):
     parser.add_argument("--passwd-file")
 
 
-def verify(args, root):
-    if not (args.verifier and DIGEST.fullmatch(args.verifier_sha256 or "")):
-        raise DevtoolError("supply --verifier and --verifier-sha256 or a project with verifier approval")
-    verifier = root / args.verifier
-    if verifier.resolve() != verifier or not verifier.is_file():
-        raise DevtoolError("use a canonical executable verifier")
-    with verifier.open("rb") as stream:
-        if hashlib.file_digest(stream, "sha256").hexdigest() != args.verifier_sha256:
-            raise DevtoolError("unapproved verifier")
+def verify(args, root, project):
+    from ..artifacts import firmware
+
     if args.image or args.expected_root:
         if not (args.image and DIGEST.fullmatch(args.expected_root or "")) or args.build_id:
             raise DevtoolError("explicit packages require --image and --expected-root, without --build-id")
         image = root / args.image
     else:
-        if not args.config:
+        if project is None:
             raise DevtoolError("select a configured project or an explicit approved package")
-        command = [str(verifier), "--project-root", str(root), "--profile", args.config]
-        select = command + ["firmware-candidate"]
-        if args.build_id:
-            select.extend(["--build-id", args.build_id])
-        result = subprocess.run(select, env=external_environment(), capture_output=True, cwd=root)
-        if result.returncode:
-            raise DevtoolError("no eligible sealed candidate for the selected profile")
-        candidate = json.loads(result.stdout)
-        key = candidate["release_id"]
+        from ..execution.components import select
+
+        candidate = select(project, build_id=args.build_id)
         args.expected_root = candidate["manifest_sha256"]
-        if (not re.fullmatch("[a-zA-Z0-9][a-zA-Z0-9_.-]*", key)
-                or not DIGEST.fullmatch(args.expected_root) or args.build_id and key != args.build_id):
-            raise DevtoolError("invalid candidate identity")
-        image = root / os.environ.get("DEVTOOL_OUTPUT_ROOT", "output") / "image" / key
-        args.protect = command + ["protect-firmware", "--build-id", key,
-                                  "--reference", "delivery-" + args.expected_root]
-    if image.resolve() != image or verifier.is_relative_to(image):
-        raise DevtoolError("use canonical paths and an independent verifier")
-    manifest = image / "manifest.json"
-    if manifest.resolve() != manifest or not manifest.is_file() or manifest.stat().st_size > 16 * 1024**2:
-        raise DevtoolError("invalid release manifest")
-    raw = manifest.read_bytes()
-    if hashlib.sha256(raw).hexdigest() != args.expected_root:
-        raise DevtoolError("unapproved release root")
+        image = output_root(root) / "image" / candidate["release_id"]
     purpose = {"deploy": "install", "update": "update"}.get(args.operation, "inspect")
-    cmd = [str(verifier), "verify-native", str(image), "--expected-root", args.expected_root,
-           "--purpose", purpose, "--show-manifest"]
-    if args.existing or args.existing_root:
-        if not (args.operation == "update" and args.existing and DIGEST.fullmatch(args.existing_root or "")):
-            raise DevtoolError("provide the existing package and approved root for partial updates")
-        cmd.extend(["--existing", str(root / args.existing), "--existing-root", args.existing_root])
-    proc = subprocess.run(cmd, capture_output=True, env=external_environment())
-    if proc.returncode:
-        raise DevtoolError("package verification failed")
-    doc = json.loads(raw)
-    if doc.get("schema") != 2 or json.loads(proc.stdout) != doc:
-        raise DevtoolError("verified manifest differs")
+    existing = root / args.existing if args.existing else None
+    doc = firmware.verify(image, expected_root=args.expected_root, purpose=purpose,
+                          existing=existing, existing_root=args.existing_root)
     return doc, image
 
 
@@ -140,11 +101,11 @@ def specification(doc, image, args, device, profiles):
     return spec, paths, private
 
 
-def operate(args, root, declaration, device, profiles):
+def operate(args, root, declaration, device, profiles, *, project=None):
     operation = args.operation
     call = {}
     if operation in DELIVERY or operation == "device-check":
-        doc, image = verify(args, root)
+        doc, image = verify(args, root, project)
         if declaration is not None and declaration != doc["deploy"]:
             raise DevtoolError("project deployment declaration differs from approved release")
         declaration = doc["deploy"]
@@ -157,15 +118,17 @@ def operate(args, root, declaration, device, profiles):
             raise DevtoolError("release not approved for activation")
         if set(spec["required"].get(operation, ())) - set(args.grant):
             raise DevtoolError("missing explicit operation authorization")
-        if hasattr(args, "protect"):
-            result = subprocess.run(args.protect, env=external_environment(), capture_output=True, cwd=root)
-            if result.returncode or json.loads(result.stdout)["manifest_sha256"] != args.expected_root:
+        if not args.image:
+            from ..execution.components import protect
+
+            result = protect(output_root(root), doc["release_id"], "delivery-" + args.expected_root)
+            if result["manifest_sha256"] != args.expected_root:
                 raise DevtoolError("could not protect the approved release")
         call = dict(spec=spec, images=images, files=private if operation == "deploy" else None)
         if args.cache_from is not None:
             call["cache_from"] = args.cache_from
-    elif operation not in LEDGER or args.action or any((args.build_id, args.image, args.verifier, args.expected_root,
-            args.verifier_sha256, (args.request_id and operation != "cancel-transfer"), args.allow_test_only, args.existing, args.existing_root, args.plan_only)):
+    elif operation not in LEDGER or args.action or any((args.build_id, args.image, args.expected_root,
+            (args.request_id and operation != "cancel-transfer"), args.allow_test_only, args.existing, args.existing_root, args.plan_only)):
         raise DevtoolError("unsupported operation or delivery options on a ledger action")
     if declaration:
         if args.instance_root or args.instance_project:

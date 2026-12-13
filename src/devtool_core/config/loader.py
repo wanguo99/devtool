@@ -32,6 +32,8 @@ def read_project(config: Path, *, root: Path | None = None, allow_providers=Fals
     module = identifier(defaults.get("module", "all"), "default module")
     data = extend_config(data, config, root, allow_providers, name)
     declaration, managed = contract(data)
+    from .components import compile_members
+    components = compile_members(data, config, root, declaration)
     data, sources, disabled = expand_module_tasks(data)
     parameters = parse_parameters(data)
     options = parse_options(data, parameters)
@@ -55,4 +57,4 @@ def read_project(config: Path, *, root: Path | None = None, allow_providers=Fals
         identifier(key, "alias")
         if key in tasks or not isinstance(target, str) or target not in tasks:
             raise DevtoolError(f"alias {key!r} conflicts with a task or points to an unknown task")
-    return Project(name, root, tasks, parameters, dict(aliases), module, targets, options, transfer_history, disabled, config, prefixes, effective, declaration)
+    return Project(name, root, tasks, parameters, dict(aliases), module, targets, options, transfer_history, disabled, config, prefixes, effective, declaration, components)

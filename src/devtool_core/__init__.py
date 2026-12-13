@@ -1,3 +1,3 @@
 """Project-defined engineering automation using the Python standard library."""
 
-__version__ = "0.15.6"
+__version__ = "0.16.0"

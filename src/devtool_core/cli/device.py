@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import tomllib
 from pathlib import Path
 
 from ..config import find_config, project_root, read_project
@@ -45,7 +44,7 @@ def main(argv):
     args = options(argv)
     from .managed import operate
     auth = args.passwd_file or args.ssh_auth or args.grant or args.allow_test_only
-    bundle = any((args.build_id, args.image, args.verifier, args.verifier_sha256, args.expected_root,
+    bundle = any((args.build_id, args.image, args.expected_root,
                   args.existing, args.existing_root))
     ledger = any((args.apply, args.plan_sha256, args.request_id, args.expected_revision,
                   args.instance_root, args.instance_project, args.service, args.tail is not None))
@@ -71,18 +70,11 @@ def main(argv):
     if len(set(args.grant)) != len(args.grant):
         raise DevtoolError("duplicate authorization")
     root = project_root(args.project)
-    declaration = None
+    project = declaration = None
     if args.config is not None:
         config = find_config(root, config=args.config)
         project = read_project(config.path, root=root)
         declaration = project.device
-        info = tomllib.loads(project.effective_config.decode()).get("project", {})
-        if args.operation in {"deploy", "update"} and not args.dry_run or args.operation == "device-check" and bundle:
-            args.config = str(config.path)
-            if "verifier" in info:
-                if args.verifier or args.verifier_sha256:
-                    raise DevtoolError("cannot override project verifier")
-                args.verifier, args.verifier_sha256 = info["verifier"], info["verifier_sha256"]
         if not declaration:
             raise DevtoolError("project has no device declaration")
     if args.operation == "device-export":
@@ -112,7 +104,7 @@ def main(argv):
                           "project": declaration["project"], "profile": declaration["profile"], **graph}))
         return 0
     try:
-        result = operate(args, root, declaration, device, profiles)
+        result = operate(args, root, declaration, device, profiles, project=project)
     except DevtoolError:
         raise
     except (KeyError, TypeError, ValueError, AttributeError, RecursionError):

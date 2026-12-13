@@ -13,6 +13,13 @@ from ..artifacts.manifest import project_path, create_manifest, verify_manifest
 def main(argv=None):
     parser=argparse.ArgumentParser(prog="devtool artifact",description=__doc__)
     actions=parser.add_subparsers(dest="action",required=True)
+    check = actions.add_parser("verify-firmware", help="verify a sealed bundle using an independent root digest")
+    check.add_argument("--root", type=Path, default=Path.cwd())
+    check.add_argument("--image", type=Path, required=True)
+    check.add_argument("--expected-root", required=True)
+    check.add_argument("--purpose", choices=("inspect", "install", "update"), default="inspect")
+    check.add_argument("--existing", type=Path)
+    check.add_argument("--existing-root")
     create=actions.add_parser("create")
     create.add_argument("--root",type=Path,default=Path.cwd())
     create.add_argument("--output",required=True)
@@ -41,7 +48,12 @@ def main(argv=None):
     fetch.add_argument("--size",type=int)
     try:
         args=parser.parse_args(argv)
-        if args.action == "create":
+        if args.action == "verify-firmware":
+            from ..artifacts.firmware import verify
+            result = verify(args.root / args.image, expected_root=args.expected_root, purpose=args.purpose,
+                            existing=args.root / args.existing if args.existing else None,
+                            existing_root=args.existing_root)
+        elif args.action == "create":
             result=create_manifest(args.root,args.output,args.file,args.image)
         elif args.action == "verify":
             result=verify_manifest(args.root,args.manifest)

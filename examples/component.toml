@@ -1,0 +1,55 @@
+# Read-only demo. Replace the example repository, digests and project commands before executing.
+[project]
+name = "example"
+
+[parameters.build_id]
+derive = "utc_tag"
+
+[parameters.compiler]
+fixed = true
+default = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+[tasks.web]
+build_image_source = "base"
+
+[tasks.web.source]
+url = "https://example.invalid/server.git"
+branch = "main"
+
+[tasks.web.build]
+builder_image = "{{compiler}}"
+build_dir = "build/{{config_key}}/server"
+output_dir = "target/{{build_id}}/server"
+commands = [["make", "build", "BUILD_DIR={{build_dir}}", "OUTPUT_DIR={{output_dir}}"]]
+
+[tasks.web.image]
+runtime_dir = "packaging"
+runtime_sha256 = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+commands = [["make", "image", "TARGET_DIR={{target_dir}}", "IMAGE_REF={{image_ref}}", "BASE_IMAGE={{base_image}}", "RUNTIME_DIR={{runtime_dir}}"]]
+
+[tasks.base.source]
+type = "docker"
+platform = "linux/amd64"
+url = "example.invalid/demo/base@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+
+[firmware]
+platform = "linux"
+architecture = "amd64"
+topology = "edge"
+runtime_contract = "edge-v2"
+
+[firmware.members]
+server = { task = "web" }
+
+[firmware.services]
+web = "server"
+
+[device]
+profile = "edge"
+project = "example"
+root = "/srv/demo"
+
+[tasks."deploy.web"]
+target = "device.web"
+commands = [["server"]]
+container = { container_name = "example-web", network_mode = "none" }

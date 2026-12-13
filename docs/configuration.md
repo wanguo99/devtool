@@ -435,3 +435,53 @@ See [managed delivery](managed.md) for the verifier and transaction CLI.
 ## Firmware service mapping
 
 The optional `[firmware]` table belongs to a managed project. Use a `topology` equal to `device.profile`, an identifier for `runtime_contract` and a nonempty `[firmware.services]` table mapping each regular device service to an image key. Several services can share an image. One-shot tasks use their own `image_key` from the same set and do not appear in the mapping. The engine validates the effective TOML after includes and passes it to build tools. Device exports remain independent of the firmware table. See [device project](../examples/device-project.toml).
+
+## Component projects
+
+See [component.toml](../examples/component.toml) for a complete plan.
+A project with `firmware.members` declares `platform`, `architecture`,
+`topology`, `runtime_contract` and a service-to-member map. Every image
+slot has exactly one source. Use `{ task = "group.leaf" }` to compile
+a member, or `{ source = "group.base" }` for a pinned Docker download.
+One-shot jobs reference existing slots through their deployment task.
+The engine assembles the build graph without decoding command-line options.
+
+Each built member binds a Git checkout, Git dependencies and a pinned
+`build_image_source`. Its build table takes an immutable `builder_image`,
+a persistent `build_dir` below `build/`, an immutable `output_dir` below
+`target/{{build_id}}/` and one explicit command array. Declare a string
+`build_id` parameter, normally with `derive = "utc_tag"`. Paths are relative
+to the output root. Use `{{config_key}}` in directory declarations for the
+selected project path without its extension or leading configs directory.
+Separate incompatible targets and modes by directory. Keep batch IDs out
+of persistent paths. Each task MUST run its own incremental build logic.
+
+Build argv placeholders `{{build_dir}}`, `{{output_dir}}` and `{{deps_dir}}`
+refer to /work/build, /work/export/result and /inputs/deps. The current
+directory is /inputs/component. All source snapshots are read-only.
+Dependencies use their leaf names. The compiler receives SOURCE_REVISION
+and BUILDER_IMAGE_ID, writes intermediates under the build mount and
+creates result in the empty export mount. Unsafe links and hardlinked
+output files are refused. A surviving writer marker under state/component-locks
+requires checking the exact recorded Docker container before retrying.
+
+Image tables accept a fixed runtime directory relative to the project,
+its approved content digest, optional preparation dependencies and one
+trusted command array. Use `{{target_dir}}`, `{{runtime_dir}}`,
+`{{base_image}}` and `{{image_ref}}` in the command. The component builds
+the supplied local tag. Each target may set `test_only = true` on its
+build table. Restrictions propagate to packages and retained members.
+
+- `build NAME` exports targets. `build image` and `build` assemble complete releases.
+- `describe-members` lists resolved inputs. `candidate` checks the latest eligible release.
+- `reimage -- --target KEY=DIR` uses explicit component results. Use
+  `--reuse KEY=DIR --reuse-root KEY=SHA` for sealed releases and
+  `--retain-from DIR --retain-root SHA` to bind omitted slots in a partial update.
+- `source-lock -- export --image DIR --expected-root SHA --output FILE`
+  records source identities. Use `verify` or `restore` with `--lock FILE --expected-lock SHA`.
+  Restore uses `--from-project DIR` and requires a clean local donor and a new source tree.
+- `protect-firmware -- --build-id ID --reference NAME` protects a batch.
+  Preview retirement with `clean-local -- --build-id ID --kind target --local-only`.
+  Application requires the matching preview digest. Retirement never clears persistent build trees.
+- Use `inspect-runtime-layer -- DIR` for the reviewed layer digest.
+  Keep the installed controller and root approval independent of sealed content.
