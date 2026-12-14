@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Split project selection into BUILD and DEPLOY entries. Require explicit command actions.
+- Execute ordered Bash tasks, collect declared outputs and protect direct Git submodules.
+
 ## 0.19.0
 
 - Use config, download, build, deploy and update for component projects. Preview releases offline with --dry-run.

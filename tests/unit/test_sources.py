@@ -1,94 +1,108 @@
 import json
-import contextlib
-import io
 import os
 from pathlib import Path
 import subprocess
-import tempfile
-import unittest
 from unittest.mock import patch
 
-from devtool_core.profile import encode_document
-from devtool_core.config import read_project
-from devtool_core.model import DevtoolError
-from devtool_core.planning.planner import make_plan, action_task
-from devtool_core.sources.git import prepare_source
-from devtool_core.sources.groups import source_tasks
+from .test_selection import Workspace
 
 
-def git(cwd,*args):
-    return subprocess.check_output(['git','-C',str(cwd),*args],text=True,stderr=subprocess.DEVNULL).strip()
+def git(root, *args):
+    return subprocess.check_output(["git", *args], cwd=root, text=True, stderr=subprocess.PIPE).strip()
 
 
-class SourceTests(unittest.TestCase):
+def commit(root, data):
+    (root / "data").write_text(data)
+    git(root, "add", ".")
+    git(root, "commit", "-m", data)
+    return git(root, "rev-parse", "HEAD")
+
+
+class Sources(Workspace):
     def setUp(self):
-        t=tempfile.TemporaryDirectory();self.addCleanup(t.cleanup);self.base=Path(t.name);self.root=self.base/'project';self.root.mkdir()
-        self.origin=self.base/'origin';self.origin.mkdir();git(self.origin,'init','--initial-branch=main')
-        git(self.origin,'config','user.name','Fixture');git(self.origin,'config','user.email','fixture@example.invalid');git(self.origin,'config','commit.gpgsign','false')
-        (self.origin/'app').write_text('one');git(self.origin,'add','app');git(self.origin,'commit','-m','one')
-        self.first=git(self.origin,'rev-parse','HEAD')
-        env=patch.dict(os.environ,{'GIT_ALLOW_PROTOCOL':'file'});env.start();self.addCleanup(env.stop)
+        super().setUp()
+        env = patch.dict(os.environ, {"GIT_ALLOW_PROTOCOL": "file", "GIT_AUTHOR_NAME": "test",
+                                    "GIT_COMMITTER_NAME": "test", "GIT_AUTHOR_EMAIL": "test@example.invalid",
+                                    "GIT_COMMITTER_EMAIL": "test@example.invalid", "GIT_CONFIG_GLOBAL": "/dev/null"})
+        env.start()
+        self.addCleanup(env.stop)
+        child = None
+        for name in ("nested", "child", "parent"):
+            root = self.root / name
+            git(self.root, "init", "-b", "main", name)
+            if child:
+                git(root, "submodule", "add", str(child), "sub dir")
+            commit(root, "first")
+            child = root
+        self.parent = root
+        self.path = self.root / "source/demo"
+        self.sub = self.path / "sub dir"
+        self.build.write_text(f"""include="build-baseline.toml"
+[tasks.demo.source]
+url="{root}"
+branch="main"
+submodules=true
+""")
+        self.cli("config", "set", "--build", "demo")
+        self.cli("source", "download")
 
-    def test_declarative_source_group_default_exclusion(self):
-        cfg = self.root / 'devtool.toml'
-        cfg.write_bytes(encode_document({"tasks": {
-            "ran": {"radio": {"source": {"url": "https://example.invalid/radio.git", "branch": "main"}},
-                    "old": {"source": {"url": "https://example.invalid/old.git"}, "status": "disabled"}},
-            "extra": {"optional": {"source": {"url": "https://example.invalid/optional.git"}, "default": False}}
-        }}))
-        project=read_project(cfg)
-        self.assertEqual(make_plan(project,action_task(project,'download')).tasks,('source.download.radio','download.all'))
-        self.assertEqual(make_plan(project,action_task(project,'download','extra')).tasks,('source.download.optional','download.extra'))
-        self.assertFalse((self.root/'source').exists())
-        self.assertIn('sources',make_plan(project,'download.all').steps[0].argv[2])
+    def test_direct_only_and_ff(self):
+        self.assertTrue((self.sub / "data").exists())
+        self.assertFalse((self.sub / "sub dir/data").exists())
+        git(self.path, "submodule", "deinit", "-f", "--", "sub dir")
+        self.cli("source", "download")
+        old = git(self.sub, "rev-parse", "HEAD")
+        new = commit(self.root / "child", "second")
+        git(self.parent / "sub dir", "pull", "--ff-only")
+        commit(self.parent, "change")
+        self.cli("source", "update")
+        self.assertEqual(git(self.sub, "rev-parse", "HEAD"), new)
+        git(self.sub, "checkout", old)
+        self.cli("source", "download")
+        self.cli("source", "update", code=2)
+        self.cli("source", "remove", "demo", code=2)
+        self.assertEqual(git(self.sub, "rev-parse", "HEAD"), old)
+        git(self.sub, "checkout", new)
+        self.cli("source", "remove", "demo")
+        self.assertFalse(self.path.exists())
 
-    def test_real_clone_fetch_preserves_dirty_head(self):
-        dest=self.root/'source/app';url=str(self.origin)
-        prepare_source('clone',self.root,'source/app',url,branch='main')
-        (dest/'app').write_text('local uncommitted')
-        (self.origin/'app').write_text('two');git(self.origin,'add','app');git(self.origin,'commit','-m','two')
-        second=git(self.origin,'rev-parse','HEAD')
-        prepare_source('clone',self.root,'source/app',url,branch='main')
-        self.assertEqual(git(dest,'rev-parse','origin/main'),self.first)
-        prepare_source('update',self.root,'source/app',url,branch='main')
-        self.assertEqual(git(dest,'rev-parse','origin/main'),second)
-        self.assertEqual(git(dest,'rev-parse','HEAD'),self.first)
-        self.assertEqual((dest/'app').read_text(),'local uncommitted')
-        with self.assertRaisesRegex(DevtoolError,'origin mismatch'):
-            prepare_source('clone',self.root,'source/app',str(self.base/'other'))
+    def test_protected_work(self):
+        for path in [self.path, self.sub]:
+            (path / "data").write_text("editing")
+            self.cli("source", "download")
+            self.cli("source", "update", code=2)
+            self.cli("source", "remove", "demo", code=2)
+            self.assertEqual((path / "data").read_text(), "editing")
+            git(path, "restore", "data")
+        for path in [self.sub, self.path]:
+            git(path, "checkout", "-b", "private")
+            commit(path, "local")
+            git(path, "checkout", "main")
+            self.cli("source", "remove", "demo", code=2)
+            self.assertTrue(path.exists())
+            git(path, "branch", "-D", "private")
 
-    def test_pinned_revision_and_path_overlap(self):
-        prepare_source('clone',self.root,'pinned',str(self.origin),revision=self.first)
-        self.assertEqual(git(self.root/'pinned','rev-parse','HEAD'),self.first)
-        self.assertEqual(git(self.root/'pinned','rev-parse','--abbrev-ref','HEAD'),'HEAD')
-        with self.assertRaisesRegex(DevtoolError,'overlap'):
-            source_tasks({'x':{'url':'x','path':'a'},'y':{'url':'y','path':'a/b'}},self.root)
-        for path in ('../other','/tmp/bad','.git'):
-            with self.assertRaises(DevtoolError): prepare_source('clone',self.root,path,str(self.origin))
 
-    def test_source_aliases_and_symlinks_rejected(self):
-        physical = self.root / 'source/app'
-        prepare_source('clone', self.root, 'source/app', str(self.origin), branch='main')
-        path = self.root / 'source/core/app'
-        path.parent.mkdir()
-        path.symlink_to(physical)
-        with self.assertRaisesRegex(DevtoolError, 'symlink'):
-            source_tasks({'app': {'url': str(self.origin), 'path': 'source/core/app'}}, self.root)
-        with self.assertRaisesRegex(DevtoolError, 'invalid Git source'):
-            source_tasks({'app': {'url': str(self.origin), 'aliases': ['source/old']}}, self.root)
-        with self.assertRaisesRegex(DevtoolError, 'symlink'):
-            prepare_source('clone', self.root, 'source/core/app', str(self.origin))
-        self.assertTrue(path.is_symlink())
-        self.assertTrue((physical / '.git').is_dir())
-
-    def test_submodules_initialize_missing_without_resetting_existing(self):
-        child=self.base/'child';child.mkdir();git(child,'init','--initial-branch=main')
-        git(child,'config','user.name','Fixture');git(child,'config','user.email','fixture@example.invalid');git(child,'config','commit.gpgsign','false')
-        (child/'child.txt').write_text('original');git(child,'add','child.txt');git(child,'commit','-m','child')
-        git(self.origin,'submodule','add',str(child),'vendor/child');git(self.origin,'commit','-am','submodule')
-        prepare_source('clone',self.root,'with-submodule',str(self.origin),submodules=True)
-        checkout=self.root/'with-submodule/vendor/child';self.assertTrue((checkout/'child.txt').exists())
-        head=git(checkout,'rev-parse','HEAD');(checkout/'child.txt').write_text('dirty')
-        prepare_source('update',self.root,'with-submodule',str(self.origin),submodules=True)
-        self.assertEqual(git(checkout,'rev-parse','HEAD'),head)
-        self.assertEqual((checkout/'child.txt').read_text(),'dirty')
+class Images(Workspace):
+    @patch("devtool_core.sources.groups.subprocess.run")
+    def test_pinned(self, run):
+        ref = "example.invalid/test@sha256:" + "a" * 64
+        self.build.write_text(f"""include="build-baseline.toml"
+[tasks.tool.source]
+url="{ref}"
+type="docker"
+platform="linux/arm64"
+default=false
+""")
+        self.cli("config", "set", "--build", "demo")
+        self.cli("source", "download")
+        run.assert_not_called()
+        run.return_value.returncode = 0
+        data = {"Os": "linux", "Architecture": "arm64", "RepoDigests": [ref]}
+        run.return_value.stdout = json.dumps([data])
+        self.cli("source", "download", "tool")
+        self.assertEqual(run.call_count, 1)
+        for change in [{"Architecture": "amd64"}, {"RepoDigests": []}]:
+            run.return_value.stdout = json.dumps([data | change])
+            self.cli("source", "download", "tool", code=2)
+            self.assertEqual(run.call_args_list[-2].args[0], ["docker", "pull", "--platform", "linux/arm64", ref])

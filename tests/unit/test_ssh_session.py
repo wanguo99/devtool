@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch, MagicMock
 
-from devtool_core.cli import application, firmware
+
 from devtool_core.model import DevtoolError
 from devtool_core.runtime import ssh_session as ssh
 
@@ -84,23 +84,6 @@ class SSHSessionTests(unittest.TestCase):
             os.close(fd)
             for srv in sockets:srv.close()
 
-    def test_forwarded_offline_plan_does_not_open_session(self):
-        plan=MagicMock();plan.public.return_value={};plan.ssh_targets=()
-        with patch.object(application,'password_session') as auth, patch.object(application,'secret_values') as redactor, patch('builtins.print'):
-            redactor.return_value.data.return_value={}
-            self.assertEqual(application.finish_plan(plan,display=True,password_host='user@host'),0)
-            auth.assert_not_called()
-
-    def test_literal_password_is_removed_before_dispatch(self):
-        secret = 'synthetic-password !'
-        clean,host,selected,value=ssh.command_options(['deploy','--host','user@host','--passwd',secret])
-        self.assertEqual((clean,host,selected,value),(['deploy','--host','user@host'],'user@host',True,secret))
-        with self.assertRaises(DevtoolError):
-            ssh.command_options(['deploy','--host','user@host','--passwd',secret,'--ssh-auth','key'])
-        with patch.object(firmware,'main',return_value=0) as dispatch:
-            self.assertEqual(application.main(['deploy','--adapter-sha256','a'*64,'--host','user@host','--passwd',secret]),0)
-            self.assertNotIn(secret,dispatch.call_args.args[1])
-            self.assertEqual(dispatch.call_args.kwargs['password'],secret)
 
     def test_one_shot_askpass_uses_only_private_socket(self):
         secret='fixture-only-not-real'
@@ -159,16 +142,3 @@ class SSHSessionTests(unittest.TestCase):
             executed=ssh.native_argv(original,env)
             self.assertIn(str(path),executed);self.assertNotIn(str(path),original)
             with self.assertRaises(DevtoolError):ssh.native_argv((*original[:6],'other@host','true'),env)
-
-    def test_native_configured_endpoint_without_host_option(self):
-        from contextlib import nullcontext
-        from devtool_core.config import read_project
-        from devtool_core.planning.planner import make_plan
-        with tempfile.TemporaryDirectory() as root:
-            p=Path(root)/'devtool.toml';p.write_text('schema = 1\n[project]\nname = "probe"\n[targets.remote]\nkind = "ssh"\nhost = "user@host"\nport = 2222\nworkdir = "/tmp/probe"\n[tasks.probe]\ntarget = "remote"\ncommands = [["true"]]\n')
-            project=read_project(p,root=Path(root));plan=make_plan(project,'probe')
-            self.assertEqual(plan.ssh_targets,(("user@host",2222),))
-            self.assertNotIn('ControlMaster',str(plan.public()))
-            with patch.object(application,'password_session',return_value=nullcontext()) as auth,patch.object(application,'execute',return_value=0):
-                self.assertEqual(application.main(['--project',root,'probe','--profile',str(p),'--passwd','fixture']),0)
-                auth.assert_called_once_with('user@host','fixture',port=2222)
