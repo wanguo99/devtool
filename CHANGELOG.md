@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Select a project and device together or separately with `config`. Use `--show` and `--clear` for local selections. Reselect after upgrading.
+
 ## 0.17.2
 
 - Support a per-device Ed25519 SSH host key for managed connections from fresh controller accounts.

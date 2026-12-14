@@ -12,7 +12,6 @@ from .model import DevtoolError, PLACEHOLDER, identifier, strings, text
 
 
 CONFIG = "devtool.toml"
-LOCAL_CONFIG = ".devtool.toml"
 
 
 @dataclass(frozen=True)

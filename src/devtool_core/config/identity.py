@@ -4,23 +4,17 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from pathlib import Path
-import os
-from ..runtime.output import output_root
+from .defaults import PROFILE, snapshot, target
 
 from ..model import DevtoolError, Project, identifier
 from .schema import fields
 from .transfer_history import parse_transfer_history
 from .prefixes import parse_prefixes
-from ..profile import CONFIG, LOCAL_CONFIG, read_document
+from ..profile import CONFIG, read_document
 
 
-def default_config_path(root: Path, *, new=LOCAL_CONFIG) -> Path:
-    """Read new selection first; preserve old choices until explicit migration."""
-    selected = output_root(root) / LOCAL_CONFIG
-    for path in (selected, root / LOCAL_CONFIG, root / '.devtool.json', root / CONFIG):
-        if path.exists() or path.is_symlink():
-            return path
-    return root / new if new == CONFIG else selected
+def default_config_path(root: Path) -> Path:
+    return target(root, snapshot(root, (PROFILE,))[PROFILE]) or root / CONFIG
 
 
 class ConfigNotFound(DevtoolError):
@@ -41,22 +35,15 @@ def project_root(project: str | Path | None = None, cwd: Path | None = None) -> 
         return root
     start = (cwd or Path.cwd()).resolve()
     for directory in (start, *start.parents):
-        candidate = directory / "output" / LOCAL_CONFIG
-        if not (candidate.exists() or candidate.is_symlink()):
-            candidate = next((directory / name for name in (LOCAL_CONFIG, ".devtool.json", CONFIG) if (directory / name).exists() or (directory / name).is_symlink()), candidate)
-        # An explicit default link anchors the workspace even if its target is
-        # missing. Never unexpectedly discover a different parent configuration.
-        if candidate.exists() or candidate.is_symlink():
-            return directory
+        for path in (directory / "output" / PROFILE, directory / CONFIG):
+            if path.is_symlink() or path.exists():
+                return directory
     return start
 
 
 def config_path(root: Path, config: str | Path | None = None) -> Path:
     path = default_config_path(root) if config is None else root / Path(config).expanduser()
     if path.suffix.lower() != ".toml":
-        if config is None and path.name == ".devtool.json":
-            original = os.readlink(path) if path.is_symlink() else str(path)
-            raise DevtoolError(f"legacy JSON selection {path} -> {original}; explicitly select an existing TOML with devtool config FILE")
         raise DevtoolError("configuration must be a TOML file")
     return path
 
@@ -66,7 +53,7 @@ def find_config(project: str | Path | None = None, cwd: Path | None = None,
     root = project_root(project, cwd)
     candidate = config_path(root, config)
     if not candidate.is_file():
-        if config is not None or candidate.is_symlink() or candidate.exists():
+        if config is not None or candidate != root / CONFIG or candidate.is_symlink() or candidate.exists():
             raise DevtoolError(f"no configuration file at {candidate}")
         raise ConfigNotFound("no default configuration selected; run devtool config, devtool init or specify -c")
     return ConfigSelection(root, candidate.resolve())

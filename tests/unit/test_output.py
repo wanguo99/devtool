@@ -29,38 +29,32 @@ class OutputTests(unittest.TestCase):
             code=main(['--project',str(self.root),*args])
         return code,out.getvalue(),err.getvalue()
 
-    def test_selection_migrate_and_read_only_plan(self):
-        old=self.root/'.devtool.toml'; old.symlink_to('configs/base.toml')
-        self.assertEqual(self.call('plan','check')[0],0)
+    def test_retired_links_are_ignored_and_plans_read_only(self):
+        old = self.root/'.devtool.toml'
+        old.symlink_to('configs/base.toml')
+        self.assertNotEqual(self.call('plan', 'check')[0], 0)
         self.assertFalse((self.root/'output').exists())
-        self.assertEqual(self.call('config','--migrate')[0],0)
-        new=self.root/'output/.devtool.toml'; self.assertEqual(new.readlink(),Path('../configs/base.toml'))
+        self.assertEqual(self.call('config','--profile','configs/base.toml')[0],0)
+        new = self.root/'output/.profile.toml'
+        self.assertEqual(new.readlink(),Path('../configs/base.toml'))
         self.assertEqual(old.readlink(),Path('configs/base.toml'))
         self.assertEqual(self.call('-c','configs/other.toml','plan','check')[0],0)
         self.assertEqual(new.resolve(),old.resolve())
 
-    def test_dangling_json_and_explicit_reselection(self):
-        old=self.root/'.devtool.json'; old.symlink_to('missing.json')
-        result=self.call('config','--show'); self.assertNotEqual(result[0],0); self.assertIn('missing.json',result[2])
-        self.assertNotEqual(self.call('config','--migrate')[0],0)
-        self.assertFalse((self.root/'output').exists())
-        self.assertEqual(self.call('config','configs/base.toml')[0],0)
-        self.assertEqual(old.readlink(),Path('missing.json'))
-
     def test_custom_root_and_workspace_collision(self):
         custom=self.base/'disk'; other=self.base/'other'; other.mkdir()
         with patch.dict(os.environ,{'DEVTOOL_OUTPUT_ROOT':str(custom)}):
-            self.assertEqual(self.call('config','configs/base.toml')[0],0)
-            self.assertEqual((custom/'.devtool.toml').resolve(),self.root/'configs/base.toml')
+            self.assertEqual(self.call('config','--profile','configs/base.toml')[0],0)
+            self.assertEqual((custom/'.profile.toml').resolve(),self.root/'configs/base.toml')
             with self.assertRaisesRegex(DevtoolError,'another workspace'):
                 output_root(other)
         self.assertFalse((self.root/'output').exists())
         with patch.dict(os.environ,{'DEVTOOL_OUTPUT_ROOT':str(self.base/'second')}):
-            self.assertEqual(self.call('config','configs/other.toml')[0],0)
-        self.assertEqual((custom/'.devtool.toml').resolve(),self.root/'configs/base.toml')
+            self.assertEqual(self.call('config','--profile','configs/other.toml')[0],0)
+        self.assertEqual((custom/'.profile.toml').resolve(),self.root/'configs/base.toml')
 
     def test_operations_survive_build_cleanup(self):
-        self.assertEqual(self.call('config','configs/base.toml')[0],0)
+        self.assertEqual(self.call('config','--profile','configs/base.toml')[0],0)
         result=self.call('check','--json'); self.assertEqual(result[0],0,result[2])
         row=json.loads(result[1]); logs=Path(row['log_directory']); self.assertTrue(logs.is_dir())
         root=self.root/'output'; self.assertTrue(logs.is_relative_to(root/'build'))

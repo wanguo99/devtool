@@ -8,7 +8,7 @@ Devtool simplifies development and operations by running project-defined command
 
 Use the architecture-appropriate Linux executable. Build it with `./scripts/build-binary.sh` (Docker), or `./devtool build binary` in this source checkout. For offline packaging, set `DEVTOOL_BINARY_BUILDER` to a trusted local SHA-256 image ID. The output is `dist/linux-$(uname -m)/devtool`; see [binary distribution](docs/binary.md). Copy this single file into any project. The executable contains its Python runtime; configured external commands still require their project tools.
 
-For source development the repository launcher requires Python 3.11+; no runtime third-party Python dependencies are needed. The executable discovers a local `output/.devtool.toml` selection or legacy `.devtool.toml` / `devtool.toml` in the current directory or an ancestor (hidden selection takes precedence). `--project DIR` selects the project root, and `-c FILE` / `--config FILE` selects a TOML file relative to that root (or an absolute file). Project configuration uses TOML.
+For source development the repository launcher requires Python 3.11+; no runtime third-party Python dependencies are needed. The executable discovers a local `output/.profile.toml` selection or `devtool.toml` in the current directory or an ancestor (hidden selection takes precedence). `--project DIR` selects the project root, and `-c FILE` / `--config FILE` selects a TOML file relative to that root (or an absolute file). Project configuration uses TOML.
 
 ## 2. Integrate Devtool into a project
 
@@ -47,9 +47,7 @@ By default local selection, state and temporary work live under `output/`.
 selects an independent output root; use separate roots for different users and
 checkouts. For discovery with a custom root specify `--project DIR`. Devtool
 validates the owner and workspace marker, never follows output symlinks, and
-never overwrites a regular configuration file. `config --migrate` explicitly
-copies a valid old TOML selection while preserving the old link. A legacy JSON
-link requires explicit selection of an existing TOML. Planning is read-only.
+never overwrites a regular configuration file. Planning is read-only.
 Commands receive `DEVTOOL_OUTPUT_ROOT`, `DEVTOOL_BUILD_ROOT`,
 `DEVTOOL_TARGET_ROOT`, `DEVTOOL_IMAGE_ROOT`, `DEVTOOL_STATE_ROOT`; local
 scratch `TMPDIR` is under `output/build/cache/tmp`. Engine records are stored
@@ -65,7 +63,7 @@ One source checkout can support several product features or target variants. Kee
 ```text
 project/
   devtool
-  output/.devtool.toml -> ../configs/config-a.toml   # local selection, ignored by Git
+  output/.profile.toml -> ../configs/config-a.toml   # local selection, ignored by Git
   configs/config-a.toml
   configs/config-b.toml
   scripts/
@@ -76,12 +74,13 @@ project/
 ./devtool build                         # default file or symlink
 ./devtool -c configs/config-b.toml download
 ./devtool -c configs/config-b.toml build
-./devtool config configs/config-b.toml  # validate and switch the default
-./devtool config                         # choose a configuration by number in a terminal
-./devtool config --show                  # print the selected file
+./devtool config --profile configs/config-b.toml  # save one validated profile
+./devtool config --profile                       # select a profile by number
+./devtool config --show                          # check both selections
+./devtool config --clear                         # remove both local links
 ```
 
-Without a filename, a terminal displays numbered, validated TOML configurations from the project root and nested `configs/` directories, marks the current choice, and accepts 0 or an empty entry to cancel. Non-interactive calls print the current selection; `--menu` explicitly enables selection from redirected input. New default selections use `.devtool.toml` (ignore it in Git); existing legacy defaults remain compatible. `config FILE` validates the file without executing its tasks, then atomically switches the default symlink. It does not overwrite a different regular `devtool.toml`; move that file to a named configuration first if adopting profiles. `-c FILE` only affects the current invocation and does not change the default. Each configuration specifies its own commands, including ordinary script arguments such as a target platform. The engine does not interpret project features. The symlink's location or explicit `--project DIR` determines the project root, not the configuration's physical parent directory. Source paths, default command directories, providers and transfer-history paths remain relative to the project root. Local commands receive `DEVTOOL_CONFIG` (selected absolute JSON path) and `DEVTOOL_PROJECT_ROOT`; plans and operation records identify the selected file. Use the same project name for configurations sharing mutable resources and the same checkout. If different source branches must coexist, configure different source paths rather than automatically switching an existing checkout.
+For managed projects, run `./devtool config` to select a profile followed by a compatible device from `configs/device/`. Use `config --device` to change only the device. Supply file paths for automation. Enter keeps a marked choice, and 0 or q cancels the entire change. See the [configuration reference](docs/configuration.md) for details.
 
 Profiles can [reuse command arguments](docs/configuration.md#reusing-command-arguments) with `[command_parts]`. Devtool flags unused names in the selected file before it runs a command. A shared base can define parts for different variants.
 

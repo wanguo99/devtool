@@ -39,7 +39,8 @@ class CleanupTaskContract(unittest.TestCase):
                 "transfer_history": {"enabled": True, "path": ".cache/transfers.jsonl"},
             }
             (self.profiles / (name + ".toml")).write_bytes(encode_document(config))
-        (self.root / ".devtool.toml").symlink_to("configs/alpha.toml")
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(main(["--project", str(self.root), "config", "--profile", "configs/alpha.toml"]), 0)
 
     def call(self, *args):
         out, err = io.StringIO(), io.StringIO()
@@ -64,7 +65,7 @@ class CleanupTaskContract(unittest.TestCase):
                         self.assertTrue(remote[1].startswith("/srv/devtool-workdir/"))
                         self.assertEqual(remote[remote.index("echo"):], ["echo", profile, task, *flags])
                         self.assertNotIn("prepare-remote", step["argv"])
-        self.assertEqual((self.root / ".devtool.toml").readlink(), Path("configs/alpha.toml"))
+        self.assertEqual((self.root / "output/.profile.toml").readlink(), Path("../configs/alpha.toml"))
         self.assertFalse(self.state.exists())
         self.assertFalse((self.root / ".cache").exists())
 

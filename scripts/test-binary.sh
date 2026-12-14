@@ -373,20 +373,20 @@ docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp -e DEVTOO
     test "$(cat profile-demo/selected)" = a
     ./devtool --project profile-demo -c configs/b.toml test
     test "$(cat profile-demo/selected)" = b
-    ./devtool --project profile-demo config configs/b.toml
-    test "$(readlink profile-demo/output/.devtool.toml)" = ../configs/b.toml
+    ./devtool --project profile-demo config --profile configs/b.toml
+    test "$(readlink profile-demo/output/.profile.toml)" = ../configs/b.toml
     ./devtool --project profile-demo -c configs/a.toml test
     test "$(cat profile-demo/selected)" = a
-    test "$(readlink profile-demo/output/.devtool.toml)" = ../configs/b.toml
+    test "$(readlink profile-demo/output/.profile.toml)" = ../configs/b.toml
     ./devtool --project profile-demo test
     test "$(cat profile-demo/selected)" = b
     test ! -e profile-demo/configs/selected
-    printf "2\n" | ./devtool --project local-profile-demo config --menu
-    test "$(readlink local-profile-demo/output/.devtool.toml)" = ../configs/b.toml
+    ./devtool --project local-profile-demo config --profile configs/b.toml
+    test "$(readlink local-profile-demo/output/.profile.toml)" = ../configs/b.toml
     test ! -e local-profile-demo/devtool.toml
     ./devtool --project local-profile-demo config --show
-    printf "0\n" | ./devtool --project local-profile-demo config --menu
-    test "$(readlink local-profile-demo/output/.devtool.toml)" = ../configs/b.toml
+    if ./devtool --project local-profile-demo config </dev/null; then exit 1; fi
+    test "$(readlink local-profile-demo/output/.profile.toml)" = ../configs/b.toml
     ./devtool --project local-profile-demo test
     test "$(cat local-profile-demo/selected)" = b
     echo "No-Python executable, remote preparation, module tasks, script argument forwarding, transfer history, nested frozen invocations and internal helpers: PASS"

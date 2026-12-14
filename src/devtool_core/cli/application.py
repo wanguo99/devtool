@@ -8,8 +8,7 @@ from pathlib import Path
 import sys
 
 from ..config import CONFIG, ConfigNotFound, find_config, read_project, read_identity, project_name, project_root, config_path
-from ..config.selection import select_default, select_interactive
-from ..config.identity import default_config_path
+from ..config.selection import configure
 from ..model import DevtoolError, Project, Plan, Step, identifier, ID
 from ..planning.planner import action_task, make_plan
 from ..execution.runner import execute
@@ -25,7 +24,7 @@ def init_project(path: str | None, name: str | None, config: str | None = None):
     if not directory.is_dir():
         raise DevtoolError("init requires an existing directory")
     name = identifier(name or project_name(directory), "project name (use --name to override)")
-    destination = default_config_path(directory, new=CONFIG) if config is None else config_path(directory, config)
+    destination = directory / CONFIG if config is None else config_path(directory, config)
     destination.parent.mkdir(parents=True, exist_ok=True)
     content = (f'schema = 1\n\n[project]\nname = "{name}"\n\n'
                '[commands]\ntest = ["python3", "-c", "print(\'devtool ready\')"]\n')
@@ -182,28 +181,9 @@ def main(argv=None):
         if auth_selected and action in ("config", "init", "list", "validate", "history", "show", "exec"):
             raise DevtoolError("SSH authentication options require a native SSH task or cooperating remote adapter")
         if args.command == "config":
-            if args.file:
-                if args.menu or args.show or args.migrate:
-                    raise DevtoolError("config FILE cannot be combined with --menu or --show")
-                if args.config is not None:
-                    raise DevtoolError("choose either -c for a temporary selection or config FILE for the default")
-                selection = select_default(args.project, args.file, allow_providers=args.allow_providers)
-            elif args.migrate:
-                if args.config is not None:
-                    raise DevtoolError("config --migrate cannot be combined with -c")
-                old = find_config(args.project)
-                selection = select_default(old.root, old.path, allow_providers=args.allow_providers)
-            elif args.menu or (not args.show and args.config is None and sys.stdin.isatty()):
-                if args.config is not None:
-                    raise DevtoolError("config --menu cannot be combined with -c")
-                selection = select_interactive(args.project, allow_providers=args.allow_providers)
-                if selection is None:
-                    print("Configuration unchanged.")
-                    return 0
-            else:
-                selection = find_config(args.project, config=args.config)
-            print(selection.path)
-            return 0
+            if args.config is not None:
+                raise DevtoolError("use config --profile FILE to save a profile")
+            return configure(args)
         if args.command == "init":
             init_project(args.project, args.name, args.config)
             return 0

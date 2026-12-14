@@ -115,33 +115,36 @@ class Commands(unittest.TestCase):
             self.assertEqual(json.loads(out.getvalue())["root"], str(self.root))
 
     def test_config_command_selects_default_and_preserves_temporary_override(self):
-        self.config = self.root / "output/.devtool.toml"
+        self.config = self.root / "output/.profile.toml"
         profiles = self.root / "configs"
         profiles.mkdir()
         first, second = profiles / "a.toml", profiles / "b.toml"
         for path, name in ((first, "a"), (second, "b")):
             path.write_bytes(encode_document({"commands": {"test": ["echo", name]}}))
-        self.assertEqual(self.call("config", "configs/a.toml")[0], 0)
+        self.assertEqual(self.call("config", "--profile", "configs/a.toml")[0], 0)
         self.assertTrue(self.config.is_symlink())
         self.assertFalse((self.root/"devtool.toml").exists())
         self.assertEqual(self.config.readlink(), Path("../configs/a.toml"))
-        self.assertEqual(self.call("config")[1].strip(), str(first))
-        self.assertEqual(self.call("-c", "configs/b.toml", "config")[1].strip(), str(second))
+        self.assertIn("Profile: configs/a.toml", self.call("config", "--show")[1])
+        self.assertIn(str(second), self.call("-c", "configs/b.toml", "validate")[1])
         self.assertEqual(self.config.resolve(), first)
-        self.assertEqual(self.call("config", "configs/b.toml")[0], 0)
+        self.assertEqual(self.call("config", "--profile", "configs/b.toml")[0], 0)
         self.assertEqual(self.config.readlink(), Path("../configs/b.toml"))
         code, out, err = self.call("plan", "test")
         self.assertEqual(code, 0, err)
         self.assertEqual(json.loads(out)["steps"][0]["argv"], ["echo", "b"])
         invalid = profiles / "invalid.toml"
         invalid.write_text('{"commands":{"test":[]}}')
-        self.assertNotEqual(self.call("config", "configs/invalid.toml")[0], 0)
-        self.assertNotEqual(self.call("config", "configs/missing.toml")[0], 0)
-        self.assertNotEqual(self.call("-c", "configs/a.toml", "config", "configs/b.toml")[0], 0)
+        self.assertNotEqual(self.call("config", "--profile", "configs/invalid.toml")[0], 0)
+        self.assertNotEqual(self.call("config", "--profile", "configs/missing.toml")[0], 0)
+        self.assertNotEqual(self.call("-c", "configs/a.toml", "config", "--profile", "configs/b.toml")[0], 0)
         self.assertEqual(self.config.resolve(), second)
         self.assertFalse((self.base / "state").exists())
 
     def test_numbered_menu_hidden_default_and_cancel(self):
+        class Terminal(io.StringIO):
+            def isatty(self):
+                return True
         directory = self.root / "configs"
         (directory/"nested").mkdir(parents=True)
         first, second = directory/"a.toml", directory/"nested/b.toml"
@@ -152,9 +155,9 @@ class Commands(unittest.TestCase):
         (self.root/"source").mkdir()
         (self.root/"source/ignored.toml").write_text(first.read_text())
         (directory/"links").symlink_to(self.root/"source",target_is_directory=True)
-        hidden = self.root/"output/.devtool.toml"
-        with patch("sys.stdin",io.StringIO("90\nwrong\n2\n")):
-            code,out,err=self.call("config","--menu")
+        hidden = self.root/"output/.profile.toml"
+        with patch("sys.stdin",Terminal("90\nwrong\n2\n")):
+            code,out,err=self.call("config","--profile")
         self.assertEqual(code,0,err)
         self.assertIn("1. configs/a.toml",out)
         self.assertIn("2. configs/nested/b.toml",out)
@@ -163,28 +166,28 @@ class Commands(unittest.TestCase):
         self.assertIn("Invalid selection",out)
         self.assertEqual(hidden.resolve(),second)
         for answer in ("0\n","\n",""):
-            with patch("sys.stdin",io.StringIO(answer)):
-                self.assertEqual(self.call("config","--menu")[0],0)
+            with patch("sys.stdin",Terminal(answer)):
+                self.assertEqual(self.call("config","--profile")[0],0)
             self.assertEqual(hidden.resolve(),second)
         stdin=io.StringIO("1\n")
         with patch.object(stdin,"isatty",return_value=True),patch("sys.stdin",stdin):
-            self.assertEqual(self.call("config")[0],0)
+            self.assertEqual(self.call("config","--profile")[0],0)
         self.assertEqual(hidden.resolve(),first)
         with patch("pathlib.Path.cwd",return_value=directory/"nested"):
-            self.assertEqual(self.call("config","--show")[1].strip(),str(first))
+            self.assertIn("configs/a.toml",self.call("config","--show")[1])
         self.assertFalse(self.config.exists())
 
     def test_hidden_selection_precedes_legacy_and_dangling_does_not_fallback(self):
         self.load({"commands":{"test":["echo","legacy"]}})
         alternate=self.root/"alternate.toml"
         alternate.write_bytes(encode_document({"commands":{"test":["echo","hidden"]}}))
-        hidden=self.root/".devtool.toml";hidden.symlink_to(alternate.name)
-        self.assertEqual(self.call("config","--show")[1].strip(),str(alternate))
+        self.assertEqual(self.call("config", "--profile", alternate.name)[0], 0)
+        self.assertIn("alternate.toml", self.call("config", "--show")[1])
         alternate.unlink()
-        self.assertNotEqual(self.call("config","--show")[0],0)
-        with patch("sys.stdin",io.StringIO("1\n")):
-            self.assertEqual(self.call("config","--menu")[0],0)
-        self.assertEqual((self.root/"output/.devtool.toml").resolve(),self.config)
+        self.assertNotEqual(self.call("config", "--show")[0], 0)
+        self.assertNotEqual(self.call("validate")[0], 0)
+        self.assertEqual(self.call("config", "--profile", "devtool.toml")[0], 0)
+        self.assertEqual((self.root/"output/.profile.toml").resolve(),self.config)
         self.assertFalse(self.config.is_symlink())
 
     def test_config_never_overwrites_regular_configuration(self):
@@ -192,12 +195,12 @@ class Commands(unittest.TestCase):
         original = self.config.read_bytes()
         alternate = self.root / "alternate.toml"
         alternate.write_bytes(encode_document({"commands": {"test": ["false"]}}))
-        code, _, error = self.call("config", "alternate.toml")
+        code, _, error = self.call("config", "--profile", "alternate.toml")
         self.assertEqual(code, 0, error)
-        self.assertEqual((self.root/"output/.devtool.toml").resolve(), alternate)
+        self.assertEqual((self.root/"output/.profile.toml").resolve(), alternate)
         self.assertEqual(self.config.read_bytes(), original)
         self.assertFalse(self.config.is_symlink())
-        self.assertEqual(self.call("config", "devtool.toml")[0], 0)
+        self.assertEqual(self.call("config", "--profile", "devtool.toml")[0], 0)
 
     def test_removed_backend_is_rejected(self):
         with self.assertRaisesRegex(DevtoolError, "backend"):

@@ -82,12 +82,15 @@ def parser(extra_actions=(), options=(), *, remote=False):
     root.add_argument("--version", action="version", version=__version__)
     project_arguments(root)
     sub = root.add_subparsers(dest="command", required=True)
-    selection = sub.add_parser("config", help="show or select the default project configuration")
-    selection.add_argument("file", nargs="?", help="TOML file to use as default (omit for interactive selection in a terminal)")
+    selection = sub.add_parser("config", allow_abbrev=False,
+                               help="choose a default profile and device",
+                               description="Select both interactively, or specify only the choices to change.")
+    for flag in ("profile", "device"):
+        selection.add_argument("--" + flag, nargs="?", const=True, action="append", metavar="FILE",
+                               help=f"set {flag} or open its menu if FILE is omitted")
     mode = selection.add_mutually_exclusive_group()
-    mode.add_argument("--migrate", action="store_true", help="explicitly copy a valid legacy TOML choice into output without removing old link")
-    mode.add_argument("--show", action="store_true", help="print the current configuration without selecting")
-    mode.add_argument("--menu", action="store_true", help="show numbered selection even with redirected input")
+    mode.add_argument("--show", action="store_true", help="show and validate current choices")
+    mode.add_argument("--clear", action="store_true", help="forget both choices without deleting inputs")
     action_parsers(sub, extra_actions,options)
     plan = sub.add_parser("plan", help="print a read-only execution plan")
     action_parsers(plan.add_subparsers(dest="planned", required=True), extra_actions,options)

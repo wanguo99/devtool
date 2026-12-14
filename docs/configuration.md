@@ -1,8 +1,14 @@
 # Configuration reference
 
-Devtool discovers the project root using a local `.devtool.toml` selection or legacy `devtool.toml` in the current directory or an ancestor, or an explicit `--project DIR`. The default file can be a symlink. Use `-c FILE` / `--config FILE` to select a different TOML file; a relative filename is interpreted relative to the project root. If there is no default file and no explicit project root, the current directory is the root for an explicit config. A missing explicit configuration is an error. Relative task paths, source paths, artifacts, providers and transfer history use the project root, independent of the selected file location. Local commands receive engine-owned `DEVTOOL_CONFIG` and `DEVTOOL_PROJECT_ROOT` environment variables. Use the selected file to declare literal business arguments, not a special engine platform mode.
+Devtool discovers the project root using an `output/.profile.toml` selection or `devtool.toml` in the current directory or an ancestor, or an explicit `--project DIR`. The default file can be a symlink. Use `-c FILE` / `--config FILE` to select a different TOML file; a relative filename is interpreted relative to the project root. If there is no default file and no explicit project root, the current directory is the root for an explicit config. A missing explicit configuration is an error. Relative task paths, source paths, artifacts, providers and transfer history use the project root, independent of the selected file location. Local commands receive engine-owned `DEVTOOL_CONFIG` and `DEVTOOL_PROJECT_ROOT` environment variables. Use the selected file to declare literal business arguments, not a special engine platform mode.
 
-Use `devtool config` in a terminal for a numbered menu of valid project-root TOML and nested `configs/` files; the current selection is marked and 0 cancels. Non-interactive use or `config --show` prints the selected path. `config --menu` explicitly enables numbered input from a pipe. New selections use a local hidden `.devtool.toml` symlink; existing `devtool.toml` defaults are compatible and a hidden selection takes precedence. `devtool config configs/variant.toml` validates the selected TOML and atomically updates the default selection symlink. Existing regular configuration files are not overwritten; move them to a named file before switching. An invalid or missing selection leaves the current default unchanged. `-c FILE` is a temporary override and cannot be combined with `config FILE`.
+### Local selections
+
+Run `devtool config` to choose a profile and then a compatible device. Use `config --profile` or `config --device` to choose only one. Profile discovery includes project-root TOML files and nested `configs/` files except `configs/device/`, which supplies device choices. Set `DEVTOOL_CONFIG_DIRS` to a colon-separated list of subdirectories to restrict profile discovery. Enter keeps a marked choice, 0 or q cancels both steps. Menus require a terminal.
+
+For automation, pass paths to either or both flags, e.g. `devtool config --profile configs/demo.toml --device configs/device/local.toml`. A single change keeps the other choice. Binding is checked offline before saving a pair. A build-only project can use `config --profile FILE` alone.
+
+Devtool stores relative links in `output/.profile.toml` and `output/.device.toml`. Use `config --show` to display and check paths or `config --clear` to forget both. Changes are serialized under the output lock. A stale writer must retry. An interrupted transaction blocks reads until cleared. Regular files are never removed. Reselect after upgrading from earlier releases. Previous selection files are ignored.
 
 Copy [the reusable configuration template](../templates/devtool.toml) into a new project as `devtool.toml`. The template contains a minimal `commands` object with a harmless doctor command. Add optional TOML tables and fields only as needed; see the [complete example](../examples/complete/devtool.toml). At least one task is required; an empty object does not implicitly select any project action. TOML is the project configuration format. Duplicate keys, date/time values and non-finite numbers are rejected. Run `devtool validate` and `devtool plan` for the intended action before executing it.
 
@@ -398,7 +404,7 @@ Projects can define native CLI option names via `[options]`, computed defaults v
 
 ### Output location
 
-`DEVTOOL_OUTPUT_ROOT` defaults to `output` relative to the project. It may name a dedicated absolute directory. `config --migrate` preserves a valid legacy TOML link and writes the new selection. Explicit `-c` never modifies selection. Default transfer history is `output/state/transfer-history.jsonl` (an explicit `path` remains unchanged).
+`DEVTOOL_OUTPUT_ROOT` defaults to `output` relative to the project. It may name a dedicated absolute directory. Explicit `-c` never modifies selection. Default transfer history is `output/state/transfer-history.jsonl` (an explicit `path` remains unchanged).
 
 ## Managed device inputs
 
