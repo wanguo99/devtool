@@ -2,9 +2,12 @@
 from dataclasses import dataclass, field
 import re
 
-from ..config.device import decode, ACTIONS
 from ..model import DevtoolError
 from ..runtime.compose import compose
+
+
+ACTIVATION = {"install", "update", "start"}
+ACTIONS = ACTIVATION | {"stop", "clean", "status", "logs"}
 
 
 def order(rows):
@@ -35,6 +38,7 @@ class Deployment:
     document: dict
     checks: dict
     files: dict = field(repr=False)
+    private_values: set = field(repr=False)
 
     def render(self, identities):
         return compose(self.settings, self.device, self.services, self.files, identities)[0]
@@ -48,8 +52,9 @@ class Deployment:
         return result
 
 
-def plan(data, action, task=None):
-    device, settings, modules, files = decode(data)
+def plan(decoded, action, task=None):
+    device, settings, modules, files, private_values = decoded
+    modules = modules.copy()
     if action not in ACTIONS or task is not None and task not in modules:
         raise DevtoolError("unknown deployment action or module")
     group = modules.pop("all")["dependencies"]
@@ -72,4 +77,4 @@ def plan(data, action, task=None):
         selected.reverse()
         services = dict(reversed(services.items()))
     document, checks, private = compose(settings, device, services, files)
-    return Deployment(device, settings, selected, services, document, checks, private)
+    return Deployment(device, settings, selected, services, document, checks, private, private_values)

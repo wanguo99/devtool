@@ -1,10 +1,10 @@
 """Deployment command boundary. A dry run describes scope, never grants activation."""
 import json
 
-from ..config.device import ACTIVATION
+from ..config.device import decode
 from ..delivery.managed_target import operate, transport
 from ..model import DevtoolError
-from ..planning.device import plan
+from ..planning.device import ACTIVATION, plan
 
 
 def authorize(action, required, grants, *, test_only=None, offline_only=None, allow_test_only=False):
@@ -18,7 +18,7 @@ def authorize(action, required, grants, *, test_only=None, offline_only=None, al
 
 
 def run_deploy(args, config, image_root):
-    deployment = plan(config.data, args.action, args.task)
+    deployment = plan(decode(config.data), args.action, args.task)
     required = deployment.settings.get("required", {}).get(args.action, [])
     if args.dry_run:
         services = deployment.document["services"]
