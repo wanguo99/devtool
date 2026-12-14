@@ -6,7 +6,6 @@ import re
 from ..model import NAME, SENSITIVE, DevtoolError
 
 PATH = r"device(?:\.[A-Za-z_][A-Za-z0-9_-]*(?:\[[0-9]{1,5}\])*)+"
-PRIVATE_ID = re.compile(r"(?:^|[.])(?:sim|imsi|iccid|msisdn|subscriber|initial_sqn)(?:[.\[]|$)", re.I)
 RESERVED = {"host", "host_key", "port", "password"}
 
 
@@ -56,7 +55,7 @@ def bindings(data):
         if not NAME.fullmatch(name) or SENSITIVE.search(name) or not isinstance(ref, str):
             raise DevtoolError("invalid public binding")
         path, suffix, offset = ref.partition("@")
-        if SENSITIVE.search(path) or PRIVATE_ID.search(path) or any(path == p or path.startswith((p + ".", p + "[")) for p in private):
+        if SENSITIVE.search(path) or any(path == p or path.startswith((p + ".", p + "[")) for p in private):
             raise DevtoolError("private field cannot be published")
         value = deployment["runtime_profile"] if path == "deployment.runtime_profile" else field(data, path)
         if type(value) not in (str, int, bool) or any(c in str(value) for c in ("\0", "\r", "\n", "$", "{{")):
@@ -80,7 +79,7 @@ def private_values(device, declarations):
     def leaves(value, private=False):
         if isinstance(value, dict):
             for key, item in value.items():
-                yield from leaves(item, private or SENSITIVE.search(key) or PRIVATE_ID.search(key)
+                yield from leaves(item, private or SENSITIVE.search(key)
                                   or key in {"host", "host_key"})
         elif isinstance(value, list):
             for item in value:
