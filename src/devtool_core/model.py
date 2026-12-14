@@ -250,7 +250,9 @@ class Plan:
                 "on_failure": {task: [step.public() for step in steps] for task,steps in self.recovery_steps.items()},
                 "cleanup": {task: [step.public() for step in steps] for task,steps in self.cleanup_steps.items()}}
         if self.components:
-            value["component_plan"] = {k: self.components[k] for k in ("components", "auxiliary", "profile_sha256")}
+            value["component_plan"] = {k: self.components[k] for k in
+                                       ("components", "auxiliary", "profile_sha256", "sources", "firmware", "deployment", "slots", "partial", "image_only")
+                                       if k in self.components}
         if self.transfer_history.enabled:
             value["transfer_history"] = self.transfer_history.public()
         if self.config is not None:

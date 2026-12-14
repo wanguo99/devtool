@@ -44,10 +44,15 @@ def verify(args, root, project, verification):
         candidate = select(project, build_id=args.build_id, verification=verification)
         args.expected_root = candidate["manifest_sha256"]
         image = output_root(root) / "image" / candidate["release_id"]
+        if candidate.get("scope") == "partial" and not (args.existing or args.existing_root):
+            args.existing = candidate["parent"]["path"]
+            args.existing_root = candidate["parent"]["manifest_sha256"]
     purpose = {"deploy": "install", "update": "update"}.get(args.operation, "inspect")
     existing = root / args.existing if args.existing else None
     doc = firmware.verify(image, expected_root=args.expected_root, purpose=purpose,
                           existing=existing, existing_root=args.existing_root, verification=verification)
+    if doc["scope"] == "partial" and (args.operation != "update" or set(doc["images"]) != {args.action}):
+        raise DevtoolError("partial firmware requires update " + " ".join(sorted(doc["images"])))
     return doc, image
 
 

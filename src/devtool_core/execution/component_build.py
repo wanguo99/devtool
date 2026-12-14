@@ -116,6 +116,19 @@ def run_builder(job, work, component, build, export, argv, revision):
     return builder["Id"]
 
 
+def compile_identity(component, work, sources):
+    """Only explicitly declared runtime inputs may differ when repackaging."""
+    primary = component["primary"]
+    if not component["runtime_only"]:
+        return digest(sources)
+    excluded = tuple(component["runtime_only"])
+    tree = work / "inputs" / primary / "tree"
+    entries = inventory(tree)
+    files = {name: value for name, value in entries.items() if value["type"] != "directory"
+             and not any(name == path or name.startswith(path + "/") for path in excluded)}
+    return digest({**sources, primary: dict(files=files, gitlinks=sources[primary]["gitlinks"])})
+
+
 def build_component(job, work, output, slot, argv):
     component = job["components"][slot]
     build = secure_child(output / component["build_dir"])
@@ -136,7 +149,8 @@ def build_component(job, work, output, slot, argv):
             elif row["type"] == "link":
                 require((result / name).exists(), "dangling component link")
         record = dict(component=component["task"], build_id=job["build_id"], slot=slot,
-                      target_sha256=digest(entries), sources=sources, test_only=component["test_only"],
+                      target_sha256=digest(entries), compile_sha256=compile_identity(component, work, sources),
+                      sources=sources, test_only=component["test_only"],
                       artifact_profile=job["profile"], compiler_image=builder, base_image=component["base_image"],
                       architecture=job["firmware"]["architecture"], platform=job["firmware"]["platform"],
                       argv=list(argv), profile_sha256=job["profile_sha256"])
@@ -180,7 +194,13 @@ def image(job, work, target, slot, expected_layer):
     component = job["components"][slot]
     row = read_target(target, component, job, slot)
     src = component["primary"]
-    source = inputs(job, work, [src])[src]
+    frozen = inputs(job, work, component["inputs"])
+    source = frozen[src]
+    if job.get("image_only"):
+        require(row["profile_sha256"] == job["profile_sha256"]
+                and row["compiler_image"] == inspect(component["builder_image"])["Id"]
+                and row.get("compile_sha256") == compile_identity(component, work, frozen),
+                "target build inputs differ; run build")
     require(row["artifact_profile"] == job["profile"], "target artifact profile differs")
     tree = work / "inputs" / src / "tree"
     tag = "devtool-local:" + uuid.uuid4().hex
@@ -197,5 +217,7 @@ def image(job, work, target, slot, expected_layer):
     except BaseException:
         subprocess.run(["docker", "image", "rm", tag], env=env, capture_output=True)
         raise
+    if row["sources"] != frozen:
+        row.update(build_sources=row["sources"], sources=frozen)
     row.update(runtime_layer_sha256=expected_layer, image_source_sha256=source["sha256"])
     return tag, row

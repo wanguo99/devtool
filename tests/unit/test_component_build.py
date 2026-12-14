@@ -1,4 +1,5 @@
 """Generic component project, fixed inputs and invocation isolation."""
+import json
 import os
 import subprocess
 import tempfile
@@ -11,6 +12,7 @@ from devtool_core.execution import components
 from devtool_core.execution.component_build import layer_digest, read_target
 from devtool_core.execution.source_lock import restore
 from devtool_core.model import DevtoolError
+from devtool_core.planning.components import build_plan
 from devtool_core.planning.planner import make_plan
 from devtool_core.runtime.output import prepare_output
 from devtool_core.artifacts.snapshot import observe
@@ -38,6 +40,60 @@ class ComponentBuild(unittest.TestCase):
 
     def plan(self, build_id="release-a", target="build.web"):
         return make_plan(read_project(self.config, root=self.root), target, {"build_id": build_id})
+
+    def test_automatic_target_and_parent_approval(self):
+        output = prepare_output(self.root)
+        self.config.write_text(EXAMPLE.replace("[tasks.web.image]", '[tasks.web.image]\nruntime_only = ["packaging"]'))
+        (self.src / "Makefile").write_text("build:")
+        (self.src / "packaging").mkdir()
+        script = self.src / "packaging/start"
+        script.write_text("one")
+        project = read_project(self.config, root=self.root)
+
+        def start(name, image_only):
+            plan = build_plan(project, "server", {"build_id": name}, image_only=image_only)
+            work = self.root / name / "work"
+            work.mkdir(parents=True)
+            components.begin(output, plan.components, work)
+            return plan.components, work
+
+        def compile(job, work, component, build, export, argv, revision):
+            (export / "result").mkdir()
+            (export / "result/file").write_text("binary")
+            return component["builder_image"]
+
+        job, work = start("a", False)
+        with self.assertRaisesRegex(DevtoolError, "full build"):
+            components.previous(job, output)
+        with patch("devtool_core.execution.component_build.run_builder", compile):
+            components.execute(job, "build.web", ("make", "build"), work)
+        receipt = output / "state/firmware/a/attempt.json"
+        receipt.write_text(json.dumps(dict(json.loads(receipt.read_text()), state="SEALED", scope="complete")))
+        script.write_text("two")
+        job, work = start("b", True)
+        self.assertEqual(components.previous(job, output)["release_id"], "a")
+        target = components.target_path(job, output, "server")
+        self.assertEqual(target, output / "target/a/server")
+        fields = job["components"]["server"]
+        builder = dict(Id=fields["builder_image"], Architecture="amd64")
+        with patch("devtool_core.execution.component_build.inspect", return_value=builder):
+            components.inputs(job, work, ["web"])
+            with patch("subprocess.run"):
+                _, record = components.image(job, work, target, "server", layer_digest(work / "inputs/web/tree", fields["image_inputs"]))
+            self.assertNotEqual(record["sources"], record["build_sources"])
+            (self.src / "main").write_text("v2")
+            job, work = start("c", True)
+            with self.assertRaisesRegex(DevtoolError, "build inputs differ"):
+                components.image(job, work, target, "server", "")
+        path = target / ".devtool-target.json"
+        path.write_text(json.dumps(dict(json.loads(path.read_text()), slot="other")))
+        with self.assertRaisesRegex(DevtoolError, "receipt differs"):
+            components.target_path(job, output, "server")
+        failed, work = start("d", False)
+        components.fail(output, failed, work.parent)
+        job, _ = start("e", True)
+        with self.assertRaisesRegex(DevtoolError, "incomplete"):
+            components.target_path(job, output, "server")
 
     def test_public_plan_uses_project_command(self):
         p = self.plan(target="build.all")

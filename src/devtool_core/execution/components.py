@@ -55,10 +55,46 @@ def pairs(items):
     return values
 
 
+def previous(job, output, slot=None):
+    """Use only earlier receipts of this build profile. Never skip a failed target batch."""
+    directory = output / "state"
+    started = checked(directory / "firmware" / job["build_id"] / "attempt.json")["started_at_ns"]
+    records = []
+    for path in directory.glob("targets/*/batch.json" if slot else "firmware/*/attempt.json"):
+        row = checked(path)
+        if (row["profile_sha256"] != job["profile_sha256"] or row.get("artifact_profile") != job["profile"]
+                or row["started_at_ns"] >= started):
+            continue
+        require(key(row["release_id"]) == path.parent.name, "receipt identity differs")
+        if slot:
+            if slot in row["slots"]:
+                records.append(row)
+        elif row["state"] == "SEALED" and row["scope"] == "complete":
+            records.append(row)
+    require(records, "no matching target or complete parent; run a full build first")
+    records.sort(key=lambda r: r["started_at_ns"], reverse=True)
+    require(len(records) == 1 or records[0]["started_at_ns"] != records[1]["started_at_ns"],
+            "ambiguous build receipts; run a full build")
+    return records[0]
+
+
+def target_path(job, output, slot):
+    path = Path(job["components"][slot]["output_dir"])
+    if not job.get("image_only"):
+        return output / path
+    batch = previous(job, output, slot)
+    require(batch["state"] == "COMPLETE", "latest target batch incomplete; run build")
+    target = output.joinpath("target", batch["release_id"], *path.parts[2:])
+    row = checked(target / ".devtool-target.json")
+    require(row["build_id"] == batch["release_id"] and digest(row) == batch["targets"][slot],
+            "target receipt differs from build batch")
+    return target
+
+
 def package(job, work, output, explicit, argv):
     build_id = job["build_id"]
     fw = job["firmware"]
-    args = argparse.ArgumentParser(prog="reimage", allow_abbrev=False)
+    args = argparse.ArgumentParser(prog="build --image-only", allow_abbrev=False)
     for name in ("target", "reuse", "reuse-root"):
         args.add_argument("--" + name, action="append", default=[])
     args.add_argument("--retain-from", type=Path)
@@ -70,7 +106,12 @@ def package(job, work, output, explicit, argv):
     require(not targets.keys() & reuse.keys(), "duplicate image slot")
     require(not explicit or targets or reuse, "explicit target or sealed input required")
     if not explicit:
-        targets = {k: str(output / v["output_dir"]) for k, v in job["components"].items()}
+        targets = {k: target_path(job, output, k) for k in job.get("slots", job["components"])}
+        if job.get("partial"):
+            parent = previous(job, output)
+            args.retain_from = output / "image" / parent["release_id"]
+            args.retain_root = parent["manifest_sha256"]
+    require(bool(args.retain_root) == bool(args.retain_from), "parent and root must be supplied together")
     require(targets.keys() <= job["components"].keys(), "unknown target key")
     refs = {} if args.retain_from else {k: v for k, v in job["auxiliary"].items() if k not in reuse}
     layers = {}
@@ -87,7 +128,7 @@ def package(job, work, output, explicit, argv):
             refs[slot] = tag
             temporary.append(tag)
             components[slot] = row
-        return firmware.seal(output, build_id, deployment=job["deployment"], firmware=fw,
+        result = firmware.seal(output, build_id, deployment=job["deployment"], firmware=fw,
                             architecture=fw["architecture"], platform=fw["platform"],
                             profile_sha256=job["profile_sha256"], images=refs, components=components,
                             reuse={k: Path(v) for k, v in reuse.items()}, reuse_roots=roots,
@@ -96,6 +137,7 @@ def package(job, work, output, explicit, argv):
                             expected_layers=layers,
                             expected_bases={k: v["base_image"] for k, v in job["components"].items()},
                             expected_auxiliary=job["auxiliary"])
+        return dict(result, path=str(output / "image" / build_id))
     finally:
         for tag in temporary:
             subprocess.run(["docker", "image", "rm", tag], env=external_environment(),
@@ -105,6 +147,8 @@ def package(job, work, output, explicit, argv):
 def begin(output, job, work):
     """Reserve an ID exactly once. No earlier candidate can mask a subsequent failure."""
     value = dict(profile_sha256=job["profile_sha256"], release_id=job["build_id"],
+                 artifact_profile=job["profile"],
+                 slots=[job["operations"][op] for op in job["selected"] if op in job["operations"]],
                  started_at_ns=time.time_ns(), state="BUILDING", operation=work.parent.name)
     if any(op in job["selected"] for op in ("build.image", "reimage")):
         parent = secure_child(output / "state" / "firmware") / key(job["build_id"])
@@ -142,7 +186,8 @@ def execute(job, task, argv, work):
     action = job["actions"][task]
     argv = argv[1:]
     if action in ("seal", "reimage"):
-        return package(job, work, output, action == "reimage", argv)
+        packaging = job.get("packaging", argv)
+        return package(job, work, output, bool(packaging), packaging)
     if action == "describe-members":
         return {k: job[k] for k in ("components", "auxiliary", "firmware", "sources")}
     if action == "source-lock":

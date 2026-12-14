@@ -89,3 +89,27 @@ def entry(argv, profile):
     if command == "logs":
         print("--service NAME --tail COUNT")
     return True
+
+
+def build(project, words):
+    from ..planning.components import build_plan
+    from .arguments import task_arguments, overrides
+
+    parser = argparse.ArgumentParser(prog="devtool build", allow_abbrev=False)
+    task_arguments(parser, project.options)
+    parser.add_argument("module", nargs="?")
+    parser.add_argument("--image-only", action="store_true")
+    flags = ("target", "reuse", "reuse-root", "retain-from", "retain-root")
+    for name in flags:
+        parser.add_argument("--" + name, action="append", default=[])
+    args = parser.parse_intermixed_args(words)
+    if args.check:
+        raise DevtoolError("use build --dry-run")
+    packaging = ["--" + flag + "=" + value for flag in flags
+                 for value in getattr(args, flag.replace("-", "_"))]
+    supplied = list(args.overrides)
+    for flag, option in project.options.items():
+        for value in getattr(args, "project_option_" + flag.replace("-", "_"), None) or []:
+            supplied.append(f"{option.parameter}={value}")
+    return build_plan(project, args.module, overrides(supplied), image_only=args.image_only,
+                      packaging=packaging), args

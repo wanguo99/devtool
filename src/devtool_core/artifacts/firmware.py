@@ -311,6 +311,8 @@ def _assemble(root, build_id, deployment, firmware, architecture, platform, prof
     if missing:
         base, rows = load(retain_from, retain_root)
         require(base["scope"] == "complete", "retained images must come from a complete package")
+        require(base["build"]["profile_sha256"] == profile_sha256 and base["build"]["engine"] == manifest["build"]["engine"],
+                "parent build profile or engine differs; run a full build")
         retained = {}
         for slot in missing:
             image = base["images"][slot]
@@ -394,7 +396,10 @@ def seal(output, build_id, *, deployment, firmware, architecture, platform, prof
             origins = {str(Path(path).absolute()) for path in (reuse or {}).values()}
             if retain_from is not None:
                 origins.add(str(Path(retain_from).absolute()))
-            record.update(state="SEALED", manifest_sha256=approved, input_packages=sorted(origins))
+            record.update(state="SEALED", manifest_sha256=approved, input_packages=sorted(origins),
+                          scope="partial" if retain_from else "complete", image_keys=sorted(images.keys() | (reuse or {}).keys()))
+            if retain_from:
+                record["parent"] = dict(path=str(Path(retain_from).absolute()), manifest_sha256=retain_root)
             _save_record(receipt, record)
             return record
         except BaseException as exc:

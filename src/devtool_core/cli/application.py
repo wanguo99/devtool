@@ -151,6 +151,12 @@ def main(argv=None):
             prefix=prefix_parser.parse_args(argv[:command_index(argv)])
             if "--help" not in argv and "-h" not in argv:
                 preloaded=project_context(prefix, profile)
+        if preloaded and preloaded.components and action == "build":
+            if forwarded or auth_selected or argv[index] != "build":
+                raise DevtoolError("use build [module] [--image-only] [--dry-run]")
+            plan, controls = workflow.build(preloaded, argv[index + 1:])
+            return finish_plan(plan, display=controls.dry_run, check=False, json_output=controls.json,
+                               password_host=None, password=None)
         if (preloaded and any(task.forward_args for task in preloaded.tasks.values()) and action not in CORE_COMMANDS
                 and not (action == "download" and "--refresh" in argv)):
             outer_index = command_index(argv)

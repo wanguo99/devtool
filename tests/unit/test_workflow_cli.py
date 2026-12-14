@@ -1,5 +1,6 @@
 import contextlib
 import io
+import json
 import os
 from pathlib import Path
 import tempfile
@@ -44,4 +45,21 @@ class WorkflowCLI(unittest.TestCase):
                 self.assertIn("candidate", message)
                 self.invoke(op, "--profile", "sample.toml", "--device", "host.toml",
                             "--plan-only", error=True)
+        self.assertFalse((self.root / "output").exists())
+
+    def test_build_selects_image_keys_and_includes_sealing(self):
+        def plan(*args, error=False):
+            return self.invoke("build", *args, "--profile", "sample.toml", "--dry-run", error=error)
+        self.assertEqual(json.loads(plan())["tasks"], ["build.web", "build.image"])
+        self.assertFalse(json.loads(plan("server"))["component_plan"]["partial"])
+        self.assertEqual(json.loads(plan("--image-only", "server"))["tasks"], ["build.image"])
+        config = self.root / "sample.toml"
+        config.write_text(config.read_text().replace("[firmware.members]", '[firmware.members]\nextra = { source = "base" }')
+                          + '\n[tasks."deploy.extra"]\nimage_key="extra"\ncommands=[["extra"]]\n'
+                            'container={container_name="example-extra",network_mode="none"}\n')
+        self.assertTrue(json.loads(plan("server"))["component_plan"]["partial"])
+        for name in ("extra", "web", "all", "image"):
+            self.assertIn("image key", plan(name, error=True))
+        plan("--target", "server=demo", error=True)
+        plan("server", "--image-only", "--reuse", "extra=path", error=True)
         self.assertFalse((self.root / "output").exists())

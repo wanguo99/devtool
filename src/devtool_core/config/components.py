@@ -70,7 +70,7 @@ def compile_members(data, config, root, deployment):
         operations[operation] = slot
         build = fields(row.get("build"), {"commands", "builder_image", "build_dir", "output_dir",
                                           "description", "forward_args", "test_only"}, task + ".build")
-        image = fields(row.pop("image", None), {"commands", "base_image", "inputs"},
+        image = fields(row.pop("image", None), {"commands", "base_image", "inputs", "runtime_only"},
                        task + ".image")
         primary = row.get("source", {}).get("path", sources.get(task, {}).get("path"))
         inputs = [n for n in source_order(task, deps) if n in sources]
@@ -97,6 +97,9 @@ def compile_members(data, config, root, deployment):
             seen.append(item)
         require(paths, "missing image inputs")
         comp["image_inputs"] = paths
+        runtime = strings(image.get("runtime_only", []), "runtime-only inputs")
+        require(set(runtime) <= set(paths), "runtime_only must name declared image inputs")
+        comp["runtime_only"] = list(runtime)
         commands = build.get("commands")
         require(isinstance(commands, list) and len(commands) == 1, "one build command required")
         args = strings(commands[0], "component arguments")

@@ -44,3 +44,28 @@ def resolve(project, params, steps):
         component["builder_image"] = builder
         component["image"] = [params.render(arg) for arg in component["image"]]
     return meta
+
+
+def build_plan(project, module, overrides, *, image_only=False, packaging=()):
+    """Select buildable image keys while keeping seal as the only publication step."""
+    from dataclasses import replace
+    from .planner import make_plan
+
+    members = project.components["components"]
+    if module is not None and module not in members:
+        raise DevtoolError("expected a buildable image key: " + ", ".join(sorted(members)))
+    if packaging and not image_only:
+        raise DevtoolError("explicit package inputs require build --image-only")
+    if module and packaging:
+        raise DevtoolError("choose a module or explicit package inputs, not both")
+    slots = [module] if module else list(members)
+    tasks = project.tasks.copy()
+    deps = tuple(op for op, slot in project.components["operations"].items() if slot in slots)
+    tasks["build.image"] = replace(tasks["build.image"], dependencies=() if image_only else deps)
+    plan = make_plan(replace(project, tasks=tasks), "build.image", overrides)
+    job = plan.components
+    job.update(slots=slots, image_only=image_only, packaging=list(packaging),
+               partial=bool(module and len(project.components["firmware"]["members"]) > 1))
+    if not image_only and not set(deps) <= set(job["selected"]):
+        raise DevtoolError("a required component build is disabled")
+    return plan
