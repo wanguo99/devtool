@@ -23,3 +23,19 @@ def ordered(tasks, names):
     for name in names:
         visit(name)
     return result
+
+
+def build_order(args, config):
+    if args.action == "distclean":
+        return []
+    clean = args.action == "clean"
+    if clean and args.task:
+        task = config.tasks.get(args.task)
+        if not task or not task.build_command:
+            raise DevtoolError(f"unknown build task {args.task}")
+        tasks = [task]
+    else:
+        tasks = ordered(config.tasks, [args.task or "all"])
+        if clean:
+            tasks.reverse()
+    return tasks

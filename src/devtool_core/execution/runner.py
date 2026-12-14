@@ -2,26 +2,15 @@
 import sys
 
 from ..artifacts.collect import collect
-from ..model import DevtoolError
-from ..planning.graph import ordered
 from ..runtime.output import distclean
 from .component_build import execute
 
 
-def run_build(args, config):
+def run_build(args, config, tasks):
     if args.action == "distclean":
         distclean(config)
         return 0
     clean = args.action == "clean"
-    if clean and args.task:
-        task = config.tasks.get(args.task)
-        if not task or not task.build_command:
-            raise DevtoolError(f"unknown build task {args.task}")
-        tasks = [task]
-    else:
-        tasks = ordered(config.tasks, [args.task or "all"])
-        if clean:
-            tasks.reverse()
     written = set()
     for task in tasks:
         command = task.clean_command if clean else task.build_command

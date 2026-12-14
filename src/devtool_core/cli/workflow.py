@@ -24,6 +24,7 @@ def run(root, args):
         return run_deploy(args, config, image)
     if args.group == "build":
         from ..execution.runner import run_build
-        return run_build(args, config)
+        from ..planning.graph import build_order
+        return run_build(args, config, build_order(args, config))
     from ..sources.groups import run_source
     return run_source(args, config)

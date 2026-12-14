@@ -1,0 +1,10 @@
+include = "build-baseline.toml"
+
+[tasks.all.build]
+dependencies = ["example"]
+
+[tasks.example]
+source_dir = "."
+
+[tasks.example.build]
+build_command = 'echo "Ready for $BUILD_PROFILE builds"'
