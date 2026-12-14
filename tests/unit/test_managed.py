@@ -64,7 +64,7 @@ def payload(root):
 class Daemon:
     def __init__(self):
         self.objects = {kind: {} for kind in ("image", "container", "network", "volume")}
-        self.objects["image"] = {"v1": {"Id": IMAGE}, "v2": {"Id": NEXT}}
+        self.objects["image"] = {"v1": {"Id": IMAGE, "Config": {}}, "v2": {"Id": NEXT, "Config": {}}}
         self.generation = 0
         self.fail = False
 
@@ -186,6 +186,195 @@ class ManagedTests(unittest.TestCase):
         self.assertEqual(self.call("status")["observed_state"], "UNKNOWN")
         with self.assertRaises(target.Rejected):
             self.call("stop")
+
+    def online(self, **kwargs):
+        params = dict(spec=spec(NEXT), grants=["permit"], images={NEXT: "archive"}, request_id="next")
+        return self.update(**{**params, **kwargs})
+
+    def test_online_update_replay_and_noop_new_batch(self):
+        initial = self.deploy(request_id="first")
+        updated = self.online()
+        self.assertEqual(updated["previous"], initial["current"])
+        self.assertEqual(updated["current"], spec(NEXT)["manifest_sha256"])
+        self.assertEqual(updated["state"], "READY")
+        self.assertEqual(updated["observed_state"], "READY")
+        self.assertNotEqual(updated["revision"], initial["revision"])
+        self.assertTrue(self.online()["replayed"])
+        ids = copy.deepcopy(self.daemon.objects)
+        changed_batch = dict(spec(NEXT), manifest_sha256="4" * 64)
+        with patch.object(target, "stop", side_effect=AssertionError("stop")), \
+                patch.object(managed, "_send", side_effect=AssertionError("transfer")):
+            result = self.online(spec=changed_batch, request_id="same")
+            self.assertTrue(result["unchanged"])
+            self.assertEqual(result["requested"], "4" * 64)
+            self.assertEqual(result["current"], updated["current"])
+            self.assertEqual(result["revision"], updated["revision"])
+            self.assertTrue(self.online(spec=changed_batch, request_id="same")["replayed"])
+            with self.assertRaisesRegex(target.Rejected, "previously used"):
+                self.online(request_id="same")
+        self.assertEqual(self.daemon.objects, ids)
+        self.assertEqual(self.daemon.generation, 2)
+        self.assertFalse((self.root / "generations/same").exists())
+        self.assertEqual(self.call("rollback")["current"], RELEASE)
+
+    def test_effective_changes_and_stopped_update(self):
+        self.deploy()
+        env = spec()
+        env["compose"]["services"]["api"]["environment"] = {"TEST": "changed"}
+        self.assertEqual(self.online(spec=env, images={})["state"], "READY")
+        self.assertEqual(self.daemon.generation, 2)
+        args = dict(spec=env, images={IMAGE: "archive"}, partial=False, files={"secrets/entry": b"new"})
+        self.assertEqual(self.online(**args, request_id="rotate")["state"], "READY")
+        self.assertEqual(self.daemon.generation, 3)
+        self.call("stop")
+        self.assertTrue(self.online(**args, request_id="same")["unchanged"])
+        self.assertEqual(self.call("status")["state"], "STOPPED")
+        self.assertEqual(self.online(**dict(args, spec=spec()), request_id="other")["state"], "STAGED")
+        with self.assertRaises(target.Rejected):
+            self.online(**args, request_id="conflict")
+        self.assertEqual(self.daemon.generation, 3)
+        self.assertEqual(self.call("status")["observed_state"], "STOPPED")
+
+    def test_online_requires_authorization_and_retained_service_identity(self):
+        self.deploy()
+        for operation in ("update", "stop", "start", "recover", "rollback"):
+            candidate = spec(NEXT)
+            candidate["required"][operation] = ["additional"]
+            with self.subTest(operation=operation), self.assertRaisesRegex(target.Rejected, "authorization"):
+                self.online(spec=candidate)
+            self.assertIsNone(self.call("status")["transfer"])
+        self.online()
+        with self.assertRaisesRegex(target.Rejected, "omitted service"):
+            self.online(spec=spec(), images={}, request_id="changed")
+        self.assertEqual(self.daemon.generation, 2)
+
+    def test_online_resume_checks_revision_and_ownership(self):
+        initial = self.deploy()
+        with patch.object(managed, "_send", side_effect=DevtoolError("interrupted")), self.assertRaises(DevtoolError):
+            self.online()
+        self.assertEqual(self.call("status")["transfer"], "next")
+        self.assertEqual(self.call("status")["observed_state"], "READY")
+        with self.assertRaisesRegex(target.Rejected, "reserved"):
+            self.online(request_id="other")
+        with self.assertRaisesRegex(target.Rejected, "revision"):
+            self.online(expected_revision="stale")
+        obj = self.daemon.objects["container"]["worker"]
+        obj["Id"] = "replaced"
+        with self.assertRaisesRegex(target.Rejected, "identity changed"):
+            self.online()
+        obj["Id"] = "api1"
+        self.assertEqual(self.online(expected_revision=initial["revision"])["state"], "READY")
+        self.assertEqual(self.daemon.generation, 2)
+
+    def test_online_preparation_resumes_using_promoted_cache_without_downtime(self):
+        self.deploy()
+        del self.daemon.objects["image"]["v2"]
+        blob = b"new-layer"
+        sha = hashlib.sha256(blob).hexdigest()
+        member = "blobs/sha256/" + sha
+        self.archives[NEXT]["entries"] = {member: [sha, len(blob)]}
+
+        def send(client, images, missing, key):
+            self.assertTrue(self.daemon.objects["container"]["worker"]["State"]["Running"])
+            self.assertEqual(missing, {NEXT: [member]})
+            dest = self.root / "incoming" / key / NEXT[7:] / member
+            dest.parent.mkdir(parents=True)
+            dest.write_bytes(blob)
+
+        with patch.object(managed, "_send", send), patch.object(target, "import_image", side_effect=InterruptedError), \
+                self.assertRaises(InterruptedError):
+            self.online()
+        self.assertEqual(self.call("status")["observed_state"], "READY")
+        self.assertEqual(self.call("status")["transfer"], "next")
+
+        def load(*args):
+            self.assertTrue(self.daemon.objects["container"]["worker"]["State"]["Running"])
+            self.daemon.objects["image"]["v2"] = {"Id": NEXT, "Config": {}}
+
+        with patch.object(managed, "_send", return_value=None) as sender, patch.object(target, "import_image", load):
+            self.assertEqual(self.online()["observed_state"], "READY")
+            self.assertEqual(sender.call_args.args[2], {})
+        self.assertEqual(self.daemon.generation, 2)
+
+    def test_activation_rechecks_reservation_before_stop(self):
+        self.deploy()
+        render = target.compose_file
+
+        def tamper(*args):
+            render(*args)
+            path = self.root / "ledger.json"
+            state = json.loads(path.read_bytes())
+            state["revision"] = "new-revision"
+            path.write_text(json.dumps(state))
+
+        with patch.object(target, "compose_file", tamper), self.assertRaisesRegex(target.Rejected, "reservation"):
+            self.online()
+        self.assertEqual(self.call("status")["observed_state"], "READY")
+        self.assertEqual(self.daemon.generation, 1)
+
+    def test_online_unknown_outcome_blocks_duplicate_switch(self):
+        initial = self.deploy()
+        with patch.object(target, "start", side_effect=subprocess.TimeoutExpired("compose", 1)), \
+                self.assertRaises(subprocess.TimeoutExpired):
+            self.online()
+        result = self.call("status")
+        self.assertEqual(result["pending_request"], "next")
+        self.assertEqual(result["pending_phase"], "starting")
+        self.assertNotEqual(result["revision"], initial["revision"])
+        with self.assertRaisesRegex(target.Rejected, "recover"):
+            self.online()
+        self.assertEqual(self.daemon.generation, 1)
+        self.assertEqual(self.apply("recover", grants=["permit"])["observed_state"], "READY")
+
+    def test_online_stateful_failure_requires_review(self):
+        self.deploy()
+        self.daemon.fail = True
+        with self.assertRaisesRegex(target.Rejected, "persistent"):
+            self.online()
+        self.assertEqual(self.call("status")["pending"], "update")
+        self.daemon.fail = False
+        with self.assertRaisesRegex(target.Rejected, "authorization"):
+            self.apply("recover")
+        result = self.apply("recover", grants=["permit"])
+        self.assertEqual(result["current"], RELEASE)
+        self.assertEqual(result["observed_state"], "READY")
+        with self.assertRaisesRegex(target.Rejected, "Previously reserved"):
+            self.online()
+
+    def test_online_failure_before_activation_restores_running_release(self):
+        self.deploy()
+        stop = target.stop
+
+        def fail(resources):
+            stop(resources)
+            raise target.Rejected("stop failed")
+
+        with patch.object(target, "stop", fail), self.assertRaisesRegex(target.Rejected, "Restored READY"):
+            self.online()
+        self.assertEqual(self.call("status")["observed_state"], "READY")
+        self.assertIsNone(self.call("status")["pending"])
+
+    def test_stateless_failure_restores_once_and_rejects_retry(self):
+        old, new = spec(), spec(NEXT)
+        for declaration in (old, new):
+            doc = declaration["compose"]
+            del doc["volumes"]
+            del doc["services"]["init"]["volumes"]
+            doc["services"]["api"]["volumes"].pop()
+        self.call("deploy", spec=old, images={IMAGE: "archive"}, files={"secrets/entry": BINDING}, grants=["permit"])
+
+        def fail_new(args, **kwargs):
+            if args[1] == "exec" and self.daemon.generation == 2:
+                raise target.Rejected("not healthy")
+            return self.daemon.command(args, **kwargs)
+
+        with patch.object(target, "command", fail_new), self.assertRaisesRegex(target.Rejected, "Restored READY"):
+            self.online(spec=new)
+        self.assertEqual(self.call("status")["current"], RELEASE)
+        self.assertEqual(self.call("status")["observed_state"], "READY")
+        with self.assertRaisesRegex(target.Rejected, "Previously reserved"):
+            self.online(spec=new)
+        self.assertEqual(self.daemon.generation, 3)
 
     def test_private_files_bind_reservations_and_replays(self):
         files = {"secrets/entry": BINDING, "secrets/other": b"second"}

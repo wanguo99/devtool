@@ -53,8 +53,7 @@ checksums for consistency. A complete update binds the selected private files to
 A partial update requires them to match the active generation. Rollback
 uses the files of the restored generation. Named volumes and `./data/<name>` directories persist across releases.
 Components own data migrations and backup compatibility. A one-shot service
-can initialize shared data before dependents start. A failed health or
-command check leaves the transaction pending. Explicit log requests apply
+can initialize shared data before dependents start. Explicit log requests apply
 literal redaction of private input values. Components must still keep
 sensitive information out of logs.
 
@@ -86,10 +85,9 @@ prevents readiness.
   an optional service name and a bounded tail count. Read-only queries do
   not create an instance.
 * **stop**, **start** and **rollback** check the expected revision. An
-  **update** on a stopped instance stages a changed candidate for a separate start.
-  Partial delivery requires all omitted image identities to exist in the
-  current binding. A stopped rollback stages the previous generation.
-  Staging alone does not prove service readiness.
+  **update** preserves the prior running or stopped state as described below.
+  A stopped rollback stages the previous generation. Staging alone does
+  not prove service readiness.
 * **recover**, **clean**, **clean-cache**, **clean-images** and
   **restore-retired** first return a plan. Review it, then supply
   `--expected-revision`, `--plan-sha256` and `--apply`. The worker
@@ -119,6 +117,48 @@ outside the managed path or running competing controllers under other host
 accounts can invalidate ownership checks. Unknown resources are never
 adopted. No global prune or automatic retries run. Existing deployments
 under a different protocol require their original approved tooling.
+
+## Online update
+
+Reserve a maintenance window for the entire instance. Run `update` against
+the same project and topology as the installed release. The worker checks
+the current resource identities and observed state, private files, image
+bindings, placement, capacity and operation grants. A partial update must
+preserve private inputs and the image of each omitted service.
+
+| Initial state | Effective change | Result |
+| --- | --- | --- |
+| `READY` or `STOPPED` | None | Same generation and revision, no transfer or restart |
+| `READY` | Yes | Prepare while running, stop, switch, check health, return to `READY` |
+| `STOPPED` | Yes | Stage the candidate in `STAGED` and leave services stopped until `start` |
+
+A new manifest digest alone does not require a restart. The worker compares
+the full effective declaration, including service image config IDs, deployment
+constraints and private file digests. The receipt reports the requested
+manifest in `requested` and the running or stopped generation in `current`.
+A no-op returns `unchanged: true`. Reusing a completed request with identical
+inputs returns `replayed: true` and the latest status. Use `recover` to
+review cancellation of a staged generation before proposing a replacement.
+
+A live change requires update, stop, start, rollback and recovery grants
+for both generations. During preparation the worker reserves the request,
+reuses verified image bindings, transfers missing content and validates
+the candidate Compose file. It rechecks the reservation, resources and
+active generation before stopping. Each switch phase records a new revision
+and retains the original generation until readiness checks pass. Only then
+does the original generation become `previous`.
+
+After an interruption, run `status`. Resume a reserved transfer with the
+same request ID and inputs. A pending switch exposes `pending_request`
+and `pending_phase` (stopping, starting or restoring). Inspect service and
+data state before reviewing `recover`. Unknown outcomes and failed recovery
+remain pending. A definite stop failure can restore the original generation
+after ownership checks. Once activation begins, automatic restoration is
+limited to generations without declared persistent storage, writable
+mounts, image volumes, privileged containers or device access. Review
+external data dependencies separately. A successful automatic restoration
+still returns a failed update and identifies the restored release. Recovery
+does not undo database migrations or restore volume contents.
 
 ## Reuse a retired instance's OCI cache
 

@@ -37,19 +37,22 @@ def _call(target, request):
     command = [*ssh_base(target), "--", target.host, shlex.join(argv)]
     result = subprocess.run(command, input=code + json.dumps(request).encode(),
                             capture_output=True, env=external_environment())
+    key = request.get("request_id")
+    hint = " for request " + key if key and re.fullmatch(r"[a-zA-Z0-9_-]{1,96}", key) else ""
     if result.returncode:
-        key = request.get("request_id")
-        hint = " for request " + key if key and re.fullmatch(r"[a-zA-Z0-9_-]{1,96}", key) else ""
-        raise DevtoolError("Managed target result unknown" + hint + "; inspect status before retrying")
+        raise DevtoolError("Managed target result unknown" + hint + ". Check status before retrying or using recover")
     try:
         reply = json.loads(result.stdout)
         if reply.get("error"):
-            raise DevtoolError("Managed target rejected request: " + reply["error"])
+            advice = ""
+            if request.get("phase") == "activate":
+                advice = f". Check status{hint} before retrying or using recover"
+            raise DevtoolError("Managed target rejected request: " + reply["error"] + advice)
         return reply["result"]
     except DevtoolError:
         raise
     except (ValueError, KeyError, TypeError, AttributeError) as exc:
-        raise DevtoolError("Invalid target receipt; inspect status before retrying") from exc
+        raise DevtoolError("Invalid target receipt" + hint + ". Check status before retrying or using recover") from exc
 
 
 def _unpacked(layer):
@@ -131,7 +134,7 @@ def _send(target, images, missing, request_id):
         proc = subprocess.run(command, input=b"\0".join(n.encode() for n in names) + b"\0",
                               capture_output=True, env={**external_environment(), "LC_ALL": "C"})
         if proc.returncode:
-            raise DevtoolError("Managed transfer interrupted; inspect target status")
+            raise DevtoolError(f"Managed transfer interrupted for request {request_id}. Inspect target status")
         summary = re.search(rb"sent ([0-9,]+) bytes\s+received ([0-9,]+) bytes", proc.stdout)
         if summary:
             counts.append(tuple(int(value.replace(b",", b"")) for value in summary.groups()))
@@ -183,6 +186,8 @@ def run(operation, *, host, root, project, spec=None, images=None, files=None, p
         return prepared
     if prepared["revision"] != checked["revision"] or prepared["request_id"] != key:
         raise DevtoolError("Transfer reservation changed")
+    if prepared.get("unchanged"):
+        return prepared
     for image, entries in prepared["missing"].items():
         if image not in images or not set(entries) <= request["images"][image]["entries"].keys():
             raise DevtoolError("Unexpected requested image members")
