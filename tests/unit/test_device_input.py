@@ -105,7 +105,9 @@ class Devices(unittest.TestCase):
     def test_cache_source_is_explicit_and_deploy_only(self):
         flags = ("--profile", "project.toml", "--device", "host.toml")
         with patch("devtool_core.delivery.managed._call", side_effect=AssertionError("offline")):
-            self.invoke("deploy", *flags, "--dry-run", "--cache-from", "/remote/previous", fail=True)
+            with patch("devtool_core.cli.managed.operate", return_value={"mode": "offline-plan"}) as operate:
+                self.invoke("deploy", *flags, "--dry-run", "--cache-from", "/remote/previous")
+                self.assertEqual(operate.call_args.args[0].cache_from, "/remote/previous")
             for root in ("", "/", "relative", "/root/../other", "/a//b", "host:/remote"):
                 self.invoke("deploy", *flags, "--dry-run", "--cache-from", root, fail=True)
             for op in ("status", "update", "device-check"):

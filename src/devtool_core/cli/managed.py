@@ -120,6 +120,7 @@ def operate(args, root, declaration, device, profiles, *, project=None):
         if operation == "device-check" or args.dry_run:
             return {"mode": "offline-plan", "target_checked": False, "release_id": doc["release_id"], "image_checked": True,
                     "manifest_sha256": args.expected_root, "test_only": doc["test_only"],
+                    "scope": doc["scope"], "images": [args.action] if args.action else sorted(doc["images"]),
                     "activation_allowed": False, "services": sorted(doc["services"])}
         if doc["fixture"] or (doc["test_only"] and not args.allow_test_only):
             raise DevtoolError("release not approved for activation")
@@ -163,6 +164,9 @@ def operate(args, root, declaration, device, profiles, *, project=None):
         revision = args.expected_revision
         if operation in {"stop", "start", "rollback"} and revision is None:
             revision = managed.run("status", **common)["revision"]
-        return managed.run(operation, expected_revision=revision, request_id=args.request_id,
+        result = managed.run(operation, expected_revision=revision, request_id=args.request_id,
                            apply=args.apply, plan_sha256=args.plan_sha256, grants=args.grant,
                            service=args.service, tail=args.tail if args.tail is not None else 100, **common, **call)
+        if operation in DELIVERY:
+            result.update(target=host, images=[args.action] if args.action else sorted(doc["images"]))
+        return result

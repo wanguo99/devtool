@@ -917,7 +917,7 @@ class Transaction:
                     require(self.state["state"] in ("READY", "STOPPED"),
                             "Update requires READY or STOPPED. Inspect status")
             return {"request_id": key, "revision": self.rev}
-        result = {"request_id": key, "requested": spec["manifest_sha256"]}
+        result = {"request_id": key, "requested": spec["manifest_sha256"], "before": self.state["state"]}
         signature = digest([op, spec, request["images"], partial, hashes])
         if completed:
             require(signature == self.state["completed"][key], "Request ID previously used")
@@ -961,7 +961,7 @@ class Transaction:
                 require(not self.directory(request).exists(), "Previously used request")
                 self.state.setdefault("completed", {})[key] = signature
                 self.write()
-            return {**self.status(), **result, "unchanged": True, "capacity": measured, "blob_bytes": 0}
+            return {**self.status(), **result, "unchanged": True, "stopped_for_update": False, "capacity": measured, "blob_bytes": 0}
         # Already verified current image IDs can be reused even when a new
         # batch gives the same config digest a different transport tag.
         needed = {k: a for k, a in archives.items() if k not in retained}
@@ -1049,7 +1049,7 @@ class Transaction:
         receipt = self.finish(status, transfer=None, **changes)
         if "cache_from_bytes" in reserved:
             receipt["cache_from_bytes"] = reserved["cache_from_bytes"]
-        return {**result, **receipt, "unchanged": False}
+        return {**result, **receipt, "unchanged": False, "stopped_for_update": result["before"] == "READY"}
 
     def install_bindings(self, spec, objects):
         # An explicit null denotes a planned volume not created before the failure.

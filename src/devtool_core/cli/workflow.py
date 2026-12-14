@@ -35,21 +35,46 @@ def entry(argv, profile):
         return False
     scoped = os.environ.get("DEVTOOL_WORKFLOW") == "firmware"
     help_requested = not words or bool({"-h", "--help"}.intersection(words))
-    if not help_requested:
-        return False
     prefix = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
     project_arguments(prefix)
     args = prefix.parse_args(argv[:index])
     project = None
-    try:
-        selection = find_config(args.project, config=profile)
-    except ConfigNotFound:
-        pass
-    else:
-        from ..config.identity import has_members
-        if has_members(selection):
-            project = read_project(selection.path, root=selection.root)
-    if not (scoped or project):
+    standalone = profile is None and any(w.partition("=")[0] in
+                                         {"--expected-root", "--instance-root", "--instance-project"} for w in words)
+    if not standalone and (not scoped or help_requested):
+        try:
+            selection = find_config(args.project, config=profile)
+        except ConfigNotFound:
+            pass
+        except DevtoolError:
+            if not scoped and not help_requested and command in ("init", "exec", "history", "show", "artifact"):
+                return False
+            raise
+        else:
+            from ..config.identity import has_members
+            if has_members(selection):
+                scoped = True
+                if help_requested:
+                    project = read_project(selection.path, root=selection.root)
+    if not scoped and not (standalone and command == "clean" and "--remote" in words):
+        return False
+    if not help_requested:
+        if command not in DEVELOPMENT and command not in OPERATIONS and command not in MAINTENANCE:
+            raise DevtoolError("unknown firmware command; see devtool --help")
+        if any(w.partition("=")[0] in {"--check", "--plan-only", "--adapter", "--adapter-sha256"} for w in words):
+            raise DevtoolError("unsupported firmware option; see command --help")
+        if command == "clean":
+            scopes = [w for w in words if w in ("--local", "--remote")]
+            kinds = [w for w in words if w in ("--instance", "--cache", "--images")]
+            if len(scopes) != 1 or "--" in argv[index:]:
+                raise DevtoolError("clean requires one of --local or --remote")
+            if scopes == ["--local"] and not kinds:
+                argv[index:] = ["retire-local", "--", *(w for w in words[1:] if w not in ("--local", "--json"))]
+            elif scopes == ["--remote"] and len(kinds) == 1:
+                argv[index:] = [{"--instance": "clean", "--cache": "clean-cache", "--images": "clean-images"}[kinds[0]],
+                                *(w for w in words[1:] if w not in scopes + kinds)]
+            else:
+                raise DevtoolError("use --local --kind image|target or --remote --instance|--cache|--images")
         return False
     if command in ("", "-h", "--help"):
         print("Usage: devtool COMMAND [--profile FILE] [--device FILE] [OPTIONS]")
@@ -77,6 +102,12 @@ def entry(argv, profile):
         print("--device FILE")
     if command in ("download", "build", "deploy", "update"):
         print("--dry-run  Preview offline without executing")
+    if command == "build":
+        print("--image-only  Repackage verified targets without compiling")
+        print("Explicit inputs: --target KEY=DIR, --reuse KEY=DIR --reuse-root KEY=SHA, --retain-from DIR --retain-root SHA")
+    if command == "clean":
+        print("--local --build-id ID --kind image|target --local-only OR --remote --instance|--cache|--images")
+        print("Preview first. Apply with --apply --plan-sha256 SHA and the required revision.")
     if command == "build" and project:
         for flag, option in project.options.items():
             print("--" + flag + (" VALUE" if option.value is None else ""))
@@ -86,6 +117,7 @@ def entry(argv, profile):
         print("--build-id ID | --image DIR --expected-root SHA256")
     if command in ("deploy", "update", "start", "rollback"):
         print("--grant NAME")
+    print("--json")
     if command == "logs":
         print("--service NAME --tail COUNT")
     return True

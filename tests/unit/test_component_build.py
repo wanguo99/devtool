@@ -108,7 +108,6 @@ class ComponentBuild(unittest.TestCase):
         build = self.plan(target="build.web")
         self.assertTrue(_component_build_only(build))
         self.assertFalse(_component_build_only(self.plan(target="build.image")))
-        self.assertFalse(_component_build_only(self.plan(target="reimage")))
         store = StateStore(self.root / "state")
         with store.acquire(["project", "custom"], shared_project=True):
             with store.acquire(build.resources, shared_project=True):

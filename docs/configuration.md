@@ -441,6 +441,8 @@ to serialize just the record indexed by the selected profile's `choice`.
 A missing selection fails binding. Public references cannot access that collection.
 No private file content or authentication is returned by a plan.
 
+For device-only projects without firmware members, additional inspection tasks are available.
+
 - `devtool device-check --device FILE` checks file access and structure, plus binding when a profile is selected.
 - `devtool device-check --profile PROJECT --device FILE` also checks binding.
 - `devtool plan deploy --profile PROJECT --device FILE` renders public arguments offline.
@@ -505,15 +507,19 @@ ELF payloads and changed files. The image command receives `TARGET_DIR`,
 and retained members. Reassembly checks the current image inputs and pinned
 base even for sealed members. Independent verification requires no source.
 
-- `build NAME` exports targets. `build image` and `build` assemble complete releases.
-- `describe-members` lists resolved inputs. `candidate` checks the latest eligible release.
-- `reimage -- --target KEY=DIR` uses explicit component results. Use
+Component projects use a dedicated workflow. Set `DEVTOOL_WORKFLOW=firmware` in a launcher to enable the same help and command limits before a profile is selected. Normal task projects keep the generic command set.
+
+- Run `config`, `download`, `build` and `deploy` for the first installation. Repeat `build` and `update` for changes. See [managed operations](managed.md).
+- `build --dry-run --json` exposes resolved inputs and unbound declarations in `component_plan`. The build reads no device file. `download --refresh` refreshes the selected sources.
+- `build KEY` accepts a built image key. If other images exist the latest matching sealed complete parent supplies their identities. Run `update KEY` with that child. The parent stays protected while referenced. A single-image project produces a complete package.
+- `build [KEY] --image-only` checks the latest target batch per selected key, its receipt and contents, the compiler and the compilation inputs. In the image table list packaging-only paths in `runtime_only`, a subset of `inputs`. Leave shared files out of this subset. Undeclared changes require compilation.
+- `build --image-only --target KEY=DIR` uses explicit component results. Use
   `--reuse KEY=DIR --reuse-root KEY=SHA` for sealed releases and
   `--retain-from DIR --retain-root SHA` to bind omitted slots in a partial update.
 - `source-lock -- export --image DIR --expected-root SHA --output FILE`
   records source identities. Use `verify` or `restore` with `--lock FILE --expected-lock SHA`.
   Restore uses `--from-project DIR` and requires a clean local donor and a new source tree.
 - `protect-firmware -- --build-id ID --reference NAME` protects a batch.
-  Preview retirement with `clean-local -- --build-id ID --kind target --local-only`.
+  Preview retirement with `clean --local --build-id ID --kind target --local-only`.
   Application requires the matching preview digest. Retirement never clears persistent build trees.
 - Keep the installed controller and root approval independent of sealed content.

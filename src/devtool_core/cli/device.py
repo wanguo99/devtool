@@ -76,6 +76,7 @@ def options(argv):
     parser.add_argument("operation")
     parser.add_argument("action", nargs="?")
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--json", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     from .managed import add_options
     add_options(parser)

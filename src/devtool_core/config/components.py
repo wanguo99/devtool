@@ -114,9 +114,8 @@ def compile_members(data, config, root, deployment):
     generated = {
         "image": {"build": {"dependencies": list(operations), "commands": [["seal"]]}},
         "all": {"build": {"dependencies": ["build.image"]}},
-        "reimage": {"commands": [["reimage"]], "forward_args": True},
     }
-    for name in ("describe-members", "candidate", "verify-firmware", "protect-firmware", "clean-local",
+    for name in ("protect-firmware", "retire-local",
                  "source-lock", "release-local-reference"):
         generated[name] = {"commands": [[name]], "forward_args": True}
     require(not generated.keys() & leaves.keys(), "reserved component task name")

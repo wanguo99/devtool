@@ -88,7 +88,7 @@ prevents readiness.
   **update** preserves the prior running or stopped state as described below.
   A stopped rollback stages the previous generation. Staging alone does
   not prove service readiness.
-* **recover**, **clean**, **clean-cache**, **clean-images** and
+* **recover**, **clean --remote --instance**, **clean --remote --cache**, **clean --remote --images** and
   **restore-retired** first return a plan. Review it, then supply
   `--expected-revision`, `--plan-sha256` and `--apply`. The worker
   recomputes the plan under the target lock. Retiring requires a stopped
@@ -229,17 +229,16 @@ contacting a target. Verify the controller distribution independently.
 Do not take trust inputs or executable verification code from a bundle.
 
 ```sh
-./devtool deploy --profile project.toml --device host.toml --plan-only
+./devtool deploy --profile project.toml --device host.toml --dry-run
 ./devtool status --profile project.toml --device host.toml
 ```
 
-Use `--plan-only` to verify the actual local release offline. A dry run
-only renders the task graph. To perform a deployment supply required
+Use `--dry-run` to verify the actual local release offline. The target is never contacted and hardware and capacity remain unchecked. To perform a deployment supply required
 `--grant NAME` options separately. A test-only release additionally needs
 `--allow-test-only`. Authentication accepts `--ssh-auth key`,
 `--ssh-auth password` or a controller-local `--passwd-file`. Without explicit
 authentication the selected device password or SSH default is used.
 A ledger action without a project uses `--instance-root` and
-`--instance-project`. Partial package verification requires
+`--instance-project`. Independent partial package verification requires
 `--existing DIR --existing-root SHA` for the approved base. An update
 can select one named member, provided omitted images retain their identity.

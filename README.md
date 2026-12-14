@@ -4,6 +4,16 @@
 
 Devtool simplifies development and operations by running project-defined commands. It does not prescribe a programming language, build system, deployment strategy, container runtime, or directory layout. Use your existing scripts and tools; let Devtool handle task ordering, execution, exit codes, plans and operation records.
 
+## Component firmware workflow
+
+Projects declaring `firmware.members` use five development commands. Start with
+`devtool config`, then `devtool download`, `devtool build` and `devtool deploy`.
+For subsequent changes use `devtool build` followed by `devtool update`.
+Use `--dry-run` on those four operations to preview them offline.
+Delivery previews require an actual release. See the [configuration guide](docs/configuration.md)
+and [managed lifecycle](docs/managed.md) for partial builds and recovery.
+The generic task commands below apply to ordinary projects.
+
 ## 1. Build or download the executable
 
 Use the architecture-appropriate Linux executable. Build it with `./scripts/build-binary.sh` (Docker), or `./devtool build binary` in this source checkout. For offline packaging, set `DEVTOOL_BINARY_BUILDER` to a trusted local SHA-256 image ID. The output is `dist/linux-$(uname -m)/devtool`; see [binary distribution](docs/binary.md). Copy this single file into any project. The executable contains its Python runtime; configured external commands still require their project tools.

@@ -179,6 +179,11 @@ def execute(plan: Plan, *, state_root: Path | None = None, log_limit=LOG_LIMIT, 
                                             plan.images.get(name,()))
                     record["artifacts"].append(redactor.data({"task":name,"type":"manifest","path":str(output),"sha256":created["sha256"]}))
                 store.save(record)
+            if plan.components and "build.image" in plan.components["selected"]:
+                from .component_build import checked
+                release = plan.components["build_id"]
+                receipt = checked(output / "state/firmware" / release / "attempt.json")
+                record["firmware"] = dict(receipt, path=str(output / "image" / release))
             record["status"] = "SUCCEEDED"
         except KeyboardInterrupt:
             code = 130
@@ -217,7 +222,7 @@ def execute(plan: Plan, *, state_root: Path | None = None, log_limit=LOG_LIMIT, 
             record.update(exit_code=code, finished_at=now())
             store.save(record)
         if code:
-            print(f"[devtool] {record.get('error', record['status'])}", file=sys.stderr, flush=True)
+            print(f"[devtool] {record.get('error', record['status'])} (logs: {directory})", file=sys.stderr, flush=True)
         if json_output:
             print(json.dumps(record, ensure_ascii=False, indent=2))
         return code

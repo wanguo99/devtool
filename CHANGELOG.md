@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.19.0
+
+- Use config, download, build, deploy and update for component projects. Preview releases offline with --dry-run.
+- Seal module builds with a verified complete parent. Repackage eligible targets with build --image-only.
+- Stage changes before stopping running instances, preserve stopped instances and skip unchanged updates.
+- Use clean with an explicit scope. Component projects no longer expose the generic task graph.
+
 ## 0.18.0
 
 - Use command-local `--profile FILE` and `--device FILE` to override saved paths independently. Validate managed bindings before connecting.

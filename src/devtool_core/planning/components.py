@@ -18,7 +18,7 @@ def resolve(project, params, steps):
         return None
     meta.update(root=str(project.root), config=str(project.config), profile_sha256=profile_digest(project),
                 selected=selected)
-    if not set(selected) & {*meta["operations"], "build.image", "reimage"}:
+    if not set(selected) & {*meta["operations"], "build.image"}:
         return meta
     build_id = str(params.value("build_id"))
     if not re.fullmatch("[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}", build_id):

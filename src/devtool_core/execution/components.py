@@ -150,7 +150,7 @@ def begin(output, job, work):
                  artifact_profile=job["profile"],
                  slots=[job["operations"][op] for op in job["selected"] if op in job["operations"]],
                  started_at_ns=time.time_ns(), state="BUILDING", operation=work.parent.name)
-    if any(op in job["selected"] for op in ("build.image", "reimage")):
+    if "build.image" in job["selected"]:
         parent = secure_child(output / "state" / "firmware") / key(job["build_id"])
         parent.mkdir(mode=0o700)
         atomic_json(parent / "attempt.json", value)
@@ -185,29 +185,17 @@ def execute(job, task, argv, work):
         return
     action = job["actions"][task]
     argv = argv[1:]
-    if action in ("seal", "reimage"):
+    if action == "seal":
         packaging = job.get("packaging", argv)
         return package(job, work, output, bool(packaging), packaging)
-    if action == "describe-members":
-        return {k: job[k] for k in ("components", "auxiliary", "firmware", "sources")}
     if action == "source-lock":
         from .source_lock import command
         return command(job, argv)
-    if action in ("clean-local", "release-local-reference"):
+    if action in ("retire-local", "release-local-reference"):
         from . import releases
-        return (releases.clean_local if action == "clean-local" else releases.release_local_reference)(output, argv)
+        return (releases.clean_local if action == "retire-local" else releases.release_local_reference)(output, argv)
     parser = argparse.ArgumentParser(prog=action, allow_abbrev=False)
-    if action == "verify-firmware":
-        parser.add_argument("path", type=Path)
-        parser.add_argument("--expected-root", required=True)
-        parser.add_argument("--purpose", choices=("inspect", "install", "update"), default="inspect")
-        parser.add_argument("--existing", type=Path)
-        parser.add_argument("--existing-root")
-        args = vars(parser.parse_args(argv))
-        return firmware.verify(args.pop("path"), **args)
-    parser.add_argument("--build-id", required=action == "protect-firmware")
-    if action == "candidate":
-        return candidate(job, output, parser.parse_args(argv).build_id)
+    parser.add_argument("--build-id", required=True)
     if action == "protect-firmware":
         parser.add_argument("--local-only", action="store_true")
         parser.add_argument("--reference", required=True)

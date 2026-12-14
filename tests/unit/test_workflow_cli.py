@@ -63,3 +63,21 @@ class WorkflowCLI(unittest.TestCase):
         plan("--target", "server=demo", error=True)
         plan("server", "--image-only", "--reuse", "extra=path", error=True)
         self.assertFalse((self.root / "output").exists())
+
+    def test_removed_forms_cannot_reach_project_tasks(self):
+        self.invoke("config", "--profile", "sample.toml", "--device", "host.toml")
+        for command in ("plan build", "task build.image", "build --check", "test", "device-export",
+                        "doctor", "validate", "device-check", "reimage", "list", "candidate",
+                        "clean-local", "clean-cache", "clean-images", "verify-firmware", "describe-members",
+                        "clean", "clean --remote", "clean --local --remote", "clean --remote --cache --images"):
+            with self.subTest(command=command):
+                self.invoke(*command.split(), error=True)
+        with patch("devtool_core.delivery.managed.run", return_value={}) as remote:
+            for kind, op in (("instance", "clean"), ("cache", "clean-cache"), ("images", "clean-images")):
+                self.invoke("clean", "--remote", "--" + kind)
+                self.assertEqual(remote.call_args.args, (op,))
+                self.assertFalse(remote.call_args.kwargs["apply"])
+        with patch("devtool_core.cli.application.execute", return_value=0) as local:
+            self.invoke("clean", "--local", "--kind", "target", "--build-id", "demo", "--local-only")
+            self.assertEqual(local.call_args.args[0].steps[0].argv[1:],
+                             ("--kind", "target", "--build-id", "demo", "--local-only"))
