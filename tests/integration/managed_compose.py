@@ -165,13 +165,26 @@ def main():
                 assert volumes() == retained
                 print("First activation recovered with the same two volumes")
             assert run("deploy", **candidate)["replayed"]
+            live = copy.deepcopy(spec)
+            live["manifest_sha256"] = uuid.uuid4().hex * 2
+            live["compose"]["services"]["worker"]["environment"] = {"FEATURE": "online"}
+            updated = run("update", spec=live, images={key: layout})
+            assert updated["state"] == updated["observed_state"] == "READY"
+            assert updated["previous"] == spec["manifest_sha256"]
+            before = worker.inspect("container", name)
+            same = dict(live, manifest_sha256=uuid.uuid4().hex * 2)
+            unchanged = run("update", spec=same, images={key: layout})
+            assert unchanged["unchanged"] and unchanged["current"] == live["manifest_sha256"]
+            after = worker.inspect("container", name)
+            assert before["Id"] == after["Id"] and before["State"]["StartedAt"] == after["State"]["StartedAt"]
+            assert run("rollback")["current"] == spec["manifest_sha256"]
             assert run("stop")["observed_state"] == "STOPPED"
             assert run("start")["observed_state"] == "READY"
             assert run("stop")["observed_state"] == "STOPPED"
             replacement = copy.deepcopy(spec)
             replacement["manifest_sha256"] = uuid.uuid4().hex * 2
             replacement["compose"]["services"]["worker"]["environment"] = {"FEATURE": "changed"}
-            assert run("update", spec=replacement)["state"] == "STAGED"
+            assert run("update", spec=replacement, images={key: layout})["state"] == "STAGED"
             assert run("start")["current"] == replacement["manifest_sha256"]
             assert run("rollback")["current"] == spec["manifest_sha256"]
             assert run("stop")["observed_state"] == "STOPPED"

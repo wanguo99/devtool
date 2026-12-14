@@ -103,6 +103,8 @@ def command(args, *, missing=False, timeout=180):
         if missing_resource(kind, name, result):
             return None
         require(not result.returncode and result.stdout.strip(), f"Target {kind} inspection failed")
+    if result.returncode < 0:
+        raise InterruptedError("Unknown command outcome")
     require(not result.returncode, "Target operation failed")
     return result.stdout.decode(errors="replace")
 
@@ -368,6 +370,27 @@ def stable_shape(spec):
     return (sorted(planned(compose, "")), compose.get("networks"), compose.get("volumes"))
 
 
+def effective(spec):
+    # The approved manifest identifies a batch, not a running configuration.
+    return digest({key: value for key, value in spec.items() if key != "manifest_sha256"})
+
+
+def stateless(record):
+    """Do not infer migration compatibility from unchanged volume identities."""
+    compose = record["spec"]["compose"]
+    if compose.get("volumes"):
+        return False
+    for row in compose["services"].values():
+        if row.get("privileged") or row.get("devices") or any(
+                not mount.startswith("./secrets/") for mount in row.get("volumes", ())):
+            return False
+    for image in set(record["ids"].values()):
+        info = inspect("image", image)
+        if not info or not isinstance(info.get("Config"), dict) or info["Config"].get("Volumes"):
+            return False
+    return True
+
+
 def validate_private(spec, files):
     require(isinstance(files, dict), "Invalid private binding")
     for name in files:
@@ -442,9 +465,7 @@ def compose_file(folder, record, project, owner):
                 source, destination = mount.split(":", 1)
                 path = folder.parent.parent / source
                 require(path.resolve() == path, "Unsafe data directory")
-                if not path.exists():
-                    secure(path)
-                require(path.is_dir(), "Data directory expected")
+                require(not path.exists() or path.is_dir(), "Data directory expected")
                 row["volumes"][i] = str(path) + ":" + destination
             elif mount.startswith("./"):
                 path = folder / mount.split(":")[0]
@@ -469,6 +490,15 @@ def start(folder, record, project, owner):
         check_system_slice(reserved)
     else:
         require(reserved <= os.sched_getaffinity(0), "Existing release has no verified CPU parent")
+    # Rendering an online candidate must not create application data.
+    for row in record["spec"]["compose"]["services"].values():
+        for mount in row.get("volumes", ()):
+            if mount.startswith("./data/"):
+                path = folder.parent.parent / mount.split(":", 1)[0]
+                require(path.resolve() == path, "Unsafe data directory")
+                if not path.exists():
+                    secure(path)
+                require(path.is_dir(), "Data directory expected")
     command([*compose_command(folder, project), "up", "-d", "--no-build", "--pull", "never",
              "--wait", "--wait-timeout", "120"], timeout=240)
     resources, states = owned_objects(record, project, owner)
@@ -759,7 +789,10 @@ class Transaction:
     def status(self):
         doc = self.state
         result = {key: doc[key] for key in ("revision", "state")}
-        result["pending"] = (doc.get("pending") or {}).get("operation")
+        pending = doc.get("pending") or {}
+        result["pending"] = pending.get("operation")
+        if pending.get("phase"):
+            result.update(pending_phase=pending["phase"], pending_request=pending["candidate"]["request_id"])
         result["transfer"] = (doc.get("transfer") or {}).get("request_id")
         if doc.get("failed"):
             result["failed"] = doc["failed"]["request_id"]
@@ -796,7 +829,65 @@ class Transaction:
     def guard(self, request):
         if request.get("expected_revision") is not None:
             require(request["expected_revision"] == self.rev, "Target revision changed")
-        require(not self.state.get("pending"), "Inspect and recover interrupted operation")
+        require(not self.state.get("pending"), "Inspect status and recover interrupted operation")
+
+    def update_state(self, spec, hashes, grants):
+        state = self.state["state"]
+        require(state in ("STOPPED", "READY"), "Update requires READY or STOPPED. Inspect status")
+        self.verify(state)
+        previous = self.current["spec"]
+        grant(previous, "update", grants)
+        require(stable_shape(spec) == stable_shape(previous), "Topology differs")
+        verify_files(self.directory(self.current), self.current)
+        for row in previous["compose"]["services"].values():
+            for mount in row.get("volumes", ()):
+                if mount.startswith("./data/"):
+                    path = self.root / mount.split(":", 1)[0]
+                    require(path.resolve() == path and path.is_dir(), "Missing application data directory")
+        unchanged = effective(previous) == effective(spec) and private_record(self.current) == hashes
+        if state == "READY" and not unchanged:
+            for declaration in (previous, spec):
+                for operation in ("stop", "start", "rollback", "recover"):
+                    grant(declaration, operation, grants)
+        return unchanged
+
+    def baseline(self):
+        return dict(state=self.state["state"], generation=self.current["request_id"],
+                    resources=self.current["resources"], data=data_identity(self.root, self.current["spec"]))
+
+    def transition(self, pending, phase):
+        pending["phase"] = phase
+        self.write(transfer=None, pending=pending, revision=uuid.uuid4().hex)
+
+    def switch(self, pending):
+        """Only a definite failure permits a bounded attempt to restore service."""
+        old, candidate = self.current, pending["candidate"]
+        pending.update(original=self.baseline(), original_revision=self.rev)
+        self.transition(pending, "stopping")
+        try:
+            stop(old["resources"])
+            self.verify("STOPPED")
+            self.transition(pending, "starting")
+            start(self.directory(candidate), candidate, self.project, self.owner)
+            for key, identity in old["resources"].items():
+                if not key.startswith("container:"):
+                    require(candidate["resources"].get(key) == identity, "Shared resource replaced")
+            check_state(candidate, self.project, self.owner, expected="READY")
+        except Rejected as failure:
+            # Timeouts, interruptions and unknown outcomes bypass this path.
+            if pending["phase"] == "starting":
+                require(stateless(old) and stateless(candidate),
+                        "Update failed with possible persistent changes. Review data before recovery")
+            resources = self.inspect_pending()
+            verify_files(self.directory(old), old)
+            preflight(old["spec"], set(resources.values()))
+            capacity(self.root, old["spec"], 0, {})
+            self.transition(pending, "restoring")
+            if resources != old["resources"]:
+                stop(resources)
+            start(self.directory(old), old, self.project, self.owner)
+            self.finish("READY")
+            raise Rejected("Update failed. Restored READY release " + old["spec"]["manifest_sha256"]) from failure
 
     def delivery(self, request):
         spec, op = request["spec"], request["operation"]
@@ -823,17 +914,20 @@ class Transaction:
                 if op == "deploy":
                     require(self.state["state"] == "EMPTY", "Fresh installation requires an empty instance")
                 else:
-                    require(self.state["state"] == "STOPPED", "Stop before updating")
+                    require(self.state["state"] in ("READY", "STOPPED"),
+                            "Update requires READY or STOPPED. Inspect status")
             return {"request_id": key, "revision": self.rev}
+        result = {"request_id": key, "requested": spec["manifest_sha256"]}
         signature = digest([op, spec, request["images"], partial, hashes])
         if completed:
             require(signature == self.state["completed"][key], "Request ID previously used")
-            return {**self.status(), "replayed": True, "request_id": key}
+            return {**self.status(), **result, "replayed": True}
         self.guard(request)
         reserved = self.state.get("transfer")
         if reserved:
             require(reserved["request_id"] == key and reserved["signature"] == signature
                     and reserved["revision"] == self.rev, "Another transfer is reserved")
+        unchanged = False
         if op == "deploy":
             require(self.state["state"] == "EMPTY", "Fresh installation requires an empty instance")
             failed = self.state.get("failed")
@@ -843,12 +937,7 @@ class Transaction:
                     "Unexpected deployment data or changed directory")
             self.vacant(spec, failed["volumes"] if failed else None)
         else:
-            require(self.state["state"] == "STOPPED", "Stop before updating")
-            self.verify("STOPPED")
-            previous = self.current["spec"]
-            grant(previous, op, request["grants"])
-            require(stable_shape(spec) == stable_shape(previous), "Topology differs")
-            verify_files(self.directory(self.current), self.current)
+            unchanged = self.update_state(spec, hashes, request["grants"])
         base = self.current or {}
         preflight(spec, set(base.get("resources", {}).values()))
         services = spec["compose"]["services"]
@@ -857,14 +946,29 @@ class Transaction:
         archives = request["images"]
         require(archives.keys() <= desired <= archives.keys() | retained.keys(), "Incomplete image selection")
         require(partial or archives.keys() == desired, "Full delivery requires every image")
+        if partial:
+            old_services = base["spec"]["compose"]["services"]
+            require(all(row["image"] in archives or row["image"] == old_services[name]["image"]
+                        for name, row in services.items()), "Partial update changed an omitted service image")
         for image, archive in archives.items():
             require(re.fullmatch("sha256:[a-f0-9]{64}", image), "Invalid image key")
             check_archive(archive["entries"])
             require(not archive["tag"].startswith("-"), "Unsafe image tag")
-        absent = {k: a for k, a in archives.items() if not imported(k, a)}
+        if unchanged:
+            require(not reserved and request["phase"] in ("prepare", "probe"), "Unexpected update reservation")
+            measured = capacity(self.root, spec, 0, {})
+            if request["phase"] == "prepare":
+                require(not self.directory(request).exists(), "Previously used request")
+                self.state.setdefault("completed", {})[key] = signature
+                self.write()
+            return {**self.status(), **result, "unchanged": True, "capacity": measured, "blob_bytes": 0}
+        # Already verified current image IDs can be reused even when a new
+        # batch gives the same config digest a different transport tag.
+        needed = {k: a for k, a in archives.items() if k not in retained}
+        absent = {k: a for k, a in needed.items() if not imported(k, a)}
         missing, size, verified = cached_files(self.root, absent)
         measured = capacity(self.root, spec, size, absent)
-        result = {"capacity": measured, "revision": self.rev, "request_id": key, "blob_bytes": size}
+        result.update(capacity=measured, revision=self.rev, blob_bytes=size)
         if request["phase"] == "probe":
             return result
         if request["phase"] == "prepare":
@@ -874,7 +978,14 @@ class Transaction:
                     require(not (self.root / "incoming" / key).exists() and not self.directory(request).exists(),
                             "Previously reserved request")
                     reserved = dict(request_id=key, revision=self.rev, signature=signature, missing=missing)
+                    if op == "update":
+                        reserved["original"] = self.baseline()
                     self.write(transfer=reserved)
+                elif op == "update":
+                    require(reserved.get("original") == self.baseline(), "Update baseline changed")
+                    if reserved["missing"] != missing:
+                        reserved = dict(reserved, missing=missing)
+                        self.write(transfer=reserved)
                 for path in ("cache", "incoming/" + key):
                     secure(self.root / path)
                 if donor:
@@ -885,20 +996,23 @@ class Transaction:
                     secure(self.root / "incoming" / key / name[7:])
             return {**result, "missing": reserved["missing"]}
         require(request["phase"] == "activate" and reserved, "Expected matching transfer")
+        if op == "update":
+            require(reserved.get("original") == self.baseline(), "Update baseline changed")
         promote(self.root, key, archives, reserved["missing"])
         bindings = base.get("blobs", {})
         blobs = {k: (sorted({row[0] for row in archives[k]["entries"].values()})
-                     if k in archives else bindings[k]) for k in desired}
+                     if k in needed else bindings[k]) for k in desired}
         record = {"spec": spec, "request_id": key, "blobs": blobs}
         folder = self.directory(record)
         secure(folder)
         for name, data in files.items():
             publish(folder / name, data)
         pending = dict(operation=op, candidate=record, signature=signature)
-        self.write(transfer=None, pending=pending)
+        if op == "deploy":
+            self.write(transfer=None, pending=pending)
         try:
-            imported_ids = {k: retained[k] for k in desired - archives.keys()}
-            for config, archive in archives.items():
+            imported_ids = {k: retained[k] for k in desired - needed.keys()}
+            for config, archive in needed.items():
                 identity = load(self.root, config, archive, verified)
                 imported_ids[config] = identity
                 if config in absent:
@@ -918,15 +1032,24 @@ class Transaction:
         if op == "deploy":
             changes = dict(current=record, failed=None)
             status = "READY"
-        elif self.current["spec"] == spec and private_record(self.current) == hashes:
-            status, changes = "STOPPED", {}
         else:
-            status, changes = "STAGED", dict(staged=record)
+            # Imports and rendering may take time. Recheck just before the
+            # first disruptive action, while still holding the target lock.
+            verify_files(folder, record)
+            preflight(spec, set(base["resources"].values()))
+            self.update_state(spec, hashes, request["grants"])
+            require(reserved["original"] == self.baseline(), "Update baseline changed")
+            require(json.loads((self.root / "ledger.json").read_bytes()) == self.state, "Update reservation changed")
+            if self.state["state"] == "READY":
+                self.switch(pending)
+                status, changes = "READY", dict(current=record, previous=base)
+            else:
+                status, changes = "STAGED", dict(staged=record)
         self.state.setdefault("completed", {})[key] = signature
-        receipt = self.finish(status, **changes)
+        receipt = self.finish(status, transfer=None, **changes)
         if "cache_from_bytes" in reserved:
             receipt["cache_from_bytes"] = reserved["cache_from_bytes"]
-        return {**receipt, "capacity": measured, "request_id": key, "unchanged": status == "STOPPED"}
+        return {**result, **receipt, "unchanged": False}
 
     def install_bindings(self, spec, objects):
         # An explicit null denotes a planned volume not created before the failure.
@@ -949,6 +1072,19 @@ class Transaction:
         for key, identity in resources.items():
             if self.current and (not key.startswith("container:") or self.current == record):
                 require(self.current["resources"][key] == identity, "Resource replaced")
+        if pending["operation"] == "update":
+            original = pending["original"]
+            require(original["generation"] == self.current["request_id"], "Original generation changed")
+            for key, identity in original["resources"].items():
+                if not key.startswith("container:") or pending["phase"] == "stopping":
+                    require(resources.get(key) == identity, "Original resource missing or replaced")
+                elif key in resources:
+                    obj = inspect("container", resources[key])
+                    generation = obj["Config"]["Labels"][GEN]
+                    source = self.current if generation == original["generation"] else record
+                    require(obj["Image"] == source["ids"][key.split(":", 1)[1]], "Unexpected image")
+            data = data_identity(self.root, self.current["spec"])
+            require(all(data.get(k) == v for k, v in original["data"].items()), "Original data path changed")
         return resources
 
     def review(self, operation):
@@ -1018,6 +1154,12 @@ class Transaction:
             candidate = self.state["pending"].get("candidate")
             if candidate:
                 grant(candidate["spec"], op, request["grants"])
+            if self.state["pending"]["operation"] == "update":
+                grant(candidate["spec"], "stop", request["grants"])
+                grant(self.current["spec"], "start", request["grants"])
+                verify_files(self.directory(self.current), self.current)
+                preflight(self.current["spec"], set(plan["objects"].values()))
+                capacity(self.root, self.current["spec"], 0, {})
             stop(plan["objects"])
             if not self.current:
                 remove(plan["objects"])
