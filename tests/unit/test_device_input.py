@@ -82,7 +82,7 @@ class Devices(unittest.TestCase):
     def test_selection_and_binding(self):
         checked = self.invoke("device-check", "--device=host.toml", "--profile", "project.toml")
         self.assertTrue(json.loads(checked)["project_checked"])
-        result = self.invoke("deploy", "--profile", "project.toml", "--device", "host.toml", "--dry-run")
+        result = self.invoke("plan", "deploy", "--profile", "project.toml", "--device", "host.toml")
         self.assertEqual(json.loads(result)["tasks"]["web"]["commands"][0][-1], "2-4")
         self.assertNotIn("example.invalid", result)
         self.assertFalse((self.root / "output").exists())
@@ -105,7 +105,7 @@ class Devices(unittest.TestCase):
     def test_cache_source_is_explicit_and_deploy_only(self):
         flags = ("--profile", "project.toml", "--device", "host.toml")
         with patch("devtool_core.delivery.managed._call", side_effect=AssertionError("offline")):
-            self.invoke("deploy", *flags, "--dry-run", "--cache-from", "/remote/previous")
+            self.invoke("deploy", *flags, "--dry-run", "--cache-from", "/remote/previous", fail=True)
             for root in ("", "/", "relative", "/root/../other", "/a//b", "host:/remote"):
                 self.invoke("deploy", *flags, "--dry-run", "--cache-from", root, fail=True)
             for op in ("status", "update", "device-check"):

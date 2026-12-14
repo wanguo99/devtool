@@ -19,7 +19,7 @@ def add_options(parser):
     for flag in ("build-id", "image", "expected-root", "existing", "existing-root",
                  "request-id", "expected-revision", "plan-sha256", "service", "instance-root", "instance-project"):
         parser.add_argument("--" + flag)
-    for flag in ("plan-only", "allow-test-only", "apply"):
+    for flag in ("allow-test-only", "apply"):
         parser.add_argument("--" + flag, action="store_true")
     parser.add_argument("--cache-from", metavar="REMOTE_ROOT",
                         help="reuse matching OCI entries from a retired instance on the deploy target")
@@ -112,8 +112,8 @@ def operate(args, root, declaration, device, profiles, *, project=None):
             raise DevtoolError("project deployment declaration differs from approved release")
         declaration = doc["deploy"]
         spec, images, private = specification(doc, image, args, device, profiles)
-        if operation == "device-check" or args.plan_only:
-            return {"mode": "offline-plan", "release_id": doc["release_id"], "image_checked": True,
+        if operation == "device-check" or args.dry_run:
+            return {"mode": "offline-plan", "target_checked": False, "release_id": doc["release_id"], "image_checked": True,
                     "manifest_sha256": args.expected_root, "test_only": doc["test_only"],
                     "activation_allowed": False, "services": sorted(doc["services"])}
         if doc["fixture"] or (doc["test_only"] and not args.allow_test_only):
@@ -132,7 +132,7 @@ def operate(args, root, declaration, device, profiles, *, project=None):
         if args.cache_from is not None:
             call["cache_from"] = args.cache_from
     elif operation not in LEDGER or args.action or any((args.build_id, args.image, args.expected_root,
-            (args.request_id and operation != "cancel-transfer"), args.allow_test_only, args.existing, args.existing_root, args.plan_only)):
+            (args.request_id and operation != "cancel-transfer"), args.allow_test_only, args.existing, args.existing_root, args.dry_run)):
         raise DevtoolError("unsupported operation or delivery options on a ledger action")
     if declaration:
         if args.instance_root or args.instance_project:

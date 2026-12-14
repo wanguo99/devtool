@@ -96,8 +96,10 @@ def finish_plan(plan, *, display=False, check=False, json_output=False, password
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     try:
-        from . import device
+        from . import device, workflow
         argv, profile, device_path = selections(argv)
+        if workflow.entry(argv, profile):
+            return 0
         preloaded = device.dispatch(argv, profile, device_path)
         if isinstance(preloaded, int):
             return preloaded

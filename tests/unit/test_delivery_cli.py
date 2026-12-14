@@ -69,7 +69,7 @@ class ManagedCLI(unittest.TestCase):
 
         self.run_remote.side_effect = inspect_pin
         with patch("devtool_core.cli.managed.password_session") as session:
-            output = self.invoke("deploy", "--plan-only", *self.release)
+            output = self.invoke("deploy", "--dry-run", *self.release)
             session.assert_not_called()
             for auth in ([], ["--ssh-auth", "key"]):
                 output += self.invoke("status", "--instance-project", "demo", "--instance-root", "/opt/demo", *auth)
@@ -79,7 +79,7 @@ class ManagedCLI(unittest.TestCase):
         self.assertNotIn("canary", output)
 
     def test_offline_release_and_approval(self):
-        result = self.invoke("deploy", "--plan-only", *self.release)
+        result = self.invoke("deploy", "--dry-run", *self.release)
         self.assertFalse(json.loads(result)["activation_allowed"])
         self.invoke("deploy", *self.release, error=True)
         self.invoke("deploy", "--grant", "maintenance", *self.release[:-1], "0" * 64, error=True)
@@ -116,14 +116,14 @@ class ManagedCLI(unittest.TestCase):
         self.deployment["tasks"]["worker"]["container"]["volumes"] = ["./secrets/entry:/entry:ro"]
         self.test_only = True
         self.seal()
-        self.invoke("update", *self.release, "--plan-only", error=True)
+        self.invoke("update", *self.release, "--dry-run", error=True)
         self.run_remote.assert_not_called()
 
     def test_scope_and_auth(self):
         self.test_only = True
         self.seal()
         self.invoke("deploy", *self.release, "--grant", "maintenance", error=True)
-        self.invoke("deploy", *self.release, "--plan-only", "--grant", "maintenance", error=True)
+        self.invoke("deploy", *self.release, "--dry-run", "--grant", "maintenance", error=True)
         self.invoke("status", *self.release, error=True)
         self.run_remote.assert_not_called()
 
@@ -144,7 +144,7 @@ class ManagedCLI(unittest.TestCase):
             self.assertEqual(main(["--project", str(self.root), "config", "--device", "host.toml"]), 0)
         (self.root / "devtool.toml").write_text("invalid project")
         with redirect_stdout(io.StringIO()) as output:
-            code = main(["--project", str(self.root), "deploy", "--plan-only", *self.release])
+            code = main(["--project", str(self.root), "deploy", "--dry-run", *self.release])
         self.assertEqual(code, 0)
         self.assertTrue(json.loads(output.getvalue())["image_checked"])
         self.run_remote.assert_not_called()

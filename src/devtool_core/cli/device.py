@@ -96,19 +96,17 @@ def run(args, root, project, device_path):
                   args.existing, args.existing_root))
     ledger = any((args.apply, args.plan_sha256, args.request_id, args.expected_revision,
                   args.instance_root, args.instance_project, args.service, args.tail is not None))
-    offline = args.operation in {"device-check", "device-export", "plan"} or args.dry_run or args.plan_only
+    offline = args.operation in {"device-check", "device-export", "plan"} or args.dry_run
     if args.cache_from is not None:
         from ..delivery.managed_target import valid_cache_root
         if args.operation != "deploy" or not valid_cache_root(args.cache_from):
             raise DevtoolError("--cache-from requires deploy and a canonical absolute remote root")
     if offline and (auth or ledger):
         raise DevtoolError("offline checks take no authentication, authorization or transaction options")
-    if args.plan_only and (args.dry_run or args.operation not in {"deploy", "update"}):
-        raise DevtoolError("plan-only requires deploy or update")
-    if args.dry_run and args.operation != "deploy":
-        raise DevtoolError("dry-run requires deploy")
-    if (args.operation in {"plan", "device-export"} or args.dry_run) and bundle:
-        raise DevtoolError("use --plan-only to verify a release")
+    if args.dry_run and args.operation not in DELIVERY:
+        raise DevtoolError("dry-run requires deploy or update")
+    if args.operation in {"plan", "device-export"} and bundle:
+        raise DevtoolError("use deploy or update --dry-run to verify a release")
     if args.operation == "device-check" and args.action:
         raise DevtoolError("device-check takes no action")
     if (args.tail is not None or args.service) and args.operation != "logs":
@@ -139,9 +137,9 @@ def run(args, root, project, device_path):
         print(json.dumps({"offline": True, "profiles": [declaration["profile"]] if declaration else sorted(profiles),
                           "project_checked": bool(declaration), "image_checked": False}))
         return 0
-    if not declaration and (args.operation == "plan" or args.dry_run):
+    if not declaration and args.operation == "plan":
         raise DevtoolError("deployment plan requires a profile")
-    if (args.operation, args.action, args.dry_run) in {("plan", "deploy", False), ("deploy", None, True)}:
+    if args.operation == "plan" and args.action == "deploy":
         graph, _ = bind(declaration, device, profiles)
         print(json.dumps({"mode": "device-plan", "image_checked": False, "activation_allowed": False,
                           "project": declaration["project"], "profile": declaration["profile"], **graph}))

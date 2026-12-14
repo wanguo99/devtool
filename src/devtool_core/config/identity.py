@@ -86,3 +86,10 @@ def read_identity(config: Path, *, root: Path | None = None, include_transfer_hi
         from dataclasses import replace
         project = replace(project, transfer_history=parse_transfer_history(data, root))
     return project
+
+
+def has_members(selection):
+    """Classify a project from its resolved declarations without executing providers."""
+    data = read_document(selection.path, root=selection.root)
+    firmware = data.get("firmware")
+    return isinstance(firmware, dict) and "members" in firmware

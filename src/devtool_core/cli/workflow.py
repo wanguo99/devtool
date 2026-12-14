@@ -1,0 +1,91 @@
+"""Public interface for component firmware projects, separate from the task graph."""
+import argparse
+import os
+
+from ..config import ConfigNotFound, find_config, read_project
+from ..model import DevtoolError
+from .arguments import command_index, project_arguments
+
+DEVELOPMENT = {
+    "config": "Select a project and device",
+    "download": "Prepare sources and image dependencies",
+    "build": "Compile and seal firmware",
+    "deploy": "Install a complete release on an empty instance",
+    "update": "Update an existing instance",
+}
+OPERATIONS = {
+    "start": "Start the current or staged release",
+    "stop": "Stop the managed instance",
+    "status": "Inspect the active release and pending operations",
+    "logs": "Read service logs",
+    "rollback": "Restore the previous release",
+    "clean": "Preview scoped cleanup",
+}
+MAINTENANCE = {"source-lock", "protect-firmware", "release-local-reference",
+               "recover", "cancel-transfer", "restore-retired"}
+
+
+def entry(argv, profile):
+    """Resolve help without evaluating providers or reading device inputs."""
+    index = command_index(argv)
+    words = argv[index:]
+    words = words[:words.index("--")] if "--" in words else words
+    command = words[0] if words else ""
+    if command in {"config", "_internal", "--version"}:
+        return False
+    scoped = os.environ.get("DEVTOOL_WORKFLOW") == "firmware"
+    help_requested = not words or bool({"-h", "--help"}.intersection(words))
+    if not help_requested:
+        return False
+    prefix = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    project_arguments(prefix)
+    args = prefix.parse_args(argv[:index])
+    project = None
+    try:
+        selection = find_config(args.project, config=profile)
+    except ConfigNotFound:
+        pass
+    else:
+        from ..config.identity import has_members
+        if has_members(selection):
+            project = read_project(selection.path, root=selection.root)
+    if not (scoped or project):
+        return False
+    if command in ("", "-h", "--help"):
+        print("Usage: devtool COMMAND [--profile FILE] [--device FILE] [OPTIONS]")
+        for title, actions in (("Development", DEVELOPMENT), ("Operations", OPERATIONS)):
+            print(f"\n{title}:")
+            for key, description in actions.items():
+                print(f"  {key:12} {description}")
+        print("\nUse COMMAND --help for options. See the maintenance guide for recovery.")
+        return True
+    if command in MAINTENANCE:
+        return False
+    if command not in DEVELOPMENT and command not in OPERATIONS:
+        raise DevtoolError("unknown firmware command; see devtool --help")
+    print(f"devtool {command}  {(DEVELOPMENT | OPERATIONS)[command]}")
+    if command in ("download", "build", "update"):
+        if project:
+            choices = project.components["components"]
+            if command == "download":
+                choices = [t[9:] for t in project.tasks if t.startswith("download.") and t != "download.all"]
+            print("Optional module: " + ", ".join(sorted(choices)))
+        else:
+            print("Select a profile to see available modules.")
+    print("--profile FILE")
+    if command not in ("build", "download"):
+        print("--device FILE")
+    if command in ("download", "build", "deploy", "update"):
+        print("--dry-run  Preview offline without executing")
+    if command == "build" and project:
+        for flag, option in project.options.items():
+            print("--" + flag + (" VALUE" if option.value is None else ""))
+    if command == "download":
+        print("--refresh")
+    if command in ("deploy", "update"):
+        print("--build-id ID | --image DIR --expected-root SHA256")
+    if command in ("deploy", "update", "start", "rollback"):
+        print("--grant NAME")
+    if command == "logs":
+        print("--service NAME --tail COUNT")
+    return True
