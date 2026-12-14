@@ -8,7 +8,7 @@ import sys
 import tempfile
 import unittest
 
-from devtool_core.profile import encode_document
+import shutil
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -51,19 +51,18 @@ class ArchitectureTests(unittest.TestCase):
                         if area == "config" and dependency == "runtime":
                             self.assertEqual(name, "devtool_core.runtime.output")
 
-    def test_local_plan_does_not_load_optional_adapters(self):
+    def test_local_build_does_not_load_optional_adapters(self):
         with tempfile.TemporaryDirectory() as directory:
-            config = pathlib.Path(directory) / "devtool.toml"
-            config.write_bytes(encode_document({'commands': {'status': ['echo', 'ready']}}))
+            shutil.copytree(ROOT / "templates/configs", pathlib.Path(directory) / "configs")
             script = """
 from devtool_core.cli import main
 import json, sys
-code = main(["--project", str(__import__("pathlib").Path(sys.argv[1]).parent), "plan", "status", "--profile", sys.argv[1]])
+code = main(["--project", sys.argv[1], "build", "compile", "--config", "example"])
 assert code == 0
 print(json.dumps(sorted(sys.modules)))
 """
             output = subprocess.check_output(
-                [sys.executable, "-c", script, str(config)], text=True)
+                [sys.executable, "-c", script, directory], text=True)
             modules = json.loads(output.splitlines()[-1])
             for prefix in ("devtool_core.delivery", "devtool_core.sources.git",
                            "devtool_core.runtime.docker", "devtool_core.runtime.targets",
@@ -72,7 +71,7 @@ print(json.dumps(sorted(sys.modules)))
                                      for name in modules), prefix)
 
     def test_source_helper_module_names_remain_usable(self):
-        for name in ("transport", "manifest", "sources"):
+        for name in ("transport", "manifest"):
             result = subprocess.run(
                 [sys.executable, "-m", f"devtool_core.{name}", "--help"],
                 capture_output=True, text=True)

@@ -1,0 +1,25 @@
+include = "build-baseline.toml"
+
+[tasks.all.build]
+dependencies = ["binary"]
+
+[tasks.binary]
+source_dir = "."
+[tasks.binary.build]
+build_command = "./scripts/build-binary.sh"
+
+[tasks.wheel]
+source_dir = "."
+[tasks.wheel.build]
+build_command = "python3 -m pip wheel --no-deps . --wheel-dir dist"
+
+[tasks.test]
+source_dir = "."
+[tasks.test.build]
+build_command = "PYTHONPATH=src PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -v"
+
+[tasks.check]
+source_dir = "."
+[tasks.check.build]
+dependencies = ["test"]
+build_command = "git diff --check"

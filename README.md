@@ -18,3 +18,5 @@ Run the focused offline regression suite from a source checkout.
 ```sh
 PYTHONPATH=src:tests python3 -m unittest unit.test_selection unit.test_sources unit.test_module_tasks unit.test_output unit.test_workflow_cli
 ```
+
+Copy [templates/configs](templates/configs) into a new workspace for a harmless example. Run `./devtool build compile --config example` there. In the Devtool checkout, `./devtool build compile binary --config devtool` invokes `scripts/build-binary.sh`. For an offline build supply a prepared local binary builder through DEVTOOL_BINARY_BUILDER. Run `./devtool build compile test --config devtool` for full test discovery.

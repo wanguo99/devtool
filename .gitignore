@@ -15,3 +15,5 @@ dist/
 
 !examples/basic/configs/build/
 /examples/basic/output/
+!/templates/configs/build/
+!/configs/build/
