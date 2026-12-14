@@ -1,5 +1,4 @@
 """Address only owned containers by immutable ID. Never invoke a project-wide action."""
-import base64
 from contextlib import contextmanager, ExitStack
 import json
 import re
@@ -9,7 +8,6 @@ import subprocess
 from ..model import DevtoolError
 from ..runtime import external_environment
 from ..runtime.compose import OWNER
-from ..runtime.device_fields import private_values
 from ..runtime.ssh_session import (device_known_hosts, host_key_options, password_session,
                                    session_options, valid_host)
 
@@ -19,11 +17,6 @@ def transport(device):
     host = valid_host(device.get("host") if isinstance(device.get("host"), str) else "")
     port = device.get("port", 22)
     key = device.get("host_key")
-    if type(port) is not int or not 1 <= port <= 65535:
-        raise DevtoolError("invalid device port")
-    if key is not None and (not isinstance(key, str) or not re.fullmatch("ssh-ed25519 [A-Za-z0-9+/]{68}", key)
-                            or not base64.b64decode(key.split()[1]).startswith(b"\0\0\0\x0bssh-ed25519\0\0\0\x20")):
-        raise DevtoolError("invalid device host key")
     with ExitStack() as stack:
         known = stack.enter_context(device_known_hosts(host, port, key))
         if "password" in device:
@@ -62,7 +55,7 @@ def inspect(run, plan, service):
 
 
 def redact(output, plan):
-    secrets = private_values(plan.device, plan.settings["files"])
+    secrets = plan.private_values
     for secret in sorted(secrets, key=len, reverse=True):
         output = output.replace(secret, "[redacted]")
     return output

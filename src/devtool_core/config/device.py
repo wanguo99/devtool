@@ -1,14 +1,30 @@
 """Decode a merged DEPLOY entry without inspecting BUILD or contacting its host."""
+import base64
 import re
 from pathlib import PurePosixPath
 
 from ..model import DevtoolError, ID, strings, text
-from ..runtime.device_fields import bindings
+from ..planning.device import ACTIONS
+from .device_fields import bindings, private_values
 from .parameters import expand
 from .schema import fields, mapping
 
-ACTIVATION = {"install", "update", "start"}
-ACTIONS = ACTIVATION | {"stop", "clean", "status", "logs"}
+
+def connection(device):
+    host = device.get("host")
+    if not isinstance(host, str) or not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.-]*@[a-zA-Z0-9][a-zA-Z0-9.-]*", host):
+        raise DevtoolError("invalid device host")
+    port = device.get("port", 22)
+    key = device.get("host_key")
+    if type(port) is not int or not 1 <= port <= 65535:
+        raise DevtoolError("invalid device port")
+    if key is not None and (not isinstance(key, str) or not re.fullmatch("ssh-ed25519 [A-Za-z0-9+/]{68}", key)
+                            or not base64.b64decode(key.split()[1]).startswith(b"\0\0\0\x0bssh-ed25519\0\0\0\x20")):
+        raise DevtoolError("invalid device host key")
+    if "password" in device:
+        value = text(device["password"], "device.password")
+        if len(value.encode()) > 4096 or any(c in value for c in "\r\n"):
+            raise DevtoolError("invalid device password")
 
 
 def name(value, label):
@@ -32,6 +48,7 @@ def ordinary(value, public, label):
 def decode(data):
     fields(data, {"device", "deployment", "tasks"}, "DEPLOY")
     device = mapping(data.get("device"), "device")
+    connection(device)
     config = fields(data.get("deployment"), {"runtime_profile", "project", "root", "public",
                                              "networks", "volumes", "files", "required"}, "deployment")
     name(config.get("runtime_profile"), "runtime_profile")
@@ -40,7 +57,6 @@ def decode(data):
     public, files = bindings(data)
     settings = ordinary({k: v for k, v in config.items() if k not in ("public", "files")},
                         public, "deployment")
-    settings["files"] = config.get("files", {})
     root = text(settings.get("root"), "deployment.root")
     if (not re.fullmatch("/[A-Za-z0-9_./-]+", root) or root.startswith("//")
             or str(PurePosixPath(root)) != root or ".." in PurePosixPath(root).parts):
@@ -83,4 +99,4 @@ def decode(data):
         modules[module] = {"dependencies": deps, "services": services}
     if "all" not in modules or not modules["all"]["dependencies"]:
         raise DevtoolError("missing tasks.all.deploy.dependencies")
-    return device, settings, modules, files
+    return device, settings, modules, files, private_values(device, config.get("files", {}))
