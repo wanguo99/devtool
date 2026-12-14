@@ -12,3 +12,6 @@ dist/
 .devtool.toml
 
 /output/
+
+!examples/basic/configs/build/
+/examples/basic/output/
