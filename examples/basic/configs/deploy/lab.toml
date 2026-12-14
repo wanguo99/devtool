@@ -22,5 +22,9 @@ image = "demo"
 command = 'exec ./serve "$MODE"'
 check = "./check"
 
+[tasks.example.deploy.services.demo.container]
+container_name = "sample-demo"
+network_mode = "none"
+
 [tasks.example.deploy.services.demo.container.environment]
 MODE = "${MODE}"

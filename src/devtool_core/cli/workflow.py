@@ -17,10 +17,7 @@ def run(root, args):
             image = root / "output" / project / "image"
             if image.resolve() != image or not image.is_dir():
                 raise DevtoolError(f"missing or unsafe image directory: {image}")
-        try:
-            from .managed import run_deploy
-        except ImportError as exc:
-            raise DevtoolError("deployment executor unavailable") from exc
+        from .managed import run_deploy
         return run_deploy(args, config, image)
     if args.group == "build":
         from ..execution.runner import run_build

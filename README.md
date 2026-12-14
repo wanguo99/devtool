@@ -11,7 +11,7 @@ cat examples/basic/output/demo/target/hello/message
 ./devtool --project examples/basic config clear
 ```
 
-Each command group displays help when invoked alone. Use `--version` to check the executable before migrating a workspace. See [configuration](docs/configuration.md) and [architecture](docs/architecture.md). Deployment requires a separate implementation and matching configuration. The synthetic deployment fragment contains no usable target.
+Each command group displays help when invoked alone. Use `--version` to check the executable before migrating a workspace. See [configuration](docs/configuration.md) and [architecture](docs/architecture.md). Use the [deployment example](docs/configuration.md#deploy) to preview service selection. This candidate cannot install, update or start a deployment.
 
 Run the focused offline regression suite from a source checkout.
 

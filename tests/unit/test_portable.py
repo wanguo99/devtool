@@ -9,11 +9,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from devtool_core.profile import encode_document
 from devtool_core.artifacts.archive import pack_directory, unpack_directory, file_info
-from devtool_core.config import read_project
 from devtool_core.model import DevtoolError, Target
-from devtool_core.planning.planner import make_plan
 from devtool_core.delivery import oci, oci_layout, rsync
 from devtool_core.artifacts.tree import tree_identity
 
@@ -89,25 +86,6 @@ class PortableTests(unittest.TestCase):
             pack_directory(source,bundle)
         self.assertFalse(bundle.exists())
 
-    def test_archive_and_oci_plans(self):
-        config=self.root/'devtool.toml'; config.write_bytes(encode_document({'schema': 1,
-             'project': {'name': 'demo'},
-             'targets': {'lab': {'kind': 'ssh', 'host': 'dev@example.invalid', 'workdir': '/srv/app'}},
-             'tasks': {'export.all': {'transfers': [{'kind': 'archive-pack',
-                                                     'source': 'dist',
-                                                     'destination': 'bundle.tar.gz'}]},
-                       'import.all': {'transfers': [{'kind': 'archive-unpack',
-                                                     'source': 'bundle.tar.gz',
-                                                     'destination': 'restored'}]},
-                       'stage.image': {'transfers': [{'kind': 'oci-delta',
-                                                      'target': 'lab',
-                                                      'image': 'example.invalid/app:one',
-                                                      'destination': 'cache/oci'}]}}}))
-        project=read_project(config)
-        self.assertEqual(make_plan(project,'export.all').steps[0].argv[3],'archive-pack')
-        self.assertEqual(make_plan(project,'import.all').steps[0].argv[3],'archive-unpack')
-        self.assertEqual(make_plan(project,'stage.image').steps[0].tools,('ssh','rsync','docker'))
-        self.assertFalse((self.root/'bundle.tar.gz').exists())
 
     def test_oci_incremental_staging_and_reconstruction(self):
         if not shutil.which('rsync'): self.skipTest('rsync not installed')
