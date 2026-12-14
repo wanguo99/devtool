@@ -1,5 +1,6 @@
 """Public command grammar."""
 import argparse
+from .. import __version__
 
 ACTIONS = {
     "config": ("set", "show", "clear"),
@@ -16,6 +17,7 @@ class Parser(argparse.ArgumentParser):
 
 def parse(argv):
     parser = Parser(prog="devtool")
+    parser.add_argument("--version", action="version", version=__version__)
     parser.add_argument("--project")
     parser.set_defaults(usage_help=parser.print_help)
     groups = parser.add_subparsers(dest="group")

@@ -22,4 +22,7 @@ def run(root, args):
         except ImportError as exc:
             raise DevtoolError("deployment executor unavailable") from exc
         return run_deploy(args, config, image)
+    if args.group == "build":
+        from ..execution.runner import run_build
+        return run_build(args, config)
     raise DevtoolError(f"{args.group} executor unavailable")
