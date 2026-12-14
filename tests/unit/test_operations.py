@@ -1,6 +1,7 @@
 """Exercise process control independently of the retired operation ledger."""
 import contextlib
 import io
+import os
 import signal
 from pathlib import Path
 import sys
