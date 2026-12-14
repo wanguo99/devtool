@@ -4,9 +4,9 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from .defaults import PROFILE, snapshot, target
 
 from ..model import DevtoolError, Project, identifier
+from .defaults import PROFILE, snapshot, target
 from .schema import fields
 from .transfer_history import parse_transfer_history
 from .prefixes import parse_prefixes
@@ -31,11 +31,11 @@ def project_root(project: str | Path | None = None, cwd: Path | None = None) -> 
     if project is not None:
         root = Path(project).expanduser().resolve()
         if not root.is_dir():
-            raise DevtoolError("--project must be an existing directory; use -c to select a TOML file")
+            raise DevtoolError("--project must be an existing directory; use --profile to select a TOML file")
         return root
     start = (cwd or Path.cwd()).resolve()
     for directory in (start, *start.parents):
-        for path in (directory / "output" / PROFILE, directory / CONFIG):
+        for path in (directory / "output" / PROFILE, directory / CONFIG, directory / "output/.devtool-output.json"):
             if path.is_symlink() or path.exists():
                 return directory
     return start
@@ -55,7 +55,7 @@ def find_config(project: str | Path | None = None, cwd: Path | None = None,
     if not candidate.is_file():
         if config is not None or candidate != root / CONFIG or candidate.is_symlink() or candidate.exists():
             raise DevtoolError(f"no configuration file at {candidate}")
-        raise ConfigNotFound("no default configuration selected; run devtool config, devtool init or specify -c")
+        raise ConfigNotFound("no default configuration selected; run devtool config, devtool init or specify --profile")
     return ConfigSelection(root, candidate.resolve())
 
 

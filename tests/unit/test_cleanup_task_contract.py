@@ -51,12 +51,12 @@ class CleanupTaskContract(unittest.TestCase):
 
     def test_cleanup_selection_and_opaque_business_options(self):
         for profile in ("alpha", "beta"):
-            selection = ("-c", "configs/beta.toml") if profile == "beta" else ()
+            selection = ("--profile", "configs/beta.toml") if profile == "beta" else ()
             for task in ("clean.containers", "clean.images", "clean.artifacts", "clean.cache", "purge", "start"):
                 for flags in ((), ("--tag", "default"), ("--tag", "trial"),
                               ("--tag", "a b; literal", "--apply", "--confirm-data-loss")):
                     with self.subTest(profile=profile, task=task, flags=flags):
-                        result = self.call(*selection, "plan", *task.split("."), "--host", "user@example.invalid", *flags)
+                        result = self.call("plan", *task.split("."), *selection, "--host", "user@example.invalid", *flags)
                         self.assertEqual(result["config"], str(self.profiles / (profile + ".toml")))
                         self.assertEqual(len(result["steps"]), 1)
                         step = result["steps"][0]

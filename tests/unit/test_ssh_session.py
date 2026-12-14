@@ -170,5 +170,5 @@ class SSHSessionTests(unittest.TestCase):
             self.assertEqual(plan.ssh_targets,(("user@host",2222),))
             self.assertNotIn('ControlMaster',str(plan.public()))
             with patch.object(application,'password_session',return_value=nullcontext()) as auth,patch.object(application,'execute',return_value=0):
-                self.assertEqual(application.main(['--project',root,'-c',str(p),'probe','--passwd','fixture']),0)
+                self.assertEqual(application.main(['--project',root,'probe','--profile',str(p),'--passwd','fixture']),0)
                 auth.assert_called_once_with('user@host','fixture',port=2222)

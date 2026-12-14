@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.18.0
 
+- Use command-local `--profile FILE` and `--device FILE` to override saved paths independently. Validate managed bindings before connecting.
 - Select a project and device together or separately with `config`. Use `--show` and `--clear` for local selections. Reselect after upgrading.
 
 ## 0.17.2

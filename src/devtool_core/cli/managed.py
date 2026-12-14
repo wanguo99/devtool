@@ -4,6 +4,7 @@ from __future__ import annotations
 from contextlib import ExitStack
 import re
 
+from .device import DELIVERY, LEDGER
 from ..delivery import managed
 from ..delivery.managed_target import validate, validate_private, Rejected
 from ..model import DevtoolError
@@ -12,9 +13,6 @@ from ..runtime.output import output_root
 from ..runtime.ssh_session import command_options, device_known_hosts, password_session
 
 DIGEST = re.compile("[a-f0-9]{64}")
-DELIVERY = {"deploy", "update"}
-LEDGER = {"start", "stop", "status", "rollback", "logs", "clean", "clean-cache", "clean-images",
-          "restore-retired", "recover", "cancel-transfer"}
 
 
 def add_options(parser):

@@ -95,7 +95,7 @@ class RemoteWorkspaceTests(unittest.TestCase):
             self.assertEqual(read_project(self.config).remote_workspace_prefix, "/usr/local")
             alt = self.root / "other.toml"
             alt.write_bytes(encode_document({"commands": {"doctor": ["echo", "ok"]}, "prefixes": {"workdir": "/srv"}}))
-            code, output, error = self.invoke("-c", str(alt), "remote", "prepare", "--host", "lab@example.invalid", "--dry-run")
+            code, output, error = self.invoke("remote", "prepare", "--profile", str(alt), "--host", "lab@example.invalid", "--dry-run")
             self.assertEqual(code, 0, error)
             self.assertTrue(json.loads(output)["workdir"].startswith("/srv/devtool-workdir/"))
             code, output, error = self.invoke("remote", "prepare", "--host", "lab@example.invalid", "--workdir", "/srv/my lab", "--dry-run")

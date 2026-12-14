@@ -1,14 +1,16 @@
 # Configuration reference
 
-Devtool discovers the project root using an `output/.profile.toml` selection or `devtool.toml` in the current directory or an ancestor, or an explicit `--project DIR`. The default file can be a symlink. Use `-c FILE` / `--config FILE` to select a different TOML file; a relative filename is interpreted relative to the project root. If there is no default file and no explicit project root, the current directory is the root for an explicit config. A missing explicit configuration is an error. Relative task paths, source paths, artifacts, providers and transfer history use the project root, independent of the selected file location. Local commands receive engine-owned `DEVTOOL_CONFIG` and `DEVTOOL_PROJECT_ROOT` environment variables. Use the selected file to declare literal business arguments, not a special engine platform mode.
+Devtool discovers the project root using an `output/.profile.toml` selection or `devtool.toml` in the current directory or an ancestor, or an explicit `--project DIR`. The default file can be a symlink. Use `--profile FILE` after the command to select a different TOML file; a relative filename is interpreted relative to the project root. If there is no default file and no explicit project root, the current directory is the root for an explicit config. A missing explicit configuration is an error. Relative task paths, source paths, artifacts, providers and transfer history use the project root, independent of the selected file location. Local commands receive engine-owned `DEVTOOL_CONFIG` and `DEVTOOL_PROJECT_ROOT` environment variables. Use the selected file to declare literal business arguments, not a special engine platform mode.
 
-### Local selections
+## Local selections
 
 Run `devtool config` to choose a profile and then a compatible device. Use `config --profile` or `config --device` to choose only one. Profile discovery includes project-root TOML files and nested `configs/` files except `configs/device/`, which supplies device choices. Set `DEVTOOL_CONFIG_DIRS` to a colon-separated list of subdirectories to restrict profile discovery. Enter keeps a marked choice, 0 or q cancels both steps. Menus require a terminal.
 
 For automation, pass paths to either or both flags, e.g. `devtool config --profile configs/demo.toml --device configs/device/local.toml`. A single change keeps the other choice. Binding is checked offline before saving a pair. A build-only project can use `config --profile FILE` alone.
 
 Devtool stores relative links in `output/.profile.toml` and `output/.device.toml`. Use `config --show` to display and check paths or `config --clear` to forget both. Changes are serialized under the output lock. A stale writer must retry. An interrupted transaction blocks reads until cleared. Regular files are never removed. Reselect after upgrading from earlier releases. Previous selection files are ignored.
+
+For one invocation use `devtool COMMAND --profile FILE --device FILE`. Each explicit file overrides just its own default. Missing or invalid explicit files fail without fallback. Place task arguments after `--`. Project commands such as build, validate and device-export never read a saved device. Managed operations resolve both inputs before contacting a target. Approved standalone packages with `--image` and `--expected-root`, and explicitly located instances, do not inherit a workspace profile. A single-file project still defaults to `devtool.toml`.
 
 Copy [the reusable configuration template](../templates/devtool.toml) into a new project as `devtool.toml`. The template contains a minimal `commands` object with a harmless doctor command. Add optional TOML tables and fields only as needed; see the [complete example](../examples/complete/devtool.toml). At least one task is required; an empty object does not implicitly select any project action. TOML is the project configuration format. Duplicate keys, date/time values and non-finite numbers are rejected. Run `devtool validate` and `devtool plan` for the intended action before executing it.
 
@@ -56,7 +58,7 @@ container = "my-project"
 - A prepared remote workspace keeps a private `.devtool-bootstrap/owner.json` receipt, recording the original local username/key and a full workspace ID. The uploaded engine uses that origin when running local commands inside that workspace, with `DEVTOOL_WORKSPACE_ID` available as well. Ordinary local commands receive identity variables when prefixes are configured; prepared workspaces expose them even without prefixes. These are provenance/naming hints, not authentication credentials. The engine-owned `DEVTOOL_PREFIX_*`, `DEVTOOL_USER_PREFIX_*`, `DEVTOOL_LOCAL_USER`, `DEVTOOL_LOCAL_USER_KEY`, and `DEVTOOL_WORKSPACE_ID` variables cannot be overridden in project task environments or inadvertently inherited from another profile.
 - Project scripts append their own module/role, instance and version suffixes to the user-scoped prefixes. For example, with local user `alice`, `DEVTOOL_USER_PREFIX_IMAGE=my-project-alice` can form `my-project-alice-web:VERSION`, and `DEVTOOL_USER_PREFIX_CONTAINER=my-project-alice` can form `my-project-alice-web`. The engine never implicitly renames existing images, creates containers, labels an image after import, or changes pinned shared dependencies. Application code owns name validation, version/candidate selection, ownership labels and activation. A user prefix alone is not globally unique: distinguish concurrent workdirs/instances with an application-specific suffix and check workspace ownership.
 
-Selecting a different JSON via `-c` selects its naming prefixes without changing the local project root. Prefix values are not secrets and are visible in plans. See [remote workspace preparation](advanced.md#persistent-remote-workspace-preparation).
+Selecting a different TOML via `--profile` selects its naming prefixes without changing the local project root. Prefix values are not secrets and are visible in plans. See [remote workspace preparation](advanced.md#persistent-remote-workspace-preparation).
 
 ## Automatic deployment preparation
 
@@ -404,7 +406,7 @@ Projects can define native CLI option names via `[options]`, computed defaults v
 
 ### Output location
 
-`DEVTOOL_OUTPUT_ROOT` defaults to `output` relative to the project. It may name a dedicated absolute directory. Explicit `-c` never modifies selection. Default transfer history is `output/state/transfer-history.jsonl` (an explicit `path` remains unchanged).
+`DEVTOOL_OUTPUT_ROOT` defaults to `output` relative to the project. It may name a dedicated absolute directory. Explicit `--profile` never modifies selection. Default transfer history is `output/state/transfer-history.jsonl` (an explicit `path` remains unchanged).
 
 ## Managed device inputs
 
@@ -439,10 +441,10 @@ to serialize just the record indexed by the selected profile's `choice`.
 A missing selection fails binding. Public references cannot access that collection.
 No private file content or authentication is returned by a plan.
 
-- `devtool device-check --device-config FILE` checks file access and structure.
-- `devtool -c PROJECT device-check --device-config FILE` also checks binding.
-- `devtool -c PROJECT plan deploy --device-config FILE` renders public arguments offline.
-- `devtool -c PROJECT device-export` emits only the unbound deployment declaration.
+- `devtool device-check --device FILE` checks file access and structure, plus binding when a profile is selected.
+- `devtool device-check --profile PROJECT --device FILE` also checks binding.
+- `devtool plan deploy --profile PROJECT --device FILE` renders public arguments offline.
+- `devtool device-export --profile PROJECT` emits only the unbound deployment declaration.
   Optional `--output PATH` creates a new file and refuses to overwrite one.
 
 Set `DEVTOOL_CONFIG_DIRS` to a colon-separated list of simple subdirectory

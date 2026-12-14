@@ -230,16 +230,16 @@ files = ["prepare-rollout.sh"]
 [tasks.all.deploy.prepare.dependencies]
 tools = ["sh"]
 TOML
-PATH="$scratch/bootstrap-tools:$PATH" "$scratch/devtool" --project "$scratch" -c prepare-config.toml plan deploy > "$scratch/prepare-plan.json"
+PATH="$scratch/bootstrap-tools:$PATH" "$scratch/devtool" --project "$scratch" plan deploy --profile prepare-config.toml > "$scratch/prepare-plan.json"
 test -z "$(find "$scratch/bootstrap-prefix/devtool-workdir" -mindepth 1 -print -quit)"
-PATH="$scratch/bootstrap-tools:$PATH" "$scratch/devtool" --project "$scratch" -c prepare-config.toml deploy
+PATH="$scratch/bootstrap-tools:$PATH" "$scratch/devtool" --project "$scratch" deploy --profile prepare-config.toml
 prepared=$(find "$scratch/bootstrap-prefix/devtool-workdir" -name deployment-ready -type f -print -quit)
 test -n "$prepared"
 test -f "$(dirname "$prepared")/devtool.toml"
 test ! -e "$(dirname "$prepared")/source"
-PATH="$scratch/bootstrap-tools:$PATH" "$scratch/devtool" --project "$scratch" -c prepare-config.toml deploy
+PATH="$scratch/bootstrap-tools:$PATH" "$scratch/devtool" --project "$scratch" deploy --profile prepare-config.toml
 sed 's/tools = \["sh"\]/tools = ["devtool-fixture-nonexistent-tool"]/' "$scratch/prepare-config.toml" > "$scratch/prepare-fail.toml"
-if PATH="$scratch/bootstrap-tools:$PATH" "$scratch/devtool" --project "$scratch" -c prepare-fail.toml deploy --workdir "$scratch/failed-prepare"; then exit 1; fi
+if PATH="$scratch/bootstrap-tools:$PATH" "$scratch/devtool" --project "$scratch" deploy --profile prepare-fail.toml --workdir "$scratch/failed-prepare"; then exit 1; fi
 test ! -e "$scratch/failed-prepare/deployment-ready"
 # The host build environment normally has Python; the baseline container below
 # deliberately does not. Cover a Python caller as well as a shell caller.
@@ -302,12 +302,12 @@ docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp -e DEVTOO
     ./devtool --version
     ./devtool remote prepare --host dev@example.invalid --workdir /project/plan-only --dry-run >/tmp/remote-plan.json
     test ! -e /project/plan-only
-    ./devtool -c prefixes.toml doctor
-    ./devtool -c prefixes.toml remote prepare --host dev@example.invalid --workdir /project/plan-only --dry-run >/tmp/prefix-plan.json
+    ./devtool doctor --profile prefixes.toml
+    ./devtool remote prepare --profile prefixes.toml --host dev@example.invalid --workdir /project/plan-only --dry-run >/tmp/prefix-plan.json
     grep -q '"'"'"prefix": "/srv"'"'"' /tmp/prefix-plan.json
     ./devtool exec -- sh nested.sh /project/devtool
     test -d nested-stage
-    ./devtool -c cached.toml deploy cached
+    ./devtool deploy cached --profile cached.toml
     grep -q '"'"'"measurement":"skipped"'"'"' cached-transfers/history.jsonl
     grep -q '"'"'"module":"cached"'"'"' cached-transfers/history.jsonl
     grep -q '"'"'"total_bytes":0'"'"' cached-transfers/history.jsonl
@@ -331,51 +331,51 @@ docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp -e DEVTOO
     ./devtool artifact fetch --url file:///project/data/text --output cached.txt --sha256 "$digest"
     cmp data/text cached.txt
     ./devtool history --limit 1 >/tmp/history.json
-    ./devtool -c scripted.toml validate >/tmp/scripted-config.json
-    ./devtool -c scripted.toml plan download fixture >/tmp/scripted-plan.json
+    ./devtool validate --profile scripted.toml >/tmp/scripted-config.json
+    ./devtool plan download fixture --profile scripted.toml >/tmp/scripted-plan.json
     test ! -e received.txt
-    ./devtool -c scripted.toml build ran --platform arm64 --jobs 8 --path "with spaces"
+    ./devtool build ran --profile scripted.toml --platform arm64 --jobs 8 --path "with spaces"
     printf "%s\n" --platform arm64 --jobs 8 --path "with spaces" > expected.txt
     cmp received.txt expected.txt
-    ./devtool -c transfer.toml validate >/tmp/transfer-config.json
-    ./devtool -c transfer.toml plan deploy fixture >/tmp/transfer-plan.json
+    ./devtool validate --profile transfer.toml >/tmp/transfer-config.json
+    ./devtool plan deploy fixture --profile transfer.toml >/tmp/transfer-plan.json
     test ! -e transfers
-    ./devtool -c transfer.toml deploy fixture
-    ./devtool -c transfer.toml deploy fixture
+    ./devtool deploy fixture --profile transfer.toml
+    ./devtool deploy fixture --profile transfer.toml
     test "$(wc -l < transfers/history.jsonl)" -eq 1
     grep -q '"'"'"task":"deploy.fixture"'"'"' transfers/history.jsonl
     grep -q '"'"'"module":"fixture"'"'"' transfers/history.jsonl
     grep -q '"'"'"sent_bytes":1234'"'"' transfers/history.jsonl
     grep -q '"'"'"received_bytes":42'"'"' transfers/history.jsonl
     grep -q '"'"'"total_bytes":1276'"'"' transfers/history.jsonl
-    ./devtool -c modules.toml validate >/tmp/modules-config.json
+    ./devtool validate --profile modules.toml >/tmp/modules-config.json
     grep -q "disabled_tasks" /tmp/modules-config.json
-    if ./devtool -c modules.toml plan download retired; then exit 1; fi
-    if ./devtool -c modules.toml plan build retired; then exit 1; fi
-    ./devtool -c modules.toml plan download optional >/tmp/module-download.json
-    ./devtool -c modules.toml plan download builder >/tmp/image-download.json
+    if ./devtool plan download retired --profile modules.toml; then exit 1; fi
+    if ./devtool plan build retired --profile modules.toml; then exit 1; fi
+    ./devtool plan download optional --profile modules.toml >/tmp/module-download.json
+    ./devtool plan download builder --profile modules.toml >/tmp/image-download.json
     grep -q "registry.example.invalid/builder:1" /tmp/image-download.json
     grep -q "linux/arm64" /tmp/image-download.json
-    ./devtool -c modules.toml build recipe --platform arm64
+    ./devtool build recipe --profile modules.toml --platform arm64
     printf "%s\n" build --platform arm64 > expected.txt
     cmp received.txt expected.txt
-    ./devtool -c modules.toml plan build apps >/tmp/module-build.json
+    ./devtool plan build apps --profile modules.toml >/tmp/module-build.json
     test ! -e source/optional
     test ! -e data/build.out
-    ./devtool -c modules.toml build
+    ./devtool build --profile modules.toml
     test "$(cat data/build.out)" = module-build
-    ./devtool -c modules.toml deploy local
+    ./devtool deploy local --profile modules.toml
     cmp data/build.out data/deployed.out
-    ./devtool -c modules.toml clean local
+    ./devtool clean local --profile modules.toml
     test ! -e data/build.out
     test -e data/deployed.out
     ./devtool --project profile-demo test
     test "$(cat profile-demo/selected)" = a
-    ./devtool --project profile-demo -c configs/b.toml test
+    ./devtool --project profile-demo test --profile configs/b.toml
     test "$(cat profile-demo/selected)" = b
     ./devtool --project profile-demo config --profile configs/b.toml
     test "$(readlink profile-demo/output/.profile.toml)" = ../configs/b.toml
-    ./devtool --project profile-demo -c configs/a.toml test
+    ./devtool --project profile-demo test --profile configs/a.toml
     test "$(cat profile-demo/selected)" = a
     test "$(readlink profile-demo/output/.profile.toml)" = ../configs/b.toml
     ./devtool --project profile-demo test

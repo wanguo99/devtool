@@ -53,13 +53,42 @@ def command_index(argv):
     index = 0
     while index < len(argv):
         value = argv[index]
-        if value in ("--project", "-c", "--config"):
+        if value == "--project":
             index += 2
-        elif value.startswith(("--project=", "--config=", "-c")) or value == "--allow-providers":
+        elif value.startswith("--project=") or value == "--allow-providers":
             index += 1
         else:
             break
     return index
+
+
+def selections(argv):
+    """Extract only command-local selectors. Never consume forwarded task arguments."""
+    index = command_index(argv)
+    if index >= len(argv) or argv[index] in ("config", "_internal"):
+        return argv, None, None
+    clean = argv[:index + 1]
+    chosen = {}
+    i = index + 1
+    while i < len(argv):
+        word = argv[i]
+        if word == "--":
+            clean.extend(argv[i:])
+            break
+        flag, sep, value = word.partition("=")
+        if flag in ("-c", "--config", "--device-config"):
+            raise DevtoolError("use --profile FILE and --device FILE after the command")
+        if flag in ("--profile", "--device"):
+            if not sep:
+                i += 1
+                value = argv[i] if i < len(argv) else ""
+            if not value or value.startswith("-") or flag in chosen:
+                raise DevtoolError(f"expected one {flag} FILE after the command")
+            chosen[flag] = value
+        else:
+            clean.append(word)
+        i += 1
+    return clean, chosen.get("--profile"), chosen.get("--device")
 
 
 def selected_action(argv):
@@ -71,13 +100,12 @@ def selected_action(argv):
 
 def project_arguments(parser):
     parser.add_argument("--project", metavar="DIR", help="project root directory (default: search upward)")
-    parser.add_argument("-c", "--config", metavar="FILE", help="TOML configuration file, relative to project root")
     parser.add_argument("--allow-providers", action="store_true", help="enable reviewed project-local Python providers")
 
 
 def parser(extra_actions=(), options=(), *, remote=False):
     root = argparse.ArgumentParser(prog="devtool", description="Project-defined engineering command runner",
-                                   epilog="Any configured command can be invoked by name; use devtool list. Arguments after -- are passed to a single-command task.",
+                                   epilog="Use COMMAND --profile FILE and, for managed operations, --device FILE. Pass task arguments after --.",
                                    allow_abbrev=False)
     root.add_argument("--version", action="version", version=__version__)
     project_arguments(root)

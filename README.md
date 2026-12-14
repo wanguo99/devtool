@@ -8,7 +8,7 @@ Devtool simplifies development and operations by running project-defined command
 
 Use the architecture-appropriate Linux executable. Build it with `./scripts/build-binary.sh` (Docker), or `./devtool build binary` in this source checkout. For offline packaging, set `DEVTOOL_BINARY_BUILDER` to a trusted local SHA-256 image ID. The output is `dist/linux-$(uname -m)/devtool`; see [binary distribution](docs/binary.md). Copy this single file into any project. The executable contains its Python runtime; configured external commands still require their project tools.
 
-For source development the repository launcher requires Python 3.11+; no runtime third-party Python dependencies are needed. The executable discovers a local `output/.profile.toml` selection or `devtool.toml` in the current directory or an ancestor (hidden selection takes precedence). `--project DIR` selects the project root, and `-c FILE` / `--config FILE` selects a TOML file relative to that root (or an absolute file). Project configuration uses TOML.
+For source development the repository launcher requires Python 3.11+; no runtime third-party Python dependencies are needed. The executable discovers a local `output/.profile.toml` selection or `devtool.toml` in the current directory or an ancestor (hidden selection takes precedence). `--project DIR` selects the project root, and `--profile FILE` after the command selects a TOML file relative to that root (or an absolute file). Project configuration uses TOML.
 
 ## 2. Integrate Devtool into a project
 
@@ -72,8 +72,8 @@ project/
 
 ```sh
 ./devtool build                         # default file or symlink
-./devtool -c configs/config-b.toml download
-./devtool -c configs/config-b.toml build
+./devtool download --profile configs/config-b.toml
+./devtool build --profile configs/config-b.toml
 ./devtool config --profile configs/config-b.toml  # save one validated profile
 ./devtool config --profile                       # select a profile by number
 ./devtool config --show                          # check both selections
@@ -540,9 +540,9 @@ and digests. See [the configuration reference](docs/configuration.md#component-p
 for mounts and operation semantics.
 
 ```sh
-./devtool -c examples/component.toml validate
-./devtool -c examples/component.toml plan build
-./devtool -c examples/component.toml plan build web
+./devtool validate --profile examples/component.toml
+./devtool plan build --profile examples/component.toml
+./devtool plan build web --profile examples/component.toml
 ```
 
 Declare source-relative `image.inputs` alongside the image command. The controller supplies build directories and packaging parameters through the environment. The component owns incremental compilation. Each invocation exports a fresh

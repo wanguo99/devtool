@@ -22,10 +22,10 @@ def add_parser(sub):
     p.add_argument("--dry-run", action="store_true", help="resolve the remote path without SSH or file changes")
 
 
-def main(args, *, password_host=None, password=None):
+def main(args, profile, *, password_host=None, password=None):
     root = project_root(args.project)
     try:
-        selection = find_config(args.project, config=args.config)
+        selection = find_config(args.project, config=profile)
         project = read_identity(selection.path, root=selection.root)
         prefix = project.remote_workspace_prefix
         prefixes = project.prefixes

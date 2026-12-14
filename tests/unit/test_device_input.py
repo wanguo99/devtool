@@ -80,13 +80,13 @@ class Devices(unittest.TestCase):
                 read_project(self.project)
 
     def test_selection_and_binding(self):
-        checked = self.invoke("--device-config=host.toml", "device-check", "-c", "project.toml")
+        checked = self.invoke("device-check", "--device=host.toml", "--profile", "project.toml")
         self.assertTrue(json.loads(checked)["project_checked"])
-        result = self.invoke("-c", "project.toml", "deploy", "--device-config", "host.toml", "--dry-run")
+        result = self.invoke("deploy", "--profile", "project.toml", "--device", "host.toml", "--dry-run")
         self.assertEqual(json.loads(result)["tasks"]["web"]["commands"][0][-1], "2-4")
         self.assertNotIn("example.invalid", result)
         self.assertFalse((self.root / "output").exists())
-        self.assertEqual(json.loads(self.invoke("device-check", "--device-config", "host.toml"))["profiles"], ["edge"])
+        self.assertEqual(json.loads(self.invoke("device-check", "--device", "host.toml"))["profiles"], ["edge"])
 
     def test_only_approved_fields(self):
         project = read_project(self.project)
@@ -103,23 +103,23 @@ class Devices(unittest.TestCase):
                 read_project(self.project)
 
     def test_cache_source_is_explicit_and_deploy_only(self):
-        flags = ("-c", "project.toml", "--device-config", "host.toml")
+        flags = ("--profile", "project.toml", "--device", "host.toml")
         with patch("devtool_core.delivery.managed._call", side_effect=AssertionError("offline")):
-            self.invoke(*flags, "deploy", "--dry-run", "--cache-from", "/remote/previous")
+            self.invoke("deploy", *flags, "--dry-run", "--cache-from", "/remote/previous")
             for root in ("", "/", "relative", "/root/../other", "/a//b", "host:/remote"):
-                self.invoke(*flags, "deploy", "--dry-run", "--cache-from", root, fail=True)
+                self.invoke("deploy", *flags, "--dry-run", "--cache-from", root, fail=True)
             for op in ("status", "update", "device-check"):
-                self.invoke(*flags, op, "--cache-from", "/remote/previous", fail=True)
+                self.invoke(op, *flags, "--cache-from", "/remote/previous", fail=True)
 
     def test_unbound_managed_commands_never_fall_back(self):
-        self.invoke("-c", "project.toml", "plan", "deploy", fail=True)
-        self.invoke("-c", "project.toml", "plan", "deploy", "--device-config", "host.toml")
-        self.invoke("--device-config", "host.toml", "deploy", fail=True)
-        self.invoke("-c", "host.toml", "validate", fail=True)
+        self.invoke("plan", "deploy", "--profile", "project.toml", fail=True)
+        self.invoke("plan", "deploy", "--profile", "project.toml", "--device", "host.toml")
+        self.invoke("deploy", "--device", "host.toml", fail=True)
+        self.invoke("validate", "--profile", "host.toml", fail=True)
 
     def test_unbound_export_and_mismatch(self):
         self.device.unlink()
-        declaration = json.loads(self.invoke("-c", "project.toml", "device-export"))
+        declaration = json.loads(self.invoke("device-export", "--profile", "project.toml"))
         self.assertIn("{{device.cores[0]}}", declaration["tasks"]["web"]["commands"][0])
         with self.assertRaises(DevtoolError):
             bind(declaration, {}, {"other": {}})
@@ -129,10 +129,10 @@ class Devices(unittest.TestCase):
             with self.subTest(mode=mode):
                 self.device.chmod(mode)
                 before = self.device.stat()
-                for flags in ([], ["-c", "project.toml"]):
-                    result = self.invoke(*flags, "device-check", "--device-config", "host.toml")
+                for flags in ([], ["--profile", "project.toml"]):
+                    result = self.invoke("device-check", *flags, "--device", "host.toml")
                     self.assertEqual(json.loads(result)["project_checked"], bool(flags))
-                self.invoke("-c", "project.toml", "plan", "deploy", "--device-config", "host.toml")
+                self.invoke("plan", "deploy", "--profile", "project.toml", "--device", "host.toml")
                 after = self.device.stat()
                 self.assertEqual((after.st_mode, after.st_ctime_ns), (before.st_mode, before.st_ctime_ns))
 
@@ -140,11 +140,11 @@ class Devices(unittest.TestCase):
         text = self.device.read_text()
         for key in ("canary", "ssh-ed25519 " + "A" * 68, "ssh-ed25519 " + "A" * 68 + "\\nextra"):
             self.device.write_text(text.replace("[device]", '[device]\nhost_key="' + key + '"'))
-            self.invoke("device-check", "--device-config", "host.toml", fail=True)
+            self.invoke("device-check", "--device", "host.toml", fail=True)
 
     def test_device_input_rejections(self):
-        check = ("device-check", "--device-config", "host.toml")
-        for flags in (("--host", "tester@other"), ("--device-config=host.toml",), ("--ssh-auth", "key"),
+        check = ("device-check", "--device", "host.toml")
+        for flags in (("--host", "tester@other"), ("--device=host.toml",), ("--ssh-auth", "key"),
                       ("--", "trailing"), ("--environment", "file")):
             self.invoke(*check, *flags, fail=True)
         self.device.chmod(0o666)
@@ -156,7 +156,7 @@ class Devices(unittest.TestCase):
         alias.unlink()
         link = self.root / "link.toml"
         link.symlink_to(self.device)
-        self.invoke("device-check", "--device-config", link.name, fail=True)
+        self.invoke("device-check", "--device", link.name, fail=True)
         self.device.write_text('[device]\npassword="parse-canary')
         self.invoke(*check, fail=True)
 
@@ -175,3 +175,48 @@ class Devices(unittest.TestCase):
         for cidr in ("192.0.2.1/26", "192.0.2.0/31", "invalid"):
             with self.assertRaises(DevtoolError):
                 bind(graph, {}, {"demo": {"nets": [cidr]}})
+
+    def test_default_selection_overrides_and_isolation(self):
+        self.invoke("config", "--profile", "project.toml", "--device", "host.toml")
+        self.assertTrue(json.loads(self.invoke("device-check"))["project_checked"])
+        explicit = self.invoke("plan", "deploy", "--profile", "project.toml", "--device", "host.toml")
+        self.assertEqual(self.invoke("plan", "deploy"), explicit)
+        alternate = self.root / "alternate.toml"
+        alternate.write_text(self.device.read_text().replace("2-4", "3-6"))
+        self.assertIn("3-6", self.invoke("plan", "deploy", "--device", alternate.name))
+        self.assertEqual(self.invoke("plan", "deploy"), explicit)
+        self.invoke("device-check", "--device", "missing.toml", fail=True)
+        self.invoke("device-check", "--profile", "missing.toml", fail=True)
+        self.invoke("device-check", "--device", fail=True)
+        self.invoke("device-check", "--profile=", fail=True)
+        self.device.unlink()
+        self.invoke("device-check", fail=True)
+        self.invoke("device-export")
+        self.invoke("validate")
+        self.invoke("device-check", "--device", alternate.name)
+        self.device.symlink_to(alternate)
+        self.invoke("device-check", fail=True)
+        self.project.unlink()
+        self.invoke("device-check", "--device", alternate.name, fail=True)
+
+    def test_lifecycle_uses_checked_defaults_and_ordinary_tasks_stay_local(self):
+        self.invoke("config", "--profile", "project.toml", "--device", "host.toml")
+        with patch("devtool_core.cli.managed.password_session"), \
+                patch("devtool_core.delivery.managed.run", return_value={"state": "READY"}) as remote:
+            self.invoke("status")
+            self.assertEqual(remote.call_args.kwargs["host"], "tester@example.invalid")
+            self.device.write_text(self.device.read_text().replace("profiles.edge", "profiles.other"))
+            self.invoke("status", fail=True)
+            remote.assert_called_once()
+            (self.root / "ordinary.toml").write_text('[commands]\nstatus=["echo","local"]\n')
+            self.assertIn("local", self.invoke("status", "--profile", "ordinary.toml", "--dry-run"))
+            remote.assert_called_once()
+
+    def test_forwarding_boundary_and_retired_flags(self):
+        (self.root / "local.toml").write_text('[commands]\nprobe=["echo"]\n')
+        flags = ("--profile", "forwarded.toml", "--device", "arg")
+        plan = json.loads(self.invoke("plan", "probe", "--profile", "local.toml", "--", *flags))
+        self.assertEqual(plan["steps"][0]["argv"], ["echo", *flags])
+        for old in ("--device-config", "--config", "-c"):
+            self.invoke("device-check", old, "host.toml", fail=True)
+        self.invoke("validate", "--profile", "local.toml", "--profile", "project.toml", fail=True)

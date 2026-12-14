@@ -127,7 +127,7 @@ name one retired instance explicitly. Supply its absolute instance root.
 The worker finds the private cache below that root.
 
 ```sh
-./devtool -c project.toml deploy --device-config host.toml \
+./devtool deploy --profile project.toml --device host.toml \
   --cache-from /srv/previous-instance --request-id install-2
 ```
 
@@ -181,7 +181,7 @@ mounts. Cleanup checks the generated project, role and owner labels.
 
 ## CLI
 
-Use `-c PROJECT` for the latest eligible release of the current component
+Use `--profile PROJECT` for the latest eligible release of the current component
 project. Use `--build-id` for an explicit sealed batch. Independent delivery
 requires `--image DIR --expected-root SHA` from an approved source. The
 controller verifies the sealed declaration and OCI inventories before
@@ -189,8 +189,8 @@ contacting a target. Verify the controller distribution independently.
 Do not take trust inputs or executable verification code from a bundle.
 
 ```sh
-./devtool -c project.toml deploy --device-config host.toml --plan-only
-./devtool -c project.toml status --device-config host.toml
+./devtool deploy --profile project.toml --device host.toml --plan-only
+./devtool status --profile project.toml --device host.toml
 ```
 
 Use `--plan-only` to verify the actual local release offline. A dry run

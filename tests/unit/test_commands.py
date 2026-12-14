@@ -54,7 +54,7 @@ class Commands(unittest.TestCase):
         (self.root / "variant.toml").write_text('include = "devtool.toml"\n[command_parts]\nextra_arg = ["--debug"]\n')
         for args in (("validate",), ("plan", "build"), ("build",)):
             with self.subTest(args=args):
-                code, _, error = self.call("-c", "variant.toml", *args)
+                code, _, error = self.call(*args, "--profile", "variant.toml")
                 self.assertNotEqual(code, 0)
                 self.assertRegex(error, "variant.toml.*unused command part 'extra_arg'.*'extra_args'")
                 self.assertFalse((self.root / "ran").exists())
@@ -80,9 +80,9 @@ class Commands(unittest.TestCase):
                 "tasks": {"component": {"source": {"url": "https://example.invalid/component.git"},
                     "build_commands": [["echo", "--platform", platform]]}}}))
         self.config.symlink_to("configs/alpha.toml")
-        for selected, platform, options in (("alpha", "target-a", ()), ("beta", "target-b", ("-c", "configs/beta.toml"))):
+        for selected, platform, options in (("alpha", "target-a", ()), ("beta", "target-b", ("--profile", "configs/beta.toml"))):
             path = profiles / (selected + ".toml")
-            code, out, err = self.call(*options, "plan", "build", "component")
+            code, out, err = self.call("plan", "build", "component", *options)
             self.assertEqual(code, 0, err)
             plan = json.loads(out)
             self.assertEqual(plan["root"], str(self.root))
@@ -92,26 +92,26 @@ class Commands(unittest.TestCase):
             self.assertEqual(plan["steps"][0]["env"]["DEVTOOL_CONFIG"], str(path))
             self.assertEqual(plan["steps"][0]["env"]["DEVTOOL_PROJECT_ROOT"], str(self.root))
             self.assertEqual(plan["transfer_history"]["path"], str(self.root / ".cache/transfer.jsonl"))
-            code, out, err = self.call(*options, "plan", "download", "component")
+            code, out, err = self.call("plan", "download", "component", *options)
             self.assertEqual(code, 0, err)
             argv = json.loads(out)["steps"][0]["argv"]
             self.assertEqual(argv[argv.index("--root") + 1], str(self.root))
             self.assertEqual(argv[argv.index("--path") + 1], "source/component")
         self.assertFalse((self.root / "source").exists())
         self.assertFalse((profiles / "source").exists())
-        self.assertNotEqual(self.call("-c", "missing.toml", "exec", "--", "true")[0], 0)
+        self.assertNotEqual(self.call("exec", "--profile", "missing.toml", "--", "true")[0], 0)
 
     def test_config_selection_from_subdirectory_and_init(self):
         self.load({"commands": {"test": ["echo", "default"]}})
         child = self.root / "nested"
         child.mkdir()
         alternate = self.root / "profiles/alternate.toml"
-        code, _, err = self.call("-c", "profiles/alternate.toml", "init")
+        code, _, err = self.call("init", "--profile", "profiles/alternate.toml")
         self.assertEqual(code, 0, err)
         self.assertTrue(alternate.is_file())
-        self.assertNotEqual(self.call("-c", "profiles/alternate.toml", "init")[0], 0)
+        self.assertNotEqual(self.call("init", "--profile", "profiles/alternate.toml")[0], 0)
         with patch("pathlib.Path.cwd", return_value=child), contextlib.redirect_stdout(io.StringIO()) as out:
-            self.assertEqual(main(["-c", "profiles/alternate.toml", "plan", "test"]), 0)
+            self.assertEqual(main(["plan", "test", "--profile", "profiles/alternate.toml"]), 0)
             self.assertEqual(json.loads(out.getvalue())["root"], str(self.root))
 
     def test_config_command_selects_default_and_preserves_temporary_override(self):
@@ -126,7 +126,7 @@ class Commands(unittest.TestCase):
         self.assertFalse((self.root/"devtool.toml").exists())
         self.assertEqual(self.config.readlink(), Path("../configs/a.toml"))
         self.assertIn("Profile: configs/a.toml", self.call("config", "--show")[1])
-        self.assertIn(str(second), self.call("-c", "configs/b.toml", "validate")[1])
+        self.assertIn(str(second), self.call("validate", "--profile", "configs/b.toml")[1])
         self.assertEqual(self.config.resolve(), first)
         self.assertEqual(self.call("config", "--profile", "configs/b.toml")[0], 0)
         self.assertEqual(self.config.readlink(), Path("../configs/b.toml"))
@@ -137,7 +137,7 @@ class Commands(unittest.TestCase):
         invalid.write_text('{"commands":{"test":[]}}')
         self.assertNotEqual(self.call("config", "--profile", "configs/invalid.toml")[0], 0)
         self.assertNotEqual(self.call("config", "--profile", "configs/missing.toml")[0], 0)
-        self.assertNotEqual(self.call("-c", "configs/a.toml", "config", "--profile", "configs/b.toml")[0], 0)
+        self.assertNotEqual(self.call("config", "--profile", "configs/a.toml", "--profile", "configs/b.toml")[0], 0)
         self.assertEqual(self.config.resolve(), second)
         self.assertFalse((self.base / "state").exists())
 

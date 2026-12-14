@@ -38,7 +38,7 @@ class OutputTests(unittest.TestCase):
         new = self.root/'output/.profile.toml'
         self.assertEqual(new.readlink(),Path('../configs/base.toml'))
         self.assertEqual(old.readlink(),Path('configs/base.toml'))
-        self.assertEqual(self.call('-c','configs/other.toml','plan','check')[0],0)
+        self.assertEqual(self.call('plan','check','--profile','configs/other.toml')[0],0)
         self.assertEqual(new.resolve(),old.resolve())
 
     def test_custom_root_and_workspace_collision(self):

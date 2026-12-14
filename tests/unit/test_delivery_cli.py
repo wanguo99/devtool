@@ -49,7 +49,7 @@ class ManagedCLI(unittest.TestCase):
     def invoke(self, *arguments, error=False):
         output = io.StringIO()
         with redirect_stdout(output), redirect_stderr(output):
-            status = main(["--project", str(self.root), "--device-config", "host.toml", *arguments])
+            status = main(["--project", str(self.root), *arguments, "--device", "host.toml"])
         self.assertEqual(status != 0, error, output.getvalue())
         return output.getvalue()
 
@@ -137,4 +137,14 @@ class ManagedCLI(unittest.TestCase):
             self.invoke("deploy", "--grant", "maintenance", *self.release, "--verifier", "other", error=True)
         self.invoke("deploy", "--grant", "maintenance", "--build-id", "unsealed", error=True)
         self.invoke("deploy", "--grant", "maintenance", *self.release[:-2], error=True)
+        self.run_remote.assert_not_called()
+
+    def test_approved_image_does_not_inherit_a_workspace_profile(self):
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(main(["--project", str(self.root), "config", "--device", "host.toml"]), 0)
+        (self.root / "devtool.toml").write_text("invalid project")
+        with redirect_stdout(io.StringIO()) as output:
+            code = main(["--project", str(self.root), "deploy", "--plan-only", *self.release])
+        self.assertEqual(code, 0)
+        self.assertTrue(json.loads(output.getvalue())["image_checked"])
         self.run_remote.assert_not_called()

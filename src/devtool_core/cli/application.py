@@ -16,7 +16,7 @@ from ..execution.preflight import inspect_plan
 from ..execution.state import StateStore, state_directory
 from ..execution.secrets import secret_values
 from ..runtime.ssh_session import command_options, password_session, endpoint
-from .arguments import ACTIONS, CORE_COMMANDS, command_index, selected_action, parser, overrides, forwarded_arguments, project_arguments
+from .arguments import ACTIONS, CORE_COMMANDS, command_index, selections, selected_action, parser, overrides, forwarded_arguments, project_arguments
 
 
 def init_project(path: str | None, name: str | None, config: str | None = None):
@@ -33,9 +33,9 @@ def init_project(path: str | None, name: str | None, config: str | None = None):
     print(destination)
 
 
-def project_context(args, allow_adhoc=False, direct=False):
+def project_context(args, profile, allow_adhoc=False, direct=False):
     try:
-        selection = find_config(args.project, config=args.config)
+        selection = find_config(args.project, config=profile)
         return (read_identity(selection.path, root=selection.root, include_transfer_history=direct) if allow_adhoc
                 else read_project(selection.path, root=selection.root, allow_providers=args.allow_providers))
     except ConfigNotFound:
@@ -97,10 +97,12 @@ def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     try:
         from . import device
-        if device.selected(argv):
-            return device.main(argv)
+        argv, profile, device_path = selections(argv)
+        preloaded = device.dispatch(argv, profile, device_path)
+        if isinstance(preloaded, int):
+            return preloaded
         argv, password_host, auth_selected, password = command_options(argv)
-    except (OSError, DevtoolError) as exc:
+    except (OSError, DevtoolError, UnicodeError, json.JSONDecodeError) as exc:
         print(f"devtool: {exc}", file=sys.stderr)
         return 2
     index=command_index(argv)
@@ -118,11 +120,11 @@ def main(argv=None):
         prefix = global_parser.parse_args(argv[:index])
         arguments = argv[index+1:]
         try:
-            if prefix.config is not None:
-                root = find_config(prefix.project, config=prefix.config).root
+            if profile is not None:
+                root = find_config(prefix.project, config=profile).root
             else:
                 root = project_root(prefix.project)
-            if (prefix.project or prefix.config) and not any(a == "--root" or a.startswith("--root=") for a in arguments):
+            if (prefix.project or profile) and not any(a == "--root" or a.startswith("--root=") for a in arguments):
                 arguments += ["--root", str(root)]
             return artifact_main(arguments)
         except (DevtoolError, OSError) as exc:
@@ -139,15 +141,14 @@ def main(argv=None):
         forwarded = tuple(argv[split+1:])
         argv = argv[:split]
     try:
-        preloaded=None
         # Project-specific flags are an optional configuration extension. Load
         # the project once before parsing them; never load providers for help.
-        if ID.fullmatch(action) and (action not in CORE_COMMANDS or action == "task"):
+        if preloaded is None and ID.fullmatch(action) and (action not in CORE_COMMANDS or action == "task"):
             prefix_parser=argparse.ArgumentParser(add_help=False)
             project_arguments(prefix_parser)
             prefix=prefix_parser.parse_args(argv[:command_index(argv)])
             if "--help" not in argv and "-h" not in argv:
-                preloaded=project_context(prefix)
+                preloaded=project_context(prefix, profile)
         if (preloaded and any(task.forward_args for task in preloaded.tasks.values()) and action not in CORE_COMMANDS
                 and not (action == "download" and "--refresh" in argv)):
             outer_index = command_index(argv)
@@ -175,20 +176,18 @@ def main(argv=None):
             if forwarded:
                 raise DevtoolError("remote prepare does not accept forwarded arguments")
             from .remote import main as remote_main
-            return remote_main(args, password_host=password_host, password=password)
+            return remote_main(args, profile, password_host=password_host, password=password)
         if forwarded and action in {"config", "init", "list", "validate", "history", "show"}:
             raise DevtoolError("arguments after -- are only for project tasks or exec")
         if auth_selected and action in ("config", "init", "list", "validate", "history", "show", "exec"):
             raise DevtoolError("SSH authentication options require a native SSH task or cooperating remote adapter")
         if args.command == "config":
-            if args.config is not None:
-                raise DevtoolError("use config --profile FILE to save a profile")
             return configure(args)
         if args.command == "init":
-            init_project(args.project, args.name, args.config)
+            init_project(args.project, args.name, profile)
             return 0
         action = args.planned if args.command == "plan" else args.command
-        project = preloaded or project_context(args, allow_adhoc=action in ("exec","history","show"), direct=action=="exec")
+        project = preloaded or project_context(args, profile, allow_adhoc=action in ("exec","history","show"), direct=action=="exec")
         if args.command in ("history", "show"):
             store = StateStore(state_directory(project.name, project.root))
             data = store.history(args.limit) if args.command == "history" else store.read(args.operation)
