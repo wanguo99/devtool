@@ -42,7 +42,7 @@ def source_spec(source, env, label):
     if kind != "git":
         raise DevtoolError(f"{label}: unknown source type")
     branch = expand(source.get("branch"), env, label + ".branch")
-    if branch.startswith("-") or url.startswith("-"):
+    if branch.startswith("-") or url.startswith("-") or re.match(r"https?://[^/]+@", url, re.I):
         raise DevtoolError(f"{label}: invalid branch or URL")
     return Source(url, kind, default, branch, modules)
 

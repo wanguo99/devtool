@@ -25,4 +25,5 @@ def run(root, args):
     if args.group == "build":
         from ..execution.runner import run_build
         return run_build(args, config)
-    raise DevtoolError(f"{args.group} executor unavailable")
+    from ..sources.groups import run_source
+    return run_source(args, config)
