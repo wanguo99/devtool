@@ -38,10 +38,10 @@ build = 'echo image >> log'
     def test_sequence(self):
         output = self.cli("build", "--debug", "--jobs", "3")
         self.assertEqual(output.splitlines(), [
-            f"======== task-{name} [build] ========" for name in ("base", "first", "second", "image")
+            f"======== build-{name} ========" for name in ("base", "first", "second", "image")
         ])
         self.cli("build", "image")
-        self.assertEqual(self.cli("clean", "first").strip(), "======== task-first [clean] ========")
+        self.assertEqual(self.cli("clean", "first").strip(), "======== clean-first ========")
         self.cli("clean")
         self.assertEqual((self.root / "log").read_text().splitlines(),
                          ["debug 3", "first", "first", "image", "image", "clean-first", "clean-first", "clean-base"])

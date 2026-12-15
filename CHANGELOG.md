@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.21.5
+
+- Show the action and task together in headings, for example `======== build-hello ========`.
+
 ## 0.21.4
 
 - Mark every executed build, clean and distclean task with a plain-text heading before its command runs.

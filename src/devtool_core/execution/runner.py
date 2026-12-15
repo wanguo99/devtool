@@ -12,7 +12,7 @@ def run_build(args, config, tasks):
         command = getattr(task, args.action)
         if not command:
             continue
-        print(f"======== task-{task.name} [{args.action}] ========", flush=True)
+        print(f"======== {args.action}-{task.name} ========", flush=True)
         status, build = execute(config, task, args, command)
         if status:
             print(f"{task.name}: exit {status}", file=sys.stderr)
