@@ -34,3 +34,8 @@ build = "touch later"
             self.build.with_name("build-baseline.toml").write_text(f'[env]\nROOT="."\n{key}="x"')
             self.cli("config", "set", "--build", "demo", code=2)
         self.assertFalse(self.output.exists())
+
+    def test_diagnostic_names_flat_field(self):
+        self.build.write_text(self.build.read_text().replace('build_dir = "hello"', 'build_dir = "$MISSING"'))
+        error = self.cli("build", "--config", "demo", code=2)
+        self.assertIn("tasks.hello.build_dir: undefined variable MISSING", error)

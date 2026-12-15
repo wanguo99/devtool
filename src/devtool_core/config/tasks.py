@@ -57,7 +57,7 @@ def decode(name, task, env):
     build = {key: value for key, value in task.items() if key not in ("source_dir", "source")}
     if not build and not source:
         raise DevtoolError(f"{label}: missing source or build")
-    values = {k: expand(v, env, f"{label}.build.{k}") for k, v in build.items()
+    values = {k: expand(v, env, f"{label}.{k}") for k, v in build.items()
               if k in ("builder_image", "build_dir")}
     command = text(build["build"], label + ".build") if "build" in build else None
     clean = text(build["clean"], label + ".clean") if "clean" in build else None
