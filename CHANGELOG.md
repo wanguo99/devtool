@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Restart only running, owned services in the selected deployment scope.
+
 - Use top-level build, clean and distclean. Define actions and deployment services directly on tasks. Old nested task tables and command suffixes are rejected.
 
 - Dispatch optional distclean commands by task. Full distclean also removes project image output.
@@ -129,6 +131,8 @@
 - Report the Python 3.11 requirement when a consumer reads TOML without `tomllib`.
 
 ## Unreleased
+
+- Restart only running, owned services in the selected deployment scope.
 
 - Use top-level build, clean and distclean. Define actions and deployment services directly on tasks. Old nested task tables and command suffixes are rejected.
 

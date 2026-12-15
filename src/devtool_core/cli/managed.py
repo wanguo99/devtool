@@ -20,8 +20,11 @@ def authorize(action, required, grants, *, test_only=None, offline_only=None, al
 def run_deploy(args, config, image_root):
     deployment = plan(decode(config.data), args.action, args.task)
     required = deployment.settings.get("required", {}).get(args.action, [])
+    if args.action == "restart":
+        start = deployment.settings.get("required", {}).get("start", [])
+        required = list(dict.fromkeys([*start, *required]))
     if args.dry_run:
-        services = deployment.document["services"]
+        services = deployment.services
         print(json.dumps(dict(mode="offline-plan", action=args.action, project=deployment.document["name"],
                               config=config.name, image_root=str(image_root.relative_to(config.root)) if image_root else None,
                               modules=deployment.modules, services=list(services),
@@ -29,7 +32,9 @@ def run_deploy(args, config, image_root):
                               required=required, image_checked=False, target_checked=False,
                               activation_allowed=False)))
         return 0
-    # No trusted source of installed restrictions or verified archive until 06/08.
+    # Restart checks the installed policy during target inspection.
     authorize(args.action, required, args.grant, allow_test_only=args.allow_test_only)
+    if args.action == "restart" and deployment.settings.get("offline_only"):
+        raise DevtoolError("offline-only deployment cannot restart")
     with transport(deployment.device) as run:
-        return operate(run, deployment, args.action)
+        return operate(run, deployment, args.action, allow_test_only=args.allow_test_only)

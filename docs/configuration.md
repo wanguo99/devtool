@@ -52,3 +52,11 @@ Try the [synthetic entry](../examples/basic/configs/deploy/lab.toml) from the so
 The deployment entry declares a device, a deployment and a set of modules. The dependencies of `tasks.all` define the complete scenario. An explicit module selects just its services. Each service declares an image key, a container and a command. The generated Compose entry runs the command and optional check through the container's shell. Only fields bound through `deployment.public` participate in variable substitution. Keep connection credentials and private file data out of the public table.
 
 Use `--dry-run` to see the selected modules, services and image keys without opening a connection. Install and update previews require the saved BUILD and its image directory. The preview cannot verify package contents, restrictions or target availability. Install, update and start are blocked until these checks are available. Status, logs, stop and clean require a matching project, service, working directory and ownership label. Clean removes stopped containers in scope and retains data.
+
+### Restart
+
+Set `restart = "docker container restart"` under each module's `[tasks.NAME]`. Optional `--timeout N` sets a stop timeout in seconds. The engine supplies the verified container ID and accepts no additional targets or shell fragments. The container's own restart policy remains a separate Compose field.
+
+`deploy restart [MODULE]` needs only DEPLOY. Preview with `--dry-run` without opening SSH. Both modes omit one-shot services. Execution preflights all selected containers, skips non-running ones, rechecks identity before each restart and verifies running state afterwards. The first failure stops subsequent operations. A running state does not establish application readiness.
+
+Restart inherits start grants and adds any restart grants. Offline-only deployments are blocked. For newly created services, pass verified boolean `test_only` and `offline_only` to `Deployment.render` to record the `devtool.managed.restriction` label. Only normal and explicitly authorized test containers (`--allow-test-only`) may restart. Offline, missing or unknown labels block restart. The candidate still lacks the install/update path to provision these labels on existing fleets.

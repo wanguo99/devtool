@@ -5,6 +5,7 @@ import re
 from ..model import DevtoolError, NAME, strings
 
 OWNER = "devtool.managed.owner"
+RESTRICTION = "devtool.managed.restriction"
 SHELL = ["/bin/sh", "-ec"]
 RESERVED = {"build", "pull_policy", "extends", "deploy", "profiles", "env_file", "volumes_from",
             "provider", "develop", "post_start", "pre_stop", "label_file", "cgroup_parent",

@@ -1,6 +1,7 @@
 include = "deploy-baseline.toml"
 
 [tasks.example]
+restart = "docker container restart"
 dependencies = []
 
 [tasks.all]

@@ -8,7 +8,7 @@ ACTIONS = {
     "build": (),
     "clean": (),
     "distclean": (),
-    "deploy": ("install", "update", "start", "stop", "clean", "status", "logs"),
+    "deploy": ("install", "update", "start", "restart", "stop", "clean", "status", "logs"),
 }
 
 

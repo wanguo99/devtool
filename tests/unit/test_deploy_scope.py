@@ -16,7 +16,7 @@ from devtool_core.config.device import decode
 from devtool_core.delivery.managed_target import operate, transport
 from devtool_core.model import DevtoolError
 from devtool_core.planning.device import plan
-from devtool_core.runtime.compose import OWNER
+from devtool_core.runtime.compose import OWNER, RESTRICTION
 
 SAMPLE = r"""
 [device]
@@ -38,6 +38,8 @@ networks = { demo = { ipam = { config = [{ subnet = "$SUBNET" }] } } }
 
 [tasks.all]
 dependencies = ["front", "store"]
+[tasks.store]
+restart = "docker container restart --timeout 5"
 [tasks.store.services.setup]
 image = "shared"
 command = "true"
@@ -50,6 +52,7 @@ command = "exec sleep 30"
 check = "kill -0 1"
 container = { container_name = "demo-server", network_mode = "none" }
 [tasks.front]
+restart = "docker container restart"
 dependencies = ["store"]
 [tasks.front.services.client]
 image = "shared"
@@ -70,13 +73,14 @@ class Target:
         self.states = {"setup": "exited", "server": "running", "client": "running"}
         self.owner = "/srv/demo"
         self.fail = None
+        self.policy = {"client": "normal", "server": "normal"}
 
     def __call__(self, *argv):
         self.calls.append(argv)
         if argv[0] == "inspect":
             key = argv[-1].removeprefix("demo-")
             identity = str(list(self.states).index(key)) * 64
-            labels = {OWNER: self.owner, "com.docker.compose.project": "demo",
+            labels = {OWNER: self.owner, RESTRICTION: self.policy.get(key), "com.docker.compose.project": "demo",
                       "com.docker.compose.service": key,
                       "com.docker.compose.project.working_dir": "/srv/demo"}
             result = " ".join(map(json.dumps, [identity, "/" + argv[-1], self.states[key], labels]))
@@ -167,6 +171,59 @@ class DeployScope(unittest.TestCase):
         with self.assertRaises(DevtoolError):
             operate(self.target, plan(decode(self.data), "logs"), "logs")
         self.assertEqual(len(self.target.calls), 1)
+
+    def test_restart_scope_and_order(self):
+        full = plan(decode(self.data), "restart")
+        self.assertEqual(list(full.document["services"]), ["server", "client"])
+        self.assertEqual(operate(self.target, full, "restart"), 0)
+        self.assertEqual([c for c in self.target.calls if c[0] != "inspect"],
+                         [("restart", "--timeout", "5", "1"*64), ("restart", "2"*64)])
+        self.assertNotIn("demo-setup", [c[-1] for c in self.target.calls])
+        self.target.calls.clear()
+        self.target.states["server"] = "exited"
+        self.assertEqual(operate(self.target, full, "restart"), 0)
+        self.assertEqual([c for c in self.target.calls if c[0] != "inspect"], [("restart", "2"*64)])
+        self.target.calls.clear()
+        self.target.states["client"] = "paused"
+        self.assertEqual(operate(self.target, plan(decode(self.data), "restart", "front"), "restart"), 0)
+        self.assertEqual([c[-1] for c in self.target.calls], ["demo-client"])
+
+    def test_restart_restrictions_and_failure(self):
+        full = plan(decode(self.data), "restart")
+        for value in [None, "offline", "test", "other"]:
+            self.target.policy["client"] = value
+            with self.assertRaises(DevtoolError):
+                operate(self.target, full, "restart", allow_test_only=value != "test")
+        self.assertEqual({c[0] for c in self.target.calls}, {"inspect"})
+        self.target.policy["client"] = "test"
+        self.assertEqual(operate(self.target, full, "restart", allow_test_only=True), 0)
+        self.target.calls.clear()
+        self.target.fail = "1"*64
+        self.assertEqual(operate(self.target, full, "restart", allow_test_only=True), 33)
+        self.assertEqual([c[-1] for c in self.target.calls if c[0] == "restart"], ["1"*64])
+        self.target.owner = "foreign"
+        with self.assertRaises(DevtoolError):
+            operate(self.target, full, "restart")
+
+    def test_restart_changed_target(self):
+        full = plan(decode(self.data), "restart")
+        def changing(*argv):
+            if len(self.target.calls) == 2:
+                self.target.states["server"] = "exited"
+            return self.target(*argv)
+        with self.assertRaisesRegex(DevtoolError, "changed"):
+            operate(changing, full, "restart")
+        self.assertEqual({c[0] for c in self.target.calls}, {"inspect"})
+
+    def test_restart_command_and_labels(self):
+        selected = plan(decode(self.data), "restart", "front")
+        for test, offline, expected in [(True, False, "test"), (False, True, "offline"), (False, False, "normal")]:
+            doc = selected.render({"shared": "sha256:" + "1"*64}, test_only=test, offline_only=offline)
+            self.assertEqual(doc["services"]["client"]["labels"][RESTRICTION], expected)
+        for command in ["docker container restart other", "docker container restart; echo bad", "echo xyz"]:
+            self.data["tasks"]["front"]["restart"] = command
+            with self.assertRaises(DevtoolError):
+                decode(self.data)
 
     def test_restrictions(self):
         for action in ("start", "install", "update"):
@@ -277,6 +334,14 @@ class DeployScope(unittest.TestCase):
             alias.unlink()
             invoke("start", "--allow-test-only", "--grant", "permit", expected=2)
             invoke("start", "--dry-run")
+            preview = json.loads(invoke("restart", "--dry-run"))
+            self.assertEqual(preview["services"], ["server", "client"])
+            self.assertIsNone(preview["image_root"])
+            self.assertEqual(preview["required"], ["permit"])
+            invoke("restart", expected=2)
+            sample.write_text(sample.read_text().replace("[deployment]", "[deployment]\noffline_only = true"))
+            invoke("restart", "--grant", "permit", "--allow-test-only", expected=2)
+            sample.write_text(sample.read_text().replace("offline_only = true", ""))
             invoke("update", "--dry-run", expected=2)
             (output / "build.toml").symlink_to("../configs/build/package.toml")
             invoke("update", "--dry-run", expected=2)
@@ -289,6 +354,10 @@ class DeployScope(unittest.TestCase):
             invoke("update", "--grant", "permit", expected=2)
             ssh.assert_not_called()
             ssh.return_value.__enter__.return_value = self.target
+            invoke("restart", "front", "--grant", "permit")
+            self.assertEqual(self.target.calls[-2], ("restart", "2"*64))
+            self.assertEqual(self.target.calls[-1][0], "inspect")
+            self.target.calls.clear()
             self.assertIn("running", invoke("status", "front"))
             logs = invoke("logs", "front")
             self.assertIn("visible cpu=2 status=201", logs)

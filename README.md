@@ -22,3 +22,5 @@ PYTHONPATH=src:tests python3 -m unittest unit.test_selection unit.test_sources u
 ```
 
 Copy [templates/configs](templates/configs) into a new workspace for a harmless example. Run `./devtool build --config example` there. In the Devtool checkout, `./devtool build binary --config devtool` invokes `scripts/build-binary.sh`. For an offline build supply a prepared local binary builder through DEVTOOL_BINARY_BUILDER. Run `./devtool build test --config devtool` for full test discovery.
+
+Use `deploy restart [MODULE] --dry-run` to preview persistent services. Restart operates only on running containers with verified ownership and installed policy. See [restart](docs/configuration.md#restart) for the deployment contract.

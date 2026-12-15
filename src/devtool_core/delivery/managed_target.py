@@ -7,7 +7,7 @@ import subprocess
 
 from ..model import DevtoolError
 from ..runtime import external_environment
-from ..runtime.compose import OWNER
+from ..runtime.compose import OWNER, RESTRICTION
 from ..runtime.ssh_session import (device_known_hosts, host_key_options, password_session,
                                    session_options, valid_host)
 
@@ -51,7 +51,7 @@ def inspect(run, plan, service):
             raise ValueError
     except (TypeError, ValueError):
         raise DevtoolError(f"cannot confirm instance ownership for {service}") from None
-    return 0, (identity, status)
+    return 0, (identity, status, labels.get(RESTRICTION))
 
 
 def redact(output, plan):
@@ -61,8 +61,8 @@ def redact(output, plan):
     return output
 
 
-def operate(run, plan, action):
-    if action not in {"status", "logs", "stop", "clean"}:
+def operate(run, plan, action, *, allow_test_only=False):
+    if action not in {"status", "logs", "stop", "clean", "restart"}:
         raise DevtoolError("activation unavailable")
     targets = {}
     for key in plan.services:
@@ -70,20 +70,43 @@ def operate(run, plan, action):
         if code:
             print(f"{key}: inspect failed ({code})")
             return code
+        if action == "restart":
+            _, status, policy = snapshot
+            if status != "running":
+                print(f"{key}: skipped ({status})")
+                continue
+            if policy == "test" and not allow_test_only:
+                raise DevtoolError(f"{key}: restart requires --allow-test-only")
+            if policy not in ("normal", "test"):
+                raise DevtoolError(f"{key}: offline or unknown restart restriction")
         targets[key] = snapshot
         if action == "clean" and snapshot[1] not in {"created", "exited"}:
             raise DevtoolError(f"stop {key} before cleaning")
-    for key, (identity, status) in targets.items():
+    for key, (identity, status, _) in targets.items():
         if action == "status":
             print(f"{key}: {status}")
             continue
         if action == "stop" and status in {"created", "exited"}:
             continue
-        command = {"logs": ("logs", "--tail", "100"), "stop": ("stop",), "clean": ("rm",)}[action]
+        if action == "restart":
+            code, current = inspect(run, plan, key)
+            if code:
+                print(f"{key}: inspect failed ({code})")
+                return code
+            if current != targets[key]:
+                raise DevtoolError(f"{key}: container changed before restart")
+            command = plan.services[key]["restart_argv"]
+        else:
+            command = {"logs": ("logs", "--tail", "100"), "stop": ("stop",), "clean": ("rm",)}[action]
         result = run(*command, identity)
         if result.returncode:
             print(f"{key}: {action} failed ({result.returncode})")
             return result.returncode
+        if action == "restart":
+            code, current = inspect(run, plan, key)
+            if code or current != targets[key]:
+                raise DevtoolError(f"{key}: could not confirm the same container is running after restart")
+            print(f"{key}: restarted")
         if action == "logs":
             print(f"[{key}]")
             print(redact(result.stdout + result.stderr, plan), end="")

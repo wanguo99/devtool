@@ -50,7 +50,9 @@ def decode(data):
     device = mapping(data.get("device"), "device")
     connection(device)
     config = fields(data.get("deployment"), {"runtime_profile", "project", "root", "public",
-                                             "networks", "volumes", "files", "required"}, "deployment")
+                                             "networks", "volumes", "files", "required", "offline_only"}, "deployment")
+    if type(config.get("offline_only", False)) is not bool:
+        raise DevtoolError("expected boolean deployment.offline_only")
     name(config.get("runtime_profile"), "runtime_profile")
     for key in ("networks", "volumes", "public", "files", "required"):
         mapping(config.get(key, {}), key)
@@ -72,7 +74,12 @@ def decode(data):
     modules, seen = {}, set()
     for module, task in mapping(data.get("tasks"), "tasks").items():
         name(module, "module")
-        row = fields(task, {"dependencies", "services"}, module)
+        row = fields(task, {"dependencies", "services", "restart"}, module)
+        restart = row.get("restart")
+        if restart is not None:
+            if module == "all" or not re.fullmatch(r"docker container restart(?: --timeout [0-9]{1,5})?",
+                                                   text(restart, module + ".restart")):
+                raise DevtoolError(f"invalid restart command for {module}")
         deps = strings(row.get("dependencies", []), module + ".dependencies")
         services = {}
         for key, service in mapping(row.get("services", {}), "services").items():
@@ -95,7 +102,7 @@ def decode(data):
             services[key] = {**service, **item}
         if (module == "all") == bool(services):
             raise DevtoolError("all is a group and each module must declare services")
-        modules[module] = {"dependencies": deps, "services": services}
+        modules[module] = {"dependencies": deps, "services": services, "restart": restart}
     if "all" not in modules or not modules["all"]["dependencies"]:
         raise DevtoolError("missing tasks.all.dependencies")
     return device, settings, modules, files, private_values(device, config.get("files", {}))
