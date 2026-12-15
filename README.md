@@ -1,6 +1,6 @@
 # Devtool
 
-Run project-defined builds with Python 3.11+ and Bash. This development version uses independent BUILD and DEPLOY entries. Start with a copy of [the synthetic configuration](examples/basic/configs). Run these commands from the repository root.
+Run project-defined builds with Python 3.11+ and Bash. Use independent BUILD and DEPLOY entries. Start with a copy of [the synthetic configuration](examples/basic/configs). Run these commands from the repository root.
 
 ```sh
 ./devtool --project examples/basic config set --build demo

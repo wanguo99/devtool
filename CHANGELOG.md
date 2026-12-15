@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.20.0
 
 - Preserve the initial running state of a dependent service that exits during an update of its dependencies.
 
