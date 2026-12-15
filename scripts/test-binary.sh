@@ -10,6 +10,9 @@ mkdir "$scratch/isolated sample"
 cd "$scratch/isolated sample"
 cp -R "$root/examples/basic/configs" .
 "$binary" config set --build demo --deploy lab
+"$binary" help deploy update | grep -q -- "--dry-run"
+"$binary" list build | grep -q "^hello "
+"$binary" list deploy | grep -q "^defaults .*update$"
 "$binary" build
 test "$(cat output/demo/target/hello/message)" = release
 "$binary" build hello --debug

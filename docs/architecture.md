@@ -1,6 +1,6 @@
 # Source architecture
 
-The source launcher and Linux executable call `devtool_core.cli.main`. The public grammar lives in `cli/arguments.py`. Workflow routing uses one selected configuration per action.
+The source launcher and Linux executable call `devtool_core.cli.main`. The public grammar lives in `cli/arguments.py`. Help returns before project discovery. `cli/listing.py` reads the requested configurations and shares task ordering with the execution planners.
 
 * `config/selection.py` catalogs filenames and saves relative links. `profile.py` merges one entry with its baseline.
 * `config/loader.py` returns a `model.Configuration`. BUILD entries contain typed tasks decoded by `config/tasks.py`. DEPLOY entries retain merged data for deployment-specific validation and public variable binding.

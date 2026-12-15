@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.22.0
+
+- Add command and action help, with Chinese descriptions in the CLI.
+- List configured sources, build tasks and deploy actions offline. Scoped queries accept a temporary configuration.
+
 ## 0.21.5
 
 - Show the action and task together in headings, for example `======== build-hello ========`.

@@ -53,21 +53,25 @@ class Deployment:
         return result
 
 
+def module_order(modules):
+    group = modules["all"]["dependencies"]
+    services = {key: row for key, row in modules.items() if key != "all" and "files" not in row}
+    if set(group) != services.keys() or len(group) != len(services):
+        raise DevtoolError("all must list each deployment module once")
+    return order({key: services[key] for key in group})
+
+
 def plan(decoded, action, task=None):
     device, settings, modules, files, private_values = decoded
-    modules = modules.copy()
     if action not in ACTIONS or task is not None and task not in modules:
         raise DevtoolError("unknown deployment action or module")
-    group = modules.pop("all")["dependencies"]
+    ordered = module_order(modules)
     mappings = {k: row["files"] for k, row in modules.items() if "files" in row}
-    modules = {k: row for k, row in modules.items() if k not in mappings}
     if task in mappings and action != "update":
         raise DevtoolError(f"{task}: file tasks use deploy update")
-    if set(group) != modules.keys() or len(group) != len(modules):
-        raise DevtoolError("all must list each deployment module once")
-    ordered = order({key: modules[key] for key in group})
     names, services, required = set(), {}, {}
-    for module, entry in modules.items():
+    for module in ordered:
+        entry = modules[module]
         for path in entry["requires_files"]:
             source = next((key for key, pairs in mappings.items() for _, dst in pairs
                            if path == dst or (dst.endswith("/") and path.startswith(dst))), None)

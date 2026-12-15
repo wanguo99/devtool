@@ -1,4 +1,4 @@
-"""Route each action through exactly one selected configuration."""
+"""Route commands to the selected configuration or read-only task listing."""
 from ..config.selection import catalog, configure, selection
 from ..config.loader import load
 
@@ -7,6 +7,9 @@ def run(root, args):
     entries = catalog(root)
     if args.group == "config":
         return configure(root, entries, args)
+    if args.group == "list":
+        from .listing import list_tasks
+        return list_tasks(root, entries, args)
     kind = "deploy" if args.group == "deploy" else "build"
     config = load(root, selection(root, entries, kind, args.config))
     if kind == "deploy":

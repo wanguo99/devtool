@@ -4,6 +4,18 @@ Place TOML entries under `configs/build/` and `configs/deploy/`. Names use lower
 
 Use `config set --build demo --deploy lab` to save two relative symlinks under `output/`. Either option may be omitted for a single selection. An option without a name opens a menu. Bare `config set` opens both menus. Use `config show` to inspect the selection and `config clear [--build] [--deploy]` to remove links. Other commands accept a temporary `--config NAME`. Deploy install and update always read the saved BUILD name to locate local outputs.
 
+## Task discovery
+
+`help [COMMAND [ACTION]]` uses the same parser as `--help` and needs no configuration. `list` reads the saved selections and reports unset entries. Choose a scope to read just one kind of configuration. An optional `--config NAME` requires a scope and leaves saved links untouched.
+
+| Command | Configuration | Output |
+| --- | --- | --- |
+| `list source [--config NAME]` | BUILD | Git and Docker inputs with default download flags. Only Git inputs support update and remove. |
+| `list build [--config NAME]` | BUILD | Default dependency order, then explicit tasks, available cleanup commands and named groups. |
+| `list deploy [--config NAME]` | DEPLOY | Service modules and configured actions, followed by file tasks supporting update. |
+
+Listing works offline without checkouts, build outputs or a running target. It reports configured capabilities only. Service installation and update require a load command. Start and restart skip modules made entirely of one-shot services.
+
 ## Source
 
 ```toml

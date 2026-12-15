@@ -4,6 +4,8 @@ Run project-defined builds with Python 3.11+ and Bash. Use independent BUILD and
 
 ```sh
 ./devtool --project examples/basic config set --build demo --deploy lab
+./devtool help build
+./devtool --project examples/basic list
 ./devtool --project examples/basic build
 cat examples/basic/output/demo/target/hello/message
 ./devtool --project examples/basic deploy update defaults --dry-run
@@ -11,6 +13,8 @@ cat examples/basic/output/demo/target/hello/message
 ./devtool --project examples/basic distclean
 ./devtool --project examples/basic config clear
 ```
+
+Use `./devtool help` for the command overview and `./devtool help deploy update` for one action. Use [list](docs/configuration.md#task-discovery) to see the tasks available in a particular configuration, even before downloading sources.
 
 Use `clean NAME` or `distclean NAME` for one task. Unqualified `distclean` also removes build, target and image for the selected project.
 

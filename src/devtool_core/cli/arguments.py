@@ -3,12 +3,27 @@ import argparse
 from .. import __version__
 
 ACTIONS = {
-    "config": ("set", "show", "clear"),
-    "source": ("download", "update", "remove"),
-    "build": (),
-    "clean": (),
-    "distclean": (),
-    "deploy": ("install", "update", "start", "restart", "stop", "clean", "status", "logs"),
+    "config": {"set": "保存配置选择", "show": "显示当前选择", "clear": "清除配置选择"},
+    "list": {},
+    "source": {"download": "下载源码或镜像", "update": "更新 Git 仓库", "remove": "删除指定的本地 Git 检出"},
+    "build": {},
+    "clean": {},
+    "distclean": {},
+    "deploy": {
+        "install": "安装服务", "update": "更新服务或补齐配置文件", "start": "启动服务",
+        "restart": "重启正在运行的服务", "stop": "停止服务", "clean": "清理已停止的服务",
+        "status": "查看服务状态", "logs": "查看服务日志",
+    },
+}
+
+DESCRIPTIONS = {
+    "config": "管理构建和部署配置",
+    "list": "离线查看配置支持的任务",
+    "source": "管理构建所需的源码和镜像",
+    "build": "按依赖顺序构建任务",
+    "clean": "执行任务的清理命令",
+    "distclean": "执行深度清理，未指定任务时还会删除项目的 build、target 和 image 目录",
+    "deploy": "在目标设备上管理服务和配置文件",
 }
 
 
@@ -18,40 +33,60 @@ class Parser(argparse.ArgumentParser):
 
 
 def parse(argv):
-    parser = Parser(prog="devtool")
+    parser = Parser(prog="devtool", epilog="用 devtool help build 查看命令用法，用 devtool list build 查看可用任务。")
     parser.add_argument("--version", action="version", version=__version__)
-    parser.add_argument("--project")
+    parser.add_argument("--project", help="项目根目录")
     parser.set_defaults(usage_help=parser.print_help)
     groups = parser.add_subparsers(dest="group")
+    help_cmd = groups.add_parser("help", help="查看命令用法")
+    help_cmd.add_argument("command", nargs="?", choices=["help", *ACTIONS])
+    help_cmd.add_argument("subcommand", nargs="?", help="例如 deploy 下的 update")
+    topics = {(None, None): parser, ("help", None): help_cmd}
     for group, actions in ACTIONS.items():
-        parent = groups.add_parser(group)
+        parent = groups.add_parser(group, help=DESCRIPTIONS[group], description=DESCRIPTIONS[group])
+        topics[group, None] = parent
         parent.set_defaults(usage_help=parent.print_help)
+        if group == "list":
+            parent.set_defaults(usage_help=None)
+            parent.add_argument("scope", nargs="?", choices=("source", "build", "deploy"),
+                                help="省略时列出所有已选配置的任务")
+            parent.add_argument("--config", help="指定查询范围后临时选择配置，不改变已保存的选择")
+            continue
         if not actions:
             parent.set_defaults(usage_help=None, action=group)
-            parent.add_argument("task", nargs="?")
-            parent.add_argument("--config")
+            parent.add_argument("task", nargs="?", help="任务名，省略时使用默认任务，见 devtool list build")
+            parent.add_argument("--config", help="临时指定构建配置名")
             if group == "build":
                 modes = parent.add_mutually_exclusive_group()
-                for mode in ("debug", "release"):
-                    modes.add_argument("--" + mode, dest="profile", action="store_const", const=mode)
-                parent.add_argument("--jobs", type=int)
+                for mode, label in (("debug", "调试模式"), ("release", "发布模式（默认）")):
+                    modes.add_argument("--" + mode, dest="profile", action="store_const", const=mode,
+                                       help=label)
+                parent.add_argument("--jobs", type=int, help="临时指定并行作业数")
             continue
         commands = parent.add_subparsers(dest="action")
-        for action in actions:
-            cmd = commands.add_parser(action)
+        for action, description in actions.items():
+            cmd = commands.add_parser(action, help=description, description=description)
+            topics[group, action] = cmd
             cmd.set_defaults(usage_help=None, task=None)
             if group == "config":
                 for kind in ("build", "deploy"):
                     if action == "set":
-                        cmd.add_argument("--" + kind, action="append", nargs="?")
+                        cmd.add_argument("--" + kind, action="append", nargs="?", help="指定配置名，省略名称时交互选择")
                     elif action == "clear":
-                        cmd.add_argument("--" + kind, action="store_true", default=None)
+                        cmd.add_argument("--" + kind, action="store_true", default=None, help="清除对应选择")
                 continue
-            cmd.add_argument("task", nargs=None if action == "remove" else "?")
-            cmd.add_argument("--config")
+            cmd.add_argument("task", nargs=None if action == "remove" else "?", help=f"任务名，见 devtool list {group}")
+            cmd.add_argument("--config", help="临时指定配置名")
             if group == "deploy":
-                cmd.add_argument("--dry-run", action="store_true")
+                cmd.add_argument("--dry-run", action="store_true", help="离线预览操作范围，不连接设备")
     args = parser.parse_args(argv)
+    if args.group == "help":
+        topic = topics.get((args.command, args.subcommand))
+        if topic is None:
+            help_cmd.error(f"unknown command: {args.command} {args.subcommand}")
+        args.usage_help = topic.print_help
+    if args.group == "list" and args.config is not None and not args.scope:
+        parser.error("list --config requires a scope: source, build or deploy")
     if getattr(args, "jobs", None) is not None and args.jobs < 1:
         parser.error("--jobs must be positive")
     return args
