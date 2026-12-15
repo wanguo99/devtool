@@ -30,9 +30,10 @@ records.chosen = { value = "hidden-content" }
 [deployment]
 project = "demo"
 root = "/srv/demo"
+data_root = "/srv/demo-data"
 runtime_profile = "sample"
 commands = { stop = "stop", clean = "clean", start = "start", logs = "logs", status = "status", update = "update", install = "install" }
-public = { CPU = "device.cpu[0]", IP = "device.network@4", SUBNET = "device.network" }
+public = { DATA = "deployment.data_root", CPU = "device.cpu[0]", IP = "device.network@4", SUBNET = "device.network" }
 files = { "secrets/input.json" = { from = "device.records", select = "device.selector" } }
 networks = { demo = { ipam = { config = [{ subnet = "$SUBNET" }] } } }
 
@@ -62,7 +63,7 @@ check = 'test "$(printf %s "$CPU")" = "2"'
 container_name = "demo-client"
 cpuset = "${CPU}"
 environment = { CPU = "$CPU" }
-volumes = ["./data/state:/state:rw", "./secrets/input.json:/input:ro"]
+volumes = ["${DATA}/state:/state:rw", "./secrets/input.json:/input:ro"]
 networks = { demo = { ipv4_address = "$IP" } }
 """
 
@@ -143,7 +144,7 @@ class DeployScope(unittest.TestCase):
             with self.subTest(path=path), self.assertRaises(DevtoolError):
                 self.data["deployment"]["public"]["IP"] = path
                 plan(decode(self.data), "status")
-        for before, after in [('$SUBNET', '$UNKNOWN'), ('./data/state', './data/../state'),
+        for before, after in [('$SUBNET', '$UNKNOWN'), ('${DATA}/state', './data/../state'),
                               ('/input:ro', '/input:rw'), ('demo-server', 'demo-client'),
                               ('["setup"]', '["client"]'), ('["store"]', '["front"]'),
                               ('cpuset =', 'entrypoint ='), ('network_mode = "none"', 'network_mode = "host"')]:

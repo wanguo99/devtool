@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.21.0
+
+- Add independent file tasks, install-time seeding and explicit updates that preserve existing files. Report missing service requirements before changing a deployment.
+- Bind shared directories through `deployment.data_root` with host directory creation disabled in Compose. Replace relative `./data/` binds with explicit data root paths.
+- Show file task selection and required paths in offline previews.
+
 ## 0.20.0
 
 - Probe readiness every second during startup while retaining a five-second steady-state interval.

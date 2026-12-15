@@ -1,7 +1,6 @@
 """Route each action through exactly one selected configuration."""
 from ..config.selection import catalog, configure, selection
 from ..config.loader import load
-from ..model import DevtoolError
 
 
 def run(root, args):
@@ -11,14 +10,12 @@ def run(root, args):
     kind = "deploy" if args.group == "deploy" else "build"
     config = load(root, selection(root, entries, kind, args.config))
     if kind == "deploy":
-        image = None
+        output = None
         if args.action in ("install", "update"):
             project = selection(root, entries, "build").stem
-            image = root / "output" / project / "image"
-            if image.resolve() != image or not image.is_dir():
-                raise DevtoolError(f"missing or unsafe image directory: {image}")
+            output = root / "output" / project
         from .managed import run_deploy
-        return run_deploy(args, config, image)
+        return run_deploy(args, config, output)
     if args.group in ("build", "clean", "distclean"):
         from ..execution.runner import run_build
         from ..planning.graph import build_order

@@ -3,9 +3,10 @@
 Run project-defined builds with Python 3.11+ and Bash. Use independent BUILD and DEPLOY entries. Start with a copy of [the synthetic configuration](examples/basic/configs). Run these commands from the repository root.
 
 ```sh
-./devtool --project examples/basic config set --build demo
+./devtool --project examples/basic config set --build demo --deploy lab
 ./devtool --project examples/basic build
 cat examples/basic/output/demo/target/hello/message
+./devtool --project examples/basic deploy update defaults --dry-run
 ./devtool --project examples/basic config show
 ./devtool --project examples/basic distclean
 ./devtool --project examples/basic config clear
@@ -13,7 +14,7 @@ cat examples/basic/output/demo/target/hello/message
 
 Use `clean NAME` or `distclean NAME` for one task. Unqualified `distclean` also removes build, target and image for the selected project.
 
-Bare build, clean and distclean use the default task graph. Config, source and deploy require an action. Use `--version` to check the executable before migrating a workspace. See [configuration](docs/configuration.md) and [architecture](docs/architecture.md). Use the [deployment example](docs/configuration.md#deploy) to preview service selection. The target runs the trusted shell commands from DEPLOY with Docker Compose. Only install and update transfer image archives.
+Bare build, clean and distclean use the default task graph. Config, source and deploy require an action. Use `--version` to check the executable before migrating a workspace. See [configuration](docs/configuration.md) and [architecture](docs/architecture.md). Use the [deployment example](docs/configuration.md#deploy) to preview service selection. The target runs the trusted shell commands from DEPLOY with Docker Compose. Service install and update transfer image archives. Use a [file task](docs/configuration.md#file-tasks) to add missing files to a shared data directory without restarting services.
 
 Run the offline suite from a source checkout. Git and rsync enable the local repository and transfer tests.
 

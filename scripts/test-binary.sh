@@ -15,6 +15,7 @@ test "$(cat output/demo/target/hello/message)" = release
 "$binary" build hello --debug
 test "$(cat output/demo/target/hello/message)" = debug
 "$binary" deploy status example --dry-run | grep -q 'offline-plan'
+"$binary" deploy update defaults --dry-run | grep -q 'output/demo/target'
 "$binary" distclean
 test ! -e output/demo/build
 test ! -e output/demo/target

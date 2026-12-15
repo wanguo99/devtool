@@ -39,8 +39,10 @@ def mount(value, settings, files, used):
     source, dest = parts[:2]
     if source in settings.get("volumes", {}):
         used["volumes"].add(source)
-    elif len(parts) == 3 and re.fullmatch(r"\./data(?:/[A-Za-z0-9_][A-Za-z0-9_.-]*)+", source):
-        pass
+    elif (len(parts) == 3 and "data_root" in settings and
+          re.fullmatch(re.escape(settings["data_root"]) + r"(?:/[A-Za-z0-9_][A-Za-z0-9_.-]*)*", source)):
+        return {"type": "bind", "source": source, "target": dest, "read_only": parts[2] == "ro",
+                "bind": {"create_host_path": False}}
     elif source.startswith("./secrets/") and source[2:] in files and parts[2:] == ["ro"]:
         used["files"].add(source[2:])
     elif (len(parts) == 3 and source == dest and re.fullmatch(r"/dev(?:/[A-Za-z0-9_][A-Za-z0-9_.-]*)+", source)

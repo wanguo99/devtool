@@ -45,11 +45,38 @@ def ordinary(value, public, label):
     raise DevtoolError(f"invalid {label}")
 
 
+def relative(value, label):
+    path = PurePosixPath(text(value, label))
+    if (path.is_absolute() or not path.parts or ".." in path.parts
+            or str(path) != value or not re.fullmatch("[A-Za-z0-9_./-]+", value)):
+        raise DevtoolError(f"invalid relative path in {label}")
+    return value
+
+
+def file_mappings(row, module, public, destinations):
+    items = row["files"]
+    if module == "all" or len(row) != 1 or not isinstance(items, list) or not items:
+        raise DevtoolError(f"{module}: expected a standalone non-empty files array")
+    result = []
+    for item in items:
+        fields(item, {"from", "to"}, module)
+        src, dst = (expand(item.get(k), public, module) for k in ("from", "to"))
+        if src.endswith("/") != dst.endswith("/"):
+            raise DevtoolError(f"{module}: use trailing / on both directory paths")
+        relative(src.removesuffix("/"), module)
+        path = PurePosixPath(relative(dst.removesuffix("/"), module))
+        if any(path.is_relative_to(other) or other.is_relative_to(path) for other in destinations):
+            raise DevtoolError(f"{module}: overlapping file destination {dst}")
+        destinations.add(path)
+        result.append((src, dst))
+    return result
+
+
 def decode(data):
     fields(data, {"device", "deployment", "tasks"}, "DEPLOY")
     device = mapping(data.get("device"), "device")
     connection(device)
-    config = fields(data.get("deployment"), {"runtime_profile", "project", "root", "public",
+    config = fields(data.get("deployment"), {"runtime_profile", "project", "root", "public", "data_root",
                                              "networks", "volumes", "files", "commands"}, "deployment")
     name(config.get("runtime_profile"), "runtime_profile")
     for key in ("networks", "volumes", "public", "files", "commands"):
@@ -57,20 +84,36 @@ def decode(data):
     public, files = bindings(data)
     settings = ordinary({k: v for k, v in config.items() if k not in ("public", "files", "commands")},
                         public, "deployment")
-    root = text(settings.get("root"), "deployment.root")
-    if (not re.fullmatch("/[A-Za-z0-9_./-]+", root) or root.startswith("//")
-            or str(PurePosixPath(root)) != root or ".." in PurePosixPath(root).parts):
-        raise DevtoolError("expected canonical deployment.root below /")
+    for key in ("root", "data_root"):
+        if key == "data_root" and key not in settings:
+            continue
+        root = text(settings.get(key), "deployment." + key)
+        if (not re.fullmatch("/[A-Za-z0-9_./-]+", root) or root.startswith("//")
+                or str(PurePosixPath(root)) != root or ".." in PurePosixPath(root).parts):
+            raise DevtoolError(f"expected canonical deployment.{key} below /")
+    if "data_root" in settings:
+        control, data_dir = PurePosixPath(settings["root"]), PurePosixPath(settings["data_root"])
+        if data_dir.is_relative_to(control) or control.is_relative_to(data_dir):
+            raise DevtoolError("deployment roots must be separate")
     if not re.fullmatch("[a-z0-9][a-z0-9_-]*", text(settings.get("project"), "deployment.project")):
         raise DevtoolError("invalid deployment.project")
     commands = fields(config.get("commands", {}), ACTIONS | {"load"}, "deployment.commands")
     for action, body in commands.items():
         text(body, action)
     settings["commands"] = commands
-    modules, seen = {}, set()
+    modules, seen, destinations = {}, set(), set()
     for module, task in mapping(data.get("tasks"), "tasks").items():
         name(module, "module")
-        row = fields(task, {"dependencies", "services"} | ACTIONS, module)
+        row = fields(task, {"dependencies", "services", "requires_files", "files"} | ACTIONS, module)
+        if "files" in row:
+            if "data_root" not in settings:
+                raise DevtoolError(f"{module}: missing deployment.data_root")
+            modules[module] = {"files": file_mappings(row, module, public, destinations)}
+            continue
+        required = [relative(expand(path, public, module), module)
+                    for path in strings(row.get("requires_files", []), module + ".requires_files")]
+        if module == "all" and required:
+            raise DevtoolError("requires_files belongs to a service module")
         actions = {k: text(v, module + "." + k) for k, v in row.items() if k in ACTIONS}
         deps = strings(row.get("dependencies", []), module + ".dependencies")
         services = {}
@@ -94,7 +137,8 @@ def decode(data):
             services[key] = {**service, **item}
         if (module == "all") == bool(services):
             raise DevtoolError("all is a group and each module must declare services")
-        modules[module] = {"dependencies": deps, "services": services, "commands": {**commands, **actions}}
+        modules[module] = {"dependencies": deps, "services": services, "requires_files": required,
+                           "commands": {**commands, **actions}}
     if "all" not in modules or not modules["all"]["dependencies"]:
         raise DevtoolError("missing tasks.all.dependencies")
     return device, settings, modules, files, private_values(device, config.get("files", {}))

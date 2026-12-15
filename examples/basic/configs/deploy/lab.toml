@@ -1,7 +1,11 @@
 include = "deploy-baseline.toml"
 
+[tasks.defaults]
+files = [{from = "hello/", to = "options/"}]
+
 [tasks.example]
 dependencies = []
+requires_files = ["options/message"]
 
 [tasks.all]
 dependencies = ["example"]
@@ -13,9 +17,11 @@ host = "user@example.invalid"
 runtime_profile = "demo"
 project = "demo"
 root = "/var/tmp/demo"
+data_root = "/var/tmp/demo-data"
 
 [deployment.public]
 MODE = "deployment.runtime_profile"
+DATA = "deployment.data_root"
 
 [tasks.example.services.demo]
 image = "demo"
@@ -25,6 +31,7 @@ check = "./check"
 [tasks.example.services.demo.container]
 container_name = "sample-demo"
 network_mode = "none"
+volumes = ["${DATA}:/settings:ro"]
 
 [tasks.example.services.demo.container.environment]
 MODE = "${MODE}"

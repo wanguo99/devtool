@@ -2,7 +2,7 @@
 
 Place TOML entries under `configs/build/` and `configs/deploy/`. Names use lowercase alphanumeric segments separated by hyphens. All names must be unique across both directories. Each entry includes its own directory's `build-baseline.toml` or `deploy-baseline.toml` by file name. A baseline may be empty. It cannot include another document. Tables merge by key. Duplicate fields including arrays fail validation.
 
-Use `config set --build demo --deploy lab` to save two relative symlinks under `output/`. Either option may be omitted for a single selection. An option without a name opens a menu. Bare `config set` opens both menus. Use `config show` to inspect the selection and `config clear [--build] [--deploy]` to remove links. Other commands accept a temporary `--config NAME`. Deploy install and update always read the saved BUILD name for the image directory.
+Use `config set --build demo --deploy lab` to save two relative symlinks under `output/`. Either option may be omitted for a single selection. An option without a name opens a menu. Bare `config set` opens both menus. Use `config show` to inspect the selection and `config clear [--build] [--deploy]` to remove links. Other commands accept a temporary `--config NAME`. Deploy install and update always read the saved BUILD name to locate local outputs.
 
 ## Source
 
@@ -49,9 +49,9 @@ Try the [synthetic entry](../examples/basic/configs/deploy/lab.toml) from the so
 ./devtool --project examples/basic config clear --deploy
 ```
 
-The deployment entry declares a device, a deployment and a set of modules. The dependencies of `tasks.all` define the complete scenario. An explicit module selects just its services. Each service declares an image key, a container and a command. The generated Compose entry runs the command and optional check through the container's shell. Only fields bound through `deployment.public` participate in variable substitution. Keep connection credentials and private file data out of the public table.
+The deployment entry declares a device, a deployment and a set of modules. The dependencies of `tasks.all` list each service module once. An explicit module selects just its services. Each service declares an image key, a container and a command. The generated Compose entry runs the command and optional check through the container's shell. Only fields bound through `deployment.public` participate in variable substitution. Keep connection credentials and private file data out of the public table.
 
-Use `--dry-run` to see the selected modules, services and image keys without opening a connection. Install and update previews require the saved BUILD and its image directory. The preview does not inspect tar contents or target availability.
+Use `--dry-run` to see the selected modules, services and image keys without opening a connection. Install and update previews report `file_tasks` and `requires_files`. They check that the saved BUILD has an image directory for service transfers and a target directory for file transfers. They do not inspect local file contents or remote availability.
 
 Define shared commands in [deployment.commands](../examples/basic/configs/deploy/deploy-baseline.toml). An action string on `[tasks.NAME]` overrides its shared command. Commands are trusted remote shell programs. The engine runs each with `/bin/sh -ec` in `deployment.root`. Only select configurations you trust. The service-level `command` runs inside the container.
 
@@ -65,3 +65,33 @@ Define shared commands in [deployment.commands](../examples/basic/configs/deploy
 The example uses immutable, content-specific tags. Replace its load command with `docker image load -i "$TAR"` when reusing mutable tags. Keep each operation scoped to `"$SERVICE"`. The engine stops on failure and does not attempt a rollback.
 
 Builder commands receive `BUILD_USER` and `BUILD_HOST` from the controller. Project scripts may use them for artifact metadata.
+
+## File tasks
+
+The [lab entry](../examples/basic/configs/deploy/lab.toml) stores operator-editable files outside the instance's Compose working directory. The relevant fields are shown below.
+
+```toml
+[deployment]
+root = "/var/tmp/demo"
+data_root = "/var/tmp/demo-data"
+
+[deployment.public]
+DATA = "deployment.data_root"
+
+[tasks.defaults]
+files = [{from = "hello/", to = "options/"}]
+
+[tasks.example]
+requires_files = ["options/message"]
+
+[tasks.example.services.demo.container]
+volumes = ["${DATA}:/settings:ro"]
+```
+
+Each file task contains only a nonempty `files` array. Leave these tasks out of service dependencies and `tasks.all`. Each `from` is relative to the saved BUILD's target directory. Each `to` and `requires_files` path is relative to `deployment.data_root`. Use a trailing slash on both sides for directory trees, neither for individual files. Destination paths must be disjoint. Keep paths canonical and avoid symbolic links. A required path must match one file destination or fall under one directory destination.
+
+* `deploy install` copies missing files from every file task before publishing services. Installing one module copies complete tasks associated with its required paths.
+* `deploy update example` checks required files before changing the device. A missing file stops the update and identifies the task to run. Service updates never copy file tasks.
+* `deploy update defaults` copies only missing files. It needs no images, leaves existing files and extra files alone and runs no container commands. Restart services separately if needed. Other actions apply to service modules only.
+
+See [deployment and recovery](managed.md) for permissions and shared directories.

@@ -38,6 +38,8 @@ class Deployment:
     checks: dict
     files: dict = field(repr=False)
     private_values: set = field(repr=False)
+    file_tasks: dict
+    requires_files: dict
 
     def render(self, identities):
         return compose(self.settings, self.device, self.services, self.files, identities)[0]
@@ -57,10 +59,24 @@ def plan(decoded, action, task=None):
     if action not in ACTIONS or task is not None and task not in modules:
         raise DevtoolError("unknown deployment action or module")
     group = modules.pop("all")["dependencies"]
+    mappings = {k: row["files"] for k, row in modules.items() if "files" in row}
+    modules = {k: row for k, row in modules.items() if k not in mappings}
+    if task in mappings and action != "update":
+        raise DevtoolError(f"{task}: file tasks use deploy update")
     if set(group) != modules.keys() or len(group) != len(modules):
         raise DevtoolError("all must list each deployment module once")
     ordered = order({key: modules[key] for key in group})
-    names, services = set(), {}
+    names, services, required = set(), {}, {}
+    for module, entry in modules.items():
+        for path in entry["requires_files"]:
+            source = next((key for key, pairs in mappings.items() for _, dst in pairs
+                           if path == dst or (dst.endswith("/") and path.startswith(dst))), None)
+            if not source:
+                raise DevtoolError(f"{module}: no file mapping for {path}")
+            if action in ("install", "update") and task in (None, "all", module):
+                required[path] = source
+    sync = {k: pairs for k, pairs in mappings.items()
+            if k == task or (action == "install" and (task in (None, "all") or k in required.values()))}
     for module in ordered:
         rows = modules[module]["services"]
         for key in order(rows):
@@ -83,4 +99,4 @@ def plan(decoded, action, task=None):
         selected.reverse()
         services = dict(reversed(services.items()))
     document, checks, private = compose(settings, device, services, files)
-    return Deployment(device, settings, selected, services, document, checks, private, private_values)
+    return Deployment(device, settings, selected, services, document, checks, private, private_values, sync, required)

@@ -57,7 +57,10 @@ def bindings(data):
         path, suffix, offset = ref.partition("@")
         if SENSITIVE.search(path) or any(path == p or path.startswith((p + ".", p + "[")) for p in private):
             raise DevtoolError("private field cannot be published")
-        value = deployment["runtime_profile"] if path == "deployment.runtime_profile" else field(data, path)
+        if path in {"deployment.runtime_profile", "deployment.data_root"}:
+            value = deployment.get(path.split(".")[1])
+        else:
+            value = field(data, path)
         if type(value) not in (str, int, bool) or any(c in str(value) for c in ("\0", "\r", "\n", "$", "{{")):
             raise DevtoolError(f"invalid scalar for {name}")
         if suffix:

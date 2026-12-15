@@ -25,6 +25,10 @@ def main():
         row = services["demo"]
         assert row["environment"]["MODE"] == "demo"
         assert row["network_mode"] == "none"
+        mount, = row["volumes"]
+        assert mount["source"] == "/var/tmp/demo-data" and mount["target"] == "/settings"
+        assert mount["type"] == "bind" and mount["read_only"]
+        assert not mount["bind"].get("create_host_path")
         assert row["entrypoint"] == ["/bin/sh", "-ec"]
         assert len(row["command"]) == 1 and "$MODE" in row["command"][0]
         assert "controller-value" not in out.stdout

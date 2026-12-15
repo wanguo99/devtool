@@ -30,20 +30,23 @@ def main(image):
             subprocess.run(["docker", "save", "-o", root / "base.tar", tag], check=True)
         finally:
             subprocess.run(["docker", "rmi", tag], check=True)
-        setting = root / "data/demo/setting"
-        setting.parent.mkdir(parents=True)
-        setting.write_text("before")
+        setting = root / "shared/options/setting"
+        source = root / "target/defaults"
+        source.mkdir(parents=True)
+        (source / "setting").write_text("before")
         baseline = Path(__file__).resolve().parents[2] / "examples/basic/configs/deploy/deploy-baseline.toml"
         config = tomllib.loads(baseline.read_text())
         config.update(device={"host": "guest@example.invalid"}, tasks={"all": {"dependencies": ["backend", "frontend"]}})
-        config["deployment"].update(root=str(root), project=project, runtime_profile="example")
+        config["deployment"].update(root=str(root / "control"), project=project, runtime_profile="example",
+                                    data_root=str(root / "shared"), public={"DATA": "deployment.data_root"})
+        config["tasks"]["defaults"] = {"files": [{"from": "defaults/", "to": "options/"}]}
         for module, keys in (("backend", ("init", "server")), ("frontend", ("client",))):
-            config["tasks"][module] = dict(services={
+            config["tasks"][module] = dict(requires_files=["options/setting"], services={
                 k: dict(image="base", oneshot=k == "init", dependencies=["init"] if k == "server" else [],
                         command="echo prepared >> /data/count" if k == "init" else
-                                "cat /data/setting > /observed && exec sleep 300",
+                                "cat /data/options/setting > /observed && exec sleep 300",
                         container=dict(network_mode="none", container_name=project + "-" + k,
-                                       stop_grace_period="1s", volumes=["./data/demo:/data:rw"])) for k in keys})
+                                       stop_grace_period="1s", volumes=["${DATA}:/data:rw"])) for k in keys})
 
         def state(name):
             r = run("inspect", "--format", "{{.Id}} {{.State.StartedAt}} {{.State.Status}}", project + "-" + name)
@@ -51,12 +54,18 @@ def main(image):
             return r.stdout.strip().split()
 
         def execute(action, module=None):
-            assert operate(run, plan(decode(config), action, module), action, root) == 0
+            assert operate(run, plan(decode(config), action, module), action, root, root / "target") == 0
 
         try:
             execute("install")
             initial, server, client = map(state, ("init", "server", "client"))
+            assert setting.read_text() == "before"
             setting.write_text("after")
+            (source / "new").write_text("new")
+            execute("update", "defaults")
+            assert (setting.parent / "new").read_text() == "new"
+            assert setting.read_text() == "after"
+            assert list(map(state, ("init", "server", "client"))) == [initial, server, client]
             execute("restart", "frontend")
             assert state("client")[0] == client[0] and state("client")[1] != client[1]
             assert run("exec", project+"-client", "cat", "/observed").stdout == "after"
@@ -77,10 +86,11 @@ def main(image):
             assert state("init")[1].startswith("0001-")
             execute("start")
             assert state("client")[2] == "running"
-            assert (setting.parent / "count").read_text() == "prepared\n"
+            assert (setting.parent.parent / "count").read_text() == "prepared\n"
             execute("status")
             execute("stop")
             execute("clean")
+            assert setting.read_text() == "after"
         finally:
             for name in ("init", "server", "client"):
                 run("rm", "-f", project + "-" + name)

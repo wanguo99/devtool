@@ -7,6 +7,7 @@ import subprocess
 import tarfile
 
 from ..model import DevtoolError
+from .file_sync import prepare_mounts, require_files, sync_files
 from ..runtime import external_environment
 from ..runtime.compose import OWNER
 from ..runtime.ssh_session import (device_known_hosts, host_key_options, password_session,
@@ -114,15 +115,7 @@ def prepare(run, plan, image_root):
         if code:
             print(f"{key}: load failed ({code})")
             return code
-    # Compose would create these bind roots as root. Preserve the SSH operator's
-    # ownership so files created with the parent UID remain editable.
-    directories = sorted({"/".join(v.split(":")[0].split("/")[:3])
-                          for service in doc["services"].values() for v in service.get("volumes", [])
-                          if isinstance(v, str) and v.startswith("./data/")})
-    if directories:
-        code = run(f"cd {root} && umask 077 && mkdir -p {shlex.join(directories)}").returncode
-        if code:
-            raise DevtoolError(f"cannot prepare bind directories ({code})")
+    prepare_mounts(run, plan)
     for name, data in plan.files.items():
         publish(run, root, name, data.decode())
     for module in plan.modules:
@@ -131,7 +124,7 @@ def prepare(run, plan, image_root):
     return 0
 
 
-def operate(run, plan, action, image_root=None):
+def operate(run, plan, action, image_root=None, target_root=None):
     targets = {}
     for key, row in plan.services.items():
         if not row["operation"]:
@@ -159,6 +152,11 @@ def operate(run, plan, action, image_root=None):
             continue
         targets[key] = snapshot
     if action in {"install", "update"}:
+        if plan.file_tasks:
+            sync_files(run, plan, target_root)
+            if not plan.services:
+                return 0
+        require_files(run, plan)
         code = prepare(run, plan, image_root)
         if code:
             return code
