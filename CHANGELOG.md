@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.21.3
+
+- Provide `DEVTOOL_CWD` to local and containerized build tasks for diagnostics relative to the invocation directory. Task working directories and mounts stay unchanged.
+
 ## 0.21.2
 
 - Accept a positive `BUILD_JOBS` default in BUILD environment settings. An explicit `--jobs` takes precedence.

@@ -1,3 +1,4 @@
+import os
 import signal
 import subprocess
 from unittest.mock import patch
@@ -42,6 +43,11 @@ build = 'echo image >> log'
         self.assertEqual((self.root / "log").read_text().splitlines(),
                          ["debug 3", "first", "first", "image", "image", "clean-first", "clean-first", "clean-base"])
 
+    def test_local_task_sees_invocation_directory(self):
+        self.build.write_text(self.build.read_text().replace('echo image', 'echo "$DEVTOOL_CWD"'))
+        self.cli("build", "image")
+        self.assertEqual((self.root / "log").read_text().strip(), os.getcwd())
+
     def test_job_default_and_override(self):
         self.build.with_name("build-baseline.toml").write_text('[env]\nBUILD_JOBS="7"\n')
         self.cli("build", "base")
@@ -74,7 +80,8 @@ build = 'echo image >> log'
         self.assertEqual(argv[:2], ["docker", "create"])
         self.assertEqual(popen.call_args.args[0], ["docker", "start", "--attach", "a" * 64])
         for item in ["--rm", "--init", "--network=none", "--pull=never", "BUILD_DIR=/build", "SOURCE_DIR=/source",
-                     "BUILD_JOBS=2", "DEVTOOL_HOST_BUILD_DIR=" + str(self.project / "build/with space"),
+                     "BUILD_JOBS=2", "DEVTOOL_CWD=" + os.getcwd(),
+                     "DEVTOOL_HOST_BUILD_DIR=" + str(self.project / "build/with space"),
                      str(self.root) + ":/source:ro", str(self.project / "build/with space") + ":/build:rw"]:
             self.assertIn(item, argv)
 

@@ -82,7 +82,7 @@ def execute(config, task, args, command):
     build.mkdir(parents=True, exist_ok=True)
     shell = ["/bin/bash", "-e", "-o", "pipefail", "-c", command]
     env = dict(config.data.get("env", {}))
-    env.update(DEVTOOL_HOST_BUILD_DIR=str(build),
+    env.update(DEVTOOL_HOST_BUILD_DIR=str(build), DEVTOOL_CWD=os.getcwd(),
                BUILD_USER=getpass.getuser(), BUILD_HOST=socket.gethostname(),
                BUILD_JOBS=str(getattr(args, "jobs", None) or env.get("BUILD_JOBS", "1")),
                BUILD_PROFILE=getattr(args, "profile", None) or "release")
