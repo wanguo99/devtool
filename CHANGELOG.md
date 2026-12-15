@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Remove the retired OCI delivery pipeline, remote engine setup, transfer journals, plan and manifest helpers and old authentication arguments. Only selected Docker tar archives are sent over rsync.
+- Run the test suite and installed wheel in CI using BUILD entries.
+
 - Run remote deployment commands from TOML, transfer resumable tar deltas and preserve stopped services during updates. Remove deployment grants and release restrictions.
 - Pass controller user and hostname to build commands.
 
@@ -134,6 +137,9 @@
 - Report the Python 3.11 requirement when a consumer reads TOML without `tomllib`.
 
 ## Unreleased
+
+- Remove the retired OCI delivery pipeline, remote engine setup, transfer journals, plan and manifest helpers and old authentication arguments. Only selected Docker tar archives are sent over rsync.
+- Run the test suite and installed wheel in CI using BUILD entries.
 
 - Restart only running, owned services in the selected deployment scope.
 

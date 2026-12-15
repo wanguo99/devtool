@@ -1,9 +1,9 @@
 """Transfer selected tar files over the SSH session used for deployment."""
+import hashlib
 from pathlib import Path
 import shlex
 import subprocess
 
-from ..artifacts.identity import digest_file
 from ..model import DevtoolError, ID
 from ..runtime import external_environment
 
@@ -43,7 +43,9 @@ def sync_images(ssh: list[str], root: str, images: dict[str, Path]):
         if (not ID.fullmatch(stem) or path.name != f"{stem}.tar"
                 or path.is_symlink() or not path.is_file()):
             raise DevtoolError(f"invalid image input for {stem}")
-        checks[path.name] = f"{digest_file(path)}  {path.name}\n"
+        with path.open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        checks[path.name] = f"{digest}  {path.name}\n"
 
     env = external_environment()
     env["LC_ALL"] = "C"

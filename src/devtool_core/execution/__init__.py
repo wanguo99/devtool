@@ -1,1 +1,1 @@
-"""Local process execution, target commands and operation records."""
+"""Execute build and cleanup commands for the selected project."""

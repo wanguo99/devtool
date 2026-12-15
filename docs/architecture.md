@@ -11,3 +11,9 @@ The source launcher and Linux executable call `devtool_core.cli.main`. The publi
 No build ledger or implicit image dependencies are used. Project scripts own compilation, packaging and incremental cache decisions.
 
 `planning/device.py` orders the selected services. `delivery/tar_sync.py` transfers tar deltas. `delivery/managed_target.py` publishes scoped Compose files and executes trusted remote commands. The target does not need Devtool.
+
+## Boundaries
+
+Only the CLI routes commands. Runtime adapters restore the host environment and provide SSH, output path and Compose operations. Configuration readers and planners perform no deployment. Build execution never loads delivery code. The source and [packaged executable](binary.md) use the same command entry point.
+
+The controller reads the tag from each selected Docker tar. It uses one SSH destination for commands and rsync and passes only selected data to the remote host. Projects own the shell commands that load images and perform service operations. See [deployment and recovery](managed.md).

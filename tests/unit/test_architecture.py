@@ -18,13 +18,12 @@ PACKAGE = ROOT / "src" / "devtool_core"
 class ArchitectureTests(unittest.TestCase):
     def test_layer_dependencies(self):
         # Each implementation area may depend only on these other areas.
-        # The root entry-point shims are intentionally outside this check.
         allowed = {
             "runtime": {"model"},
             "sources": {"model", "runtime"},
             "artifacts": {"model", "runtime"},
-            "delivery": {"model", "profile", "runtime", "artifacts"},
-            "planning": {"model", "runtime", "delivery"},
+            "delivery": {"model", "runtime"},
+            "planning": {"model", "runtime"},
             "config": {"model", "profile", "planning", "sources", "runtime"},
             "execution": {"model", "runtime", "artifacts"},
             "cli": {"model", "runtime", "config", "planning", "execution", "artifacts", "delivery", "sources"},
@@ -65,25 +64,10 @@ print(json.dumps(sorted(sys.modules)))
                 [sys.executable, "-c", script, directory], text=True)
             modules = json.loads(output.splitlines()[-1])
             for prefix in ("devtool_core.delivery", "devtool_core.sources.git",
-                           "devtool_core.runtime.docker", "devtool_core.runtime.targets",
-                           "devtool_core.artifacts.archive"):
+                           "devtool_core.runtime.compose", "devtool_core.runtime.ssh_session",
+                           "devtool_core.planning.device"):
                 self.assertFalse(any(name == prefix or name.startswith(prefix + ".")
                                      for name in modules), prefix)
-
-    def test_source_helper_module_names_remain_usable(self):
-        for name in ("transport", "manifest"):
-            result = subprocess.run(
-                [sys.executable, "-m", f"devtool_core.{name}", "--help"],
-                capture_output=True, text=True)
-            with self.subTest(helper=name):
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertIn("usage:", result.stdout)
-        # Existing source-mode transports still call this exact module path.
-        with tempfile.TemporaryDirectory() as directory:
-            subprocess.run([sys.executable, "-m", "devtool_core.transport",
-                            "prepare-tree", "--root", directory, "--destination", "stage"],
-                           check=True, capture_output=True)
-            self.assertTrue((pathlib.Path(directory) / "stage").is_dir())
 
     def test_cli_entry_point_remains_callable_after_loading_implementation(self):
         from devtool_core.cli import main

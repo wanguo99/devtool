@@ -20,6 +20,8 @@ class Commands(Workspace):
         self.cli("config", "set", "--build", "demo")
         for command in ("exec -- true", "task hello", "hello", "build hello -- arg",
                         "build hello --profile other", "init", "plan hello",
+                        "remote prepare", "_internal transport", "_internal manifest",
+                        "deploy update --passwd-file missing",
                         "config set --build demo --build demo", "plan exec true", "list --json"):
             with self.subTest(command=command):
                 self.cli(*command.split(), code=2)

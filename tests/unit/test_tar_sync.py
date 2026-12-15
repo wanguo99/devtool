@@ -1,6 +1,8 @@
 """Exercise actual rsync against its own receiver over a local stand-in for SSH."""
 import contextlib
 import io
+import json
+import tarfile
 import os
 from pathlib import Path
 import shutil
@@ -8,7 +10,44 @@ import tempfile
 import unittest
 
 from devtool_core.delivery.tar_sync import sync_images
+from devtool_core.delivery.managed_target import image_tag
 from devtool_core.model import DevtoolError
+
+
+class DockerSaveTests(unittest.TestCase):
+    def setUp(self):
+        root = tempfile.TemporaryDirectory()
+        self.addCleanup(root.cleanup)
+        self.path = Path(root.name) / "example.tar"
+
+    def archive(self, manifest):
+        with tarfile.open(self.path, "w") as tar:
+            data = json.dumps(manifest).encode()
+            item = tarfile.TarInfo("manifest.json")
+            item.size = len(data)
+            tar.addfile(item, io.BytesIO(data))
+
+    def test_tag_from_single_manifest(self):
+        self.archive([{"RepoTags": ["example.invalid/sample:1"]}])
+        self.assertEqual(image_tag(self.path), "example.invalid/sample:1")
+
+    def test_missing_or_ambiguous_tag(self):
+        for manifest in ([], [{}], [{"RepoTags": []}], [{"RepoTags": ["image:1", "image:2"]}],
+                         [{"RepoTags": ["a"]}, {"RepoTags": ["b"]}], [{"RepoTags": ["$name"]}]):
+            self.archive(manifest)
+            with self.subTest(manifest=manifest), self.assertRaises(DevtoolError):
+                image_tag(self.path)
+
+    def test_invalid_image_file(self):
+        for value in (None, b"invalid"):
+            if value:
+                self.path.write_bytes(value)
+            with self.assertRaises(DevtoolError):
+                image_tag(self.path)
+        self.path.unlink()
+        self.path.symlink_to("other.tar")
+        with self.assertRaises(DevtoolError):
+            image_tag(self.path)
 
 
 @unittest.skipUnless(shutil.which("rsync"), "requires rsync")

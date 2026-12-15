@@ -16,18 +16,12 @@ class SSHSessionTests(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch.dict(os.environ, {}, clear=True))
 
-    def test_mode_and_destination_are_explicit(self):
-        self.assertEqual(ssh.command_options(['deploy','--host','user@host','--ssh-auth','password']),
-                         (['deploy','--host','user@host'], 'user@host', True, None))
-        self.assertEqual(ssh.command_options(['deploy','--host=user@host','--ssh-auth=key']),
-                         (['deploy','--host=user@host'], None, True, None))
-        for argv in (['deploy','--host','user@host','--host','other@host','--ssh-auth=password'],
-                     ['deploy','--host','-user@host','--ssh-auth=password'],
-                     ['deploy','--host','user@host','--ssh-auth=secret']):
-            with self.subTest(argv=argv), self.assertRaises(DevtoolError):
-                ssh.command_options(argv)
-        raw = ['exec','--','echo','--ssh-auth','password']
-        self.assertEqual(ssh.command_options(raw),(raw,None,False,None))
+    def test_invalid_ssh_password_never_launches_ssh(self):
+        with patch.object(ssh.subprocess, "Popen") as launch:
+            for secret in (None, "", "bad\nvalue", "bad\0value"):
+                with self.assertRaises(DevtoolError), ssh.password_session("user@host", secret):
+                    self.fail("invalid password accepted")
+            launch.assert_not_called()
 
     def test_private_socket_binding_and_expiry(self):
         with tempfile.TemporaryDirectory(prefix='devtool-ssh-',dir='/tmp') as root:
@@ -48,42 +42,6 @@ class SSHSessionTests(unittest.TestCase):
             with self.assertRaises(DevtoolError):
                 ssh.session_options('user@host',environment=env)
         self.assertEqual(ssh.session_options('user@host'),[])
-
-    def test_no_terminal_fails_before_ssh(self):
-        with patch.object(ssh.os,'open',side_effect=OSError('no tty')), patch.object(ssh.subprocess,'Popen') as spawn:
-            with self.assertRaisesRegex(DevtoolError,'controlling terminal'):
-                with ssh.password_session('user@host'):
-                    self.fail('must never reach execution')
-            spawn.assert_not_called()
-        self.assertNotIn(ssh.HOST_ENV,os.environ)
-
-    def test_foreground_master_cleanup_and_no_secret(self):
-        master=MagicMock();master.poll.return_value=None
-        sockets=[]
-        def spawn(argv, **kwargs):
-            path=argv[argv.index('-S')+1];server=socket.socket(socket.AF_UNIX);server.bind(path);sockets.append(server)
-            self.assertIn('PreferredAuthentications=password,keyboard-interactive',argv)
-            self.assertIn('StrictHostKeyChecking=ask',argv)
-            self.assertNotIn('BatchMode=yes',argv)
-            self.assertNotIn(ssh.HOST_ENV,kwargs['env'])
-            return master
-        fd=os.open('/dev/null',os.O_RDWR)
-        original=os.open
-        try:
-            with patch.object(ssh.os,'open',wraps=original) as op, patch.object(ssh.os,'isatty',return_value=True), \
-                    patch.object(ssh.os,'tcgetpgrp',return_value=os.getpgrp()), patch.object(ssh.subprocess,'Popen',side_effect=spawn):
-                op.side_effect=lambda path,*args,**kw: os.dup(fd) if path=='/dev/tty' else original(path,*args,**kw)
-                with self.assertRaisesRegex(RuntimeError,'fixture failure'):
-                    with ssh.password_session('user@host'):
-                        self.assertEqual(os.environ[ssh.HOST_ENV],'user@host')
-                        p=Path(os.environ[ssh.SOCKET_ENV]);self.assertTrue(p.exists())
-                        raise RuntimeError('fixture failure')
-                self.assertFalse(p.parent.exists());master.terminate.assert_called_once();master.wait.assert_called_once()
-                self.assertNotIn(ssh.SOCKET_ENV,os.environ)
-        finally:
-            os.close(fd)
-            for srv in sockets:srv.close()
-
 
     def test_one_shot_askpass_uses_only_private_socket(self):
         secret='fixture-only-not-real'
@@ -107,38 +65,11 @@ class SSHSessionTests(unittest.TestCase):
             with ssh.password_session('user@host',secret):
                 self.assertEqual(observed,[(0,(secret+'\n').encode())])
                 self.assertNotIn('DEVTOOL_ASKPASS_SOCKET',os.environ)
+                path = Path(os.environ[ssh.SOCKET_ENV])
+                self.assertTrue(path.exists())
+            self.assertFalse(path.parent.exists())
+            master.terminate.assert_called_once()
+            master.wait.assert_called_once()
+            self.assertNotIn(ssh.SOCKET_ENV, os.environ)
         for thread in futures:thread.join(5)
         for server in servers:server.close()
-
-    def test_private_password_file(self):
-        with tempfile.TemporaryDirectory() as directory:
-            f=Path(directory)/'password';f.write_text('fixture-secret\n');f.chmod(0o600)
-            clean,host,chosen,pw=ssh.command_options(['deploy','--host','user@host','--passwd-file',str(f)])
-            self.assertEqual((clean,host,chosen,pw),(['deploy','--host','user@host'],'user@host',True,'fixture-secret'))
-            f.chmod(0o644)
-            self.assertEqual(ssh.read_password_file(f), 'fixture-secret')
-            f.chmod(0o664)
-            self.assertEqual(ssh.read_password_file(f), 'fixture-secret')
-            f.chmod(0o666)
-            with self.assertRaisesRegex(DevtoolError,'not writable'):
-                ssh.read_password_file(f)
-            f.chmod(0o400);link=f.with_name('link');link.symlink_to(f)
-            with self.assertRaises(DevtoolError):ssh.read_password_file(link)
-            with self.assertRaises(DevtoolError):ssh.command_options(['deploy','--host','user@host','--passwd-file',str(f),'--passwd','x'])
-            f.chmod(0o600);f.write_text('line1\nline2\n')
-            with self.assertRaises(DevtoolError):ssh.command_options(['deploy','--host','user@host','--passwd-file',str(f)])
-
-    def test_native_target_resolution_and_execution_only_socket(self):
-        from devtool_core.model import Plan
-        plan=MagicMock();plan.ssh_targets=(("user@host",2222),)
-        self.assertEqual(ssh.endpoint(plan,""),("user@host",2222))
-        with self.assertRaises(DevtoolError):ssh.endpoint(plan,"other@host")
-        plan.ssh_targets=(("user@host",22),("second@host",22))
-        with self.assertRaises(DevtoolError):ssh.endpoint(plan,"")
-        with tempfile.TemporaryDirectory(prefix='devtool-ssh-',dir='/tmp') as root, socket.socket(socket.AF_UNIX) as server:
-            path=Path(root)/'control';server.bind(str(path))
-            env={ssh.HOST_ENV:'user@host',ssh.SOCKET_ENV:str(path),ssh.PORT_ENV:'2222'}
-            original=('ssh','-o','BatchMode=yes','-p','2222','--','user@host','true')
-            executed=ssh.native_argv(original,env)
-            self.assertIn(str(path),executed);self.assertNotIn(str(path),original)
-            with self.assertRaises(DevtoolError):ssh.native_argv((*original[:6],'other@host','true'),env)

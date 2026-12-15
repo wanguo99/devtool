@@ -18,10 +18,10 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Unit and CLI integration tests
-        run: ./devtool test
+        run: ./devtool build test --config devtool
       - name: Build and install the wheel
         run: |
           python -m pip wheel --no-deps --wheel-dir dist .
           python -m pip install --no-deps dist/*.whl
           devtool --version
-          devtool --project examples plan task prepare
+          devtool --project examples/basic build --config demo
