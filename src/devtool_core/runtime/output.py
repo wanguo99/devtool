@@ -12,7 +12,7 @@ def physical(path):
 
 
 def distclean(config):
-    paths = [physical(config.output / name) for name in ("build", "target")]
+    paths = [physical(config.output / name) for name in ("build", "target", "image")]
     for path in paths:
         if path.exists() and not path.is_dir():
             raise DevtoolError(f"expected directory: {path}")

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Dispatch optional distclean commands by task. Full distclean also removes project image output.
+
 - Split project selection into BUILD and DEPLOY entries. Require explicit command actions.
 - Execute ordered Bash tasks, collect declared outputs and protect direct Git submodules.
 
@@ -125,6 +127,8 @@
 - Report the Python 3.11 requirement when a consumer reads TOML without `tomllib`.
 
 ## Unreleased
+
+- Dispatch optional distclean commands by task. Full distclean also removes project image output.
 
 - Read project configurations from TOML. A profile can include one project-local base and override tables, command arrays and scalars. Use the same reader for client planning and remote preparation, preserving the complete resolved configuration on the target.
 

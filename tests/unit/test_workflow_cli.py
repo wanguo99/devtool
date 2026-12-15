@@ -10,7 +10,7 @@ class Workflow(Workspace):
         for group in ACTIONS:
             self.assertIn("usage:", self.cli(group))
             self.cli(group, "bad", code=2)
-        for command in ("source remove", "source remove a b", "build distclean hello",
+        for command in ("source remove", "source remove a b", "build distclean hello other",
                         "config --profile demo", "download", "build compile --jobs 0",
                         "deploy update --image x", "build hello"):
             self.cli(*command.split(), code=2)

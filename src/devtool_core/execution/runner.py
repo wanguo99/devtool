@@ -7,13 +7,10 @@ from .component_build import execute
 
 
 def run_build(args, config, tasks):
-    if args.action == "distclean":
-        distclean(config)
-        return 0
-    clean = args.action == "clean"
+    field = "build_command" if args.action == "compile" else args.action + "_command"
     written = set()
     for task in tasks:
-        command = task.clean_command if clean else task.build_command
+        command = getattr(task, field)
         if not command:
             continue
         print(f"{args.action} {task.name}", flush=True)
@@ -21,6 +18,8 @@ def run_build(args, config, tasks):
         if status:
             print(f"{task.name}: exit {status}", file=sys.stderr)
             return status if status > 0 else 128 - status
-        if not clean:
+        if args.action == "compile":
             collect(build, config.output / "target", task.artifacts, written)
+    if args.action == "distclean" and args.task is None:
+        distclean(config)
     return 0

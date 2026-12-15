@@ -35,8 +35,7 @@ def parse(argv):
                     elif action == "clear":
                         cmd.add_argument("--" + kind, action="store_true", default=None)
                 continue
-            if action != "distclean":
-                cmd.add_argument("task", nargs=None if action == "remove" else "?")
+            cmd.add_argument("task", nargs=None if action == "remove" else "?")
             cmd.add_argument("--config")
             if action == "compile":
                 modes = cmd.add_mutually_exclusive_group()

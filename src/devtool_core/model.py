@@ -280,6 +280,7 @@ class BuildTask:
     builder_image: str | None
     build_command: str | None
     clean_command: str | None
+    distclean_command: str | None
     artifacts: tuple[tuple[Path, Path], ...]
 
 

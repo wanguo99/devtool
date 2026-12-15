@@ -52,13 +52,14 @@ def decode(name, task, env):
     table(task, label, {"source_dir", "source", "build"})
     source = source_spec(task["source"], env, label + ".source") if "source" in task else None
     build = table(task.get("build", {}), label + ".build", {
-        "dependencies", "build_dir", "builder_image", "build_command", "clean_command", "artifacts"})
+        "dependencies", "build_dir", "builder_image", "build_command", "clean_command", "distclean_command", "artifacts"})
     if not build and not source:
         raise DevtoolError(f"{label}: missing source or build")
     values = {k: expand(v, env, f"{label}.build.{k}") for k, v in build.items()
               if k in ("builder_image", "build_dir")}
     command = text(build["build_command"], label + ".build_command") if "build_command" in build else None
     clean = text(build["clean_command"], label + ".clean_command") if "clean_command" in build else None
+    distclean = text(build["distclean_command"], label + ".distclean_command") if "distclean_command" in build else None
     deps = tuple(expand(d, env, label + ".dependencies")
                  for d in strings(build.get("dependencies", []), label + ".dependencies"))
     if (name == "all" and (source or command or not deps)) or (
@@ -77,7 +78,7 @@ def decode(name, task, env):
                                        label, pattern=key == "from") for key in ("from", "to")))
     return BuildTask(name, checkout, source, deps,
                      relative(values["build_dir"], label) if "build_dir" in values else None,
-                     values.get("builder_image"), command, clean, tuple(mappings))
+                     values.get("builder_image"), command, clean, distclean, tuple(mappings))
 
 
 def decode_tasks(data):

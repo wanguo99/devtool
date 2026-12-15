@@ -14,7 +14,7 @@ class Output(Workspace):
         image.mkdir()
         self.assertEqual({p.name for p in self.project.iterdir()}, {"build", "target", "image"})
         self.cli("build", "distclean")
-        self.assertTrue(image.exists())
+        self.assertFalse(image.exists())
         self.assertTrue((self.output / "other/target/hello/message").is_file())
         (self.project / "build").mkdir()
         (self.project / "target").symlink_to(self.root)

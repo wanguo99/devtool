@@ -26,9 +26,7 @@ def ordered(tasks, names):
 
 
 def build_order(args, config):
-    if args.action == "distclean":
-        return []
-    clean = args.action == "clean"
+    clean = args.action in ("clean", "distclean")
     if clean and args.task:
         task = config.tasks.get(args.task)
         if not task or not task.build_command:
