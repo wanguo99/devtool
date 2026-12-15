@@ -9,3 +9,5 @@ The source launcher and Linux executable call `devtool_core.cli.main`. The publi
 * Deployment receives the parsed options, the selected configuration and an optional saved project's image directory. Only install and update require this directory.
 
 No build ledger or implicit image dependencies are used. Project scripts own compilation, packaging and incremental cache decisions.
+
+`planning/device.py` orders the selected services. `delivery/tar_sync.py` transfers tar deltas. `delivery/managed_target.py` publishes scoped Compose files and executes trusted remote commands. The target does not need Devtool.

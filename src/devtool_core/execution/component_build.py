@@ -1,4 +1,6 @@
 """Invoke one trusted Bash program locally or in an offline builder."""
+import getpass
+import socket
 import os
 import subprocess
 from ..runtime import external_environment
@@ -14,7 +16,8 @@ def execute(config, task, args, command):
     build.mkdir(parents=True, exist_ok=True)
     shell = ["/bin/bash", "-e", "-o", "pipefail", "-c", command]
     env = dict(config.data.get("env", {}))
-    env.update(BUILD_JOBS=str(getattr(args, "jobs", None) or 1),
+    env.update(BUILD_USER=getpass.getuser(), BUILD_HOST=socket.gethostname(),
+               BUILD_JOBS=str(getattr(args, "jobs", None) or 1),
                BUILD_PROFILE=getattr(args, "profile", None) or "release")
     if task.builder_image:
         env.update(SOURCE_DIR="/source", BUILD_DIR="/build" if task.build_dir else "/source")

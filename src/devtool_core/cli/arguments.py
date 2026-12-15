@@ -51,8 +51,6 @@ def parse(argv):
             cmd.add_argument("--config")
             if group == "deploy":
                 cmd.add_argument("--dry-run", action="store_true")
-                cmd.add_argument("--grant", action="append", default=[])
-                cmd.add_argument("--allow-test-only", action="store_true")
     args = parser.parse_args(argv)
     if getattr(args, "jobs", None) is not None and args.jobs < 1:
         parser.error("--jobs must be positive")

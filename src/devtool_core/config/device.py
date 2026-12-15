@@ -50,14 +50,12 @@ def decode(data):
     device = mapping(data.get("device"), "device")
     connection(device)
     config = fields(data.get("deployment"), {"runtime_profile", "project", "root", "public",
-                                             "networks", "volumes", "files", "required", "offline_only"}, "deployment")
-    if type(config.get("offline_only", False)) is not bool:
-        raise DevtoolError("expected boolean deployment.offline_only")
+                                             "networks", "volumes", "files", "commands"}, "deployment")
     name(config.get("runtime_profile"), "runtime_profile")
-    for key in ("networks", "volumes", "public", "files", "required"):
+    for key in ("networks", "volumes", "public", "files", "commands"):
         mapping(config.get(key, {}), key)
     public, files = bindings(data)
-    settings = ordinary({k: v for k, v in config.items() if k not in ("public", "files")},
+    settings = ordinary({k: v for k, v in config.items() if k not in ("public", "files", "commands")},
                         public, "deployment")
     root = text(settings.get("root"), "deployment.root")
     if (not re.fullmatch("/[A-Za-z0-9_./-]+", root) or root.startswith("//")
@@ -65,21 +63,15 @@ def decode(data):
         raise DevtoolError("expected canonical deployment.root below /")
     if not re.fullmatch("[a-z0-9][a-z0-9_-]*", text(settings.get("project"), "deployment.project")):
         raise DevtoolError("invalid deployment.project")
-    for action, grants in settings.get("required", {}).items():
-        if action not in ACTIONS:
-            raise DevtoolError("unknown grant action")
-        for grant in strings(grants, "required grants"):
-            name(grant, "grant")
-
+    commands = fields(config.get("commands", {}), ACTIONS | {"load"}, "deployment.commands")
+    for action, body in commands.items():
+        text(body, action)
+    settings["commands"] = commands
     modules, seen = {}, set()
     for module, task in mapping(data.get("tasks"), "tasks").items():
         name(module, "module")
-        row = fields(task, {"dependencies", "services", "restart"}, module)
-        restart = row.get("restart")
-        if restart is not None:
-            if module == "all" or not re.fullmatch(r"docker container restart(?: --timeout [0-9]{1,5})?",
-                                                   text(restart, module + ".restart")):
-                raise DevtoolError(f"invalid restart command for {module}")
+        row = fields(task, {"dependencies", "services"} | ACTIONS, module)
+        actions = {k: text(v, module + "." + k) for k, v in row.items() if k in ACTIONS}
         deps = strings(row.get("dependencies", []), module + ".dependencies")
         services = {}
         for key, service in mapping(row.get("services", {}), "services").items():
@@ -102,7 +94,7 @@ def decode(data):
             services[key] = {**service, **item}
         if (module == "all") == bool(services):
             raise DevtoolError("all is a group and each module must declare services")
-        modules[module] = {"dependencies": deps, "services": services, "restart": restart}
+        modules[module] = {"dependencies": deps, "services": services, "commands": {**commands, **actions}}
     if "all" not in modules or not modules["all"]["dependencies"]:
         raise DevtoolError("missing tasks.all.dependencies")
     return device, settings, modules, files, private_values(device, config.get("files", {}))

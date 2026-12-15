@@ -5,7 +5,6 @@ import re
 from ..model import DevtoolError, NAME, strings
 
 OWNER = "devtool.managed.owner"
-RESTRICTION = "devtool.managed.restriction"
 SHELL = ["/bin/sh", "-ec"]
 RESERVED = {"build", "pull_policy", "extends", "deploy", "profiles", "env_file", "volumes_from",
             "provider", "develop", "post_start", "pre_stop", "label_file", "cgroup_parent",
@@ -45,8 +44,7 @@ def mount(value, settings, files, used):
     elif source.startswith("./secrets/") and source[2:] in files and parts[2:] == ["ro"]:
         used["files"].add(source[2:])
     elif (len(parts) == 3 and source == dest and re.fullmatch(r"/dev(?:/[A-Za-z0-9_][A-Za-z0-9_.-]*)+", source)
-          and source.split("/")[2] not in {"shm", "mqueue", "pts"}
-          and all(settings.get("required", {}).get(op) for op in ("install", "update", "start"))):
+          and source.split("/")[2] not in {"shm", "mqueue", "pts"}):
         return {"type": "bind", "source": source, "target": dest, "read_only": parts[2] == "ro",
                 "bind": {"create_host_path": False}}
     else:
@@ -55,7 +53,7 @@ def mount(value, settings, files, used):
 
 
 def compose(settings, device, services, files, images=None):
-    """Use logical image keys for offline planning, verified IDs when provided."""
+    """Use logical image keys for offline planning, local image references when provided."""
     resources(settings, device)
     labels = {OWNER: settings["root"]}
     doc = {"name": settings["project"], "services": {}}
@@ -82,7 +80,7 @@ def compose(settings, device, services, files, images=None):
         image = service["image"]
         if images is not None:
             image = images.get(image)
-            if not isinstance(image, str) or not re.fullmatch("sha256:[0-9a-f]{64}", image):
+            if not isinstance(image, str) or not re.fullmatch(r"[a-z0-9][A-Za-z0-9./_:-]*", image):
                 raise DevtoolError(f"missing verified image identity for {key}")
         row.update(image=image, pull_policy="never", labels=labels, entrypoint=SHELL,
                    command=[service["command"].replace("$", "$$")])

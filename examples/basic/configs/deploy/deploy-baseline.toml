@@ -1,0 +1,24 @@
+
+# Each command runs in the remote project directory with COMPOSE_FILE set.
+[deployment.commands]
+load = 'docker image inspect "$IMAGE" >/dev/null 2>&1 || docker image load -i "$TAR"'
+install = '''
+if [ "$ONESHOT" = 1 ]; then
+    docker compose up --no-deps --exit-code-from "$SERVICE" "$SERVICE"
+else
+    docker compose up -d --no-deps --wait "$SERVICE"
+fi
+'''
+update = '''
+if [ "$STATE" = running ]; then
+    docker compose up -d --no-deps --wait --force-recreate "$SERVICE"
+else
+    docker compose up --no-start --no-deps --force-recreate "$SERVICE"
+fi
+'''
+start = 'docker compose up -d --no-deps --no-recreate --wait "$SERVICE"'
+restart = 'docker compose restart --no-deps "$SERVICE"'
+stop = 'docker compose stop "$SERVICE"'
+clean = 'docker compose rm -f "$SERVICE"'
+status = 'docker compose ps -a "$SERVICE"'
+logs = 'docker compose logs --tail 100 "$SERVICE"'

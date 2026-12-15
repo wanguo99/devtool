@@ -1,0 +1,81 @@
+"""Transfer selected tar files over the SSH session used for deployment."""
+from pathlib import Path
+import shlex
+import subprocess
+
+from ..artifacts.identity import digest_file
+from ..model import DevtoolError, ID
+from ..runtime import external_environment
+
+
+# Docker save orders blobs by hash. Write a separate file so reordered blobs
+# remain usable. A short partial needs the old matching tail on the next try.
+_PREPARE = """
+set -eu
+test ! -L image
+mkdir -p image
+cd image
+test ! -L .partial
+mkdir -p .partial
+while read -r digest name; do
+    test ! -L "$name"
+    test ! -L ".partial/$name"
+    if test -f "$name"; then
+        if echo "$digest  $name" | sha256sum --check --status -; then
+            continue
+        fi
+        if test -f ".partial/$name"; then
+            offset=$(stat -c %s ".partial/$name")
+            tail -c "+$((offset + 1))" "$name" >> ".partial/$name"
+        fi
+    fi
+    echo "$name"
+done
+"""
+
+
+def sync_images(ssh: list[str], root: str, images: dict[str, Path]):
+    """Only publish complete verified tars. Retry with the same command after interruption."""
+    if not images:
+        return
+    checks = {}
+    for stem, path in images.items():
+        if (not ID.fullmatch(stem) or path.name != f"{stem}.tar"
+                or path.is_symlink() or not path.is_file()):
+            raise DevtoolError(f"invalid image input for {stem}")
+        checks[path.name] = f"{digest_file(path)}  {path.name}\n"
+
+    env = external_environment()
+    env["LC_ALL"] = "C"
+    quoted = shlex.quote(root)
+
+    def remote(command, manifest, stage):
+        result = subprocess.run([*ssh, command], input=manifest, text=True, capture_output=True,
+                                errors="replace", env=env)
+        if result.returncode:
+            raise DevtoolError(f"remote image {stage} failed ({result.returncode})")
+        return result.stdout.splitlines()
+
+    changed = remote(f"mkdir -p {quoted} && cd {quoted} || exit 1\n{_PREPARE}",
+                     "".join(checks.values()), "preparation")
+    if len(set(changed)) != len(changed) or not set(changed).issubset(checks):
+        raise DevtoolError("unexpected image preparation output")
+    print(f"images: {len(changed)} to sync, {len(checks) - len(changed)} unchanged", flush=True)
+    if not changed:
+        return
+
+    # rsync supplies its own '-l user host', replacing the final '-- user@host'.
+    sources = [str(path.absolute()) for path in images.values() if path.name in changed]
+    cmd = ["rsync", "--checksum", "--no-whole-file", "--compress", "--times", "--partial", "--copy-dest=..",
+           "--protect-args", "--stats", "--no-human-readable", "-e", shlex.join(ssh[:-2]),
+           "--", *sources, f"{ssh[-1]}:{root}/image/.partial/"]
+    result = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                            errors="replace", env=env)
+    if result.returncode:
+        raise DevtoolError(f"image rsync failed ({result.returncode}), rerun to resume")
+    for line in result.stdout.splitlines():
+        if line.startswith(("Literal data:", "Matched data:", "Total bytes sent:", "Total bytes received:")):
+            print(line, flush=True)
+
+    remote(f"set -e\ncd {quoted}/image/.partial\nsha256sum --check --status -\n"
+           f"mv -f {shlex.join(changed)} ../", "".join(checks[name] for name in changed), "verification")

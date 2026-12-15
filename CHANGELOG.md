@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Run remote deployment commands from TOML, transfer resumable tar deltas and preserve stopped services during updates. Remove deployment grants and release restrictions.
+- Pass controller user and hostname to build commands.
+
 - Restart only running, owned services in the selected deployment scope.
 
 - Use top-level build, clean and distclean. Define actions and deployment services directly on tasks. Old nested task tables and command suffixes are rejected.

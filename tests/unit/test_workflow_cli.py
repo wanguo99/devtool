@@ -52,7 +52,6 @@ class Workflow(Workspace):
         summary = json.loads(self.cli("deploy", "update", "example", "--dry-run"))
         self.assertEqual(summary["image_root"], "output/demo/image")
         self.assertFalse(summary["image_checked"])
-        self.assertFalse(summary["activation_allowed"])
         self.cli("config", "clear", "--build")
         self.cli("deploy", "install", "--dry-run", code=2)
         self.cli("deploy", "status", "--dry-run")
@@ -63,8 +62,6 @@ class Workflow(Workspace):
     def test_no_implicit_recovery_or_external_package(self, transport):
         self.cli("config", "set", "--build", "demo", "--deploy", "lab")
         (self.project / "image").mkdir(parents=True)
-        for action in ("install", "update", "start"):
-            self.cli("deploy", action, "--allow-test-only", code=2)
         for option in ("--image", "--expected-root", "--adapter-sha256", "--host"):
             self.cli("deploy", "update", option, "external", code=2)
         transport.assert_not_called()
