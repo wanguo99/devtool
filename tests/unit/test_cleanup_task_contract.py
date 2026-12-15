@@ -39,7 +39,7 @@ distclean = 'echo explicit >> log'
         for action in ("clean", "distclean"):
             self.cli(action, "extra")
             self.assertTrue(image.exists())
-        self.cli("distclean", "hello")
+        self.assertEqual(self.cli("distclean", "hello").strip(), "======== task-hello [distclean] ========")
         self.assertTrue(image.exists())
         self.cli("distclean")
         self.assertFalse(image.exists())

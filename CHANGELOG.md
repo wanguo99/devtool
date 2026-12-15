@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.21.4
+
+- Mark every executed build, clean and distclean task with a plain-text heading before its command runs.
+
 ## 0.21.3
 
 - Provide `DEVTOOL_CWD` to local and containerized build tasks for diagnostics relative to the invocation directory. Task working directories and mounts stay unchanged.
