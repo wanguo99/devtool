@@ -72,4 +72,4 @@ class Selection(Workspace):
                 expand(item, {}, "path")
         config = load(self.root, self.build)
         self.assertEqual(config.tasks["hello"].source_dir, Path("."))
-        self.assertIn("$BUILD_PROFILE", config.tasks["hello"].build_command)
+        self.assertIn("$BUILD_PROFILE", config.tasks["hello"].build)

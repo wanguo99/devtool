@@ -57,7 +57,7 @@ class ArchitectureTests(unittest.TestCase):
             script = """
 from devtool_core.cli import main
 import json, sys
-code = main(["--project", sys.argv[1], "build", "compile", "--config", "example"])
+code = main(["--project", sys.argv[1], "build", "--config", "example"])
 assert code == 0
 print(json.dumps(sorted(sys.modules)))
 """

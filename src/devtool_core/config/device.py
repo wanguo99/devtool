@@ -72,8 +72,7 @@ def decode(data):
     modules, seen = {}, set()
     for module, task in mapping(data.get("tasks"), "tasks").items():
         name(module, "module")
-        fields(task, {"deploy"}, module)
-        row = fields(task.get("deploy"), {"dependencies", "services"}, module + ".deploy")
+        row = fields(task, {"dependencies", "services"}, module)
         deps = strings(row.get("dependencies", []), module + ".dependencies")
         services = {}
         for key, service in mapping(row.get("services", {}), "services").items():
@@ -98,5 +97,5 @@ def decode(data):
             raise DevtoolError("all is a group and each module must declare services")
         modules[module] = {"dependencies": deps, "services": services}
     if "all" not in modules or not modules["all"]["dependencies"]:
-        raise DevtoolError("missing tasks.all.deploy.dependencies")
+        raise DevtoolError("missing tasks.all.dependencies")
     return device, settings, modules, files, private_values(device, config.get("files", {}))

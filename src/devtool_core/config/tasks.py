@@ -49,17 +49,19 @@ def source_spec(source, env, label):
 
 def decode(name, task, env):
     label = "tasks." + identifier(name, "task")
-    table(task, label, {"source_dir", "source", "build"})
+    if name in {"compile", "clean", "distclean"}:
+        raise DevtoolError(f"reserved task name: {name}")
+    table(task, label, {"source_dir", "source", "dependencies", "build_dir", "builder_image",
+                        "build", "clean", "distclean", "artifacts"})
     source = source_spec(task["source"], env, label + ".source") if "source" in task else None
-    build = table(task.get("build", {}), label + ".build", {
-        "dependencies", "build_dir", "builder_image", "build_command", "clean_command", "distclean_command", "artifacts"})
+    build = {key: value for key, value in task.items() if key not in ("source_dir", "source")}
     if not build and not source:
         raise DevtoolError(f"{label}: missing source or build")
     values = {k: expand(v, env, f"{label}.build.{k}") for k, v in build.items()
               if k in ("builder_image", "build_dir")}
-    command = text(build["build_command"], label + ".build_command") if "build_command" in build else None
-    clean = text(build["clean_command"], label + ".clean_command") if "clean_command" in build else None
-    distclean = text(build["distclean_command"], label + ".distclean_command") if "distclean_command" in build else None
+    command = text(build["build"], label + ".build") if "build" in build else None
+    clean = text(build["clean"], label + ".clean") if "clean" in build else None
+    distclean = text(build["distclean"], label + ".distclean") if "distclean" in build else None
     deps = tuple(expand(d, env, label + ".dependencies")
                  for d in strings(build.get("dependencies", []), label + ".dependencies"))
     if (name == "all" and (source or command or not deps)) or (
@@ -97,5 +99,5 @@ def decode_tasks(data):
             if any(path.is_relative_to(p) or p.is_relative_to(path) for p in checkouts):
                 raise DevtoolError(f"overlapping source directory {path}")
             checkouts.append(path)
-    ordered(tasks, [t.name for t in tasks.values() if t.build_command or t.dependencies])
+    ordered(tasks, [t.name for t in tasks.values() if t.build or t.dependencies])
     return tasks

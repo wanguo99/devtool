@@ -278,9 +278,9 @@ class BuildTask:
     dependencies: tuple[str, ...]
     build_dir: Path | None
     builder_image: str | None
-    build_command: str | None
-    clean_command: str | None
-    distclean_command: str | None
+    build: str | None
+    clean: str | None
+    distclean: str | None
     artifacts: tuple[tuple[Path, Path], ...]
 
 

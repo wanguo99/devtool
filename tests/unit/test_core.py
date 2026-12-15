@@ -5,17 +5,17 @@ from .test_selection import Workspace
 class Validation(Workspace):
     def test_invalid_commands_and_paths(self):
         original = self.build.read_text()
-        for bad in ('build_command = ["echo"]', 'build_command = ""', 'build_command = 42',
-                    'build_command = "true"\nclean_command = ["echo"]',
-                    'commands = ["echo"]', 'build_command = "echo"\nmounts = []'):
-            rows = [bad if line.startswith("build_command") else line for line in original.splitlines()]
+        for bad in ('build = ["echo"]', 'build = ""', 'build = 42',
+                    'build = "true"\nclean = ["echo"]',
+                    'commands = ["echo"]', 'build = "echo"\nmounts = []'):
+            rows = [bad if line.startswith("build =") else line for line in original.splitlines()]
             self.build.write_text("\n".join(rows))
-            self.cli("build", "compile", "--config", "demo", code=2)
-        for before, after in [('"${ROOT}"', '"../source"'), ('"hello"\nbuild_command', '"/tmp"\nbuild_command'),
+            self.cli("build", "--config", "demo", code=2)
+        for before, after in [('"${ROOT}"', '"../source"'), ('"hello"\nbuild', '"/tmp"\nbuild'),
                               ('from = "message"', 'from = "../bad"'), ('to = "hello/message"', 'to = "/bad"'),
                               ('from = "message"', 'from = "*/message"'), ('"hello/message"', '"*/bad"')]:
             self.build.write_text(original.replace(before, after))
-            self.cli("build", "compile", "--config", "demo", code=2)
+            self.cli("build", "--config", "demo", code=2)
         self.assertFalse(self.output.exists())
 
     def test_missing_artifact_stops_dependents(self):
@@ -23,10 +23,9 @@ class Validation(Workspace):
                               .replace('from = "message"', 'from = "absent"') + """
 [tasks.next]
 source_dir = "."
-[tasks.next.build]
-build_command = "touch later"
+build = "touch later"
 """)
-        self.assertIn("absent", self.cli("build", "compile", "--config", "demo", code=2))
+        self.assertIn("absent", self.cli("build", "--config", "demo", code=2))
         self.assertFalse((self.root / "later").exists())
         self.assertTrue((self.project / "build/hello/message").exists())
 

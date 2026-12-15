@@ -10,12 +10,12 @@ mkdir "$scratch/isolated sample"
 cd "$scratch/isolated sample"
 cp -R "$root/examples/basic/configs" .
 "$binary" config set --build demo --deploy lab
-"$binary" build compile
+"$binary" build
 test "$(cat output/demo/target/hello/message)" = release
-"$binary" build compile hello --debug
+"$binary" build hello --debug
 test "$(cat output/demo/target/hello/message)" = debug
 "$binary" deploy status example --dry-run | grep -q 'offline-plan'
-"$binary" build distclean
+"$binary" distclean
 test ! -e output/demo/build
 test ! -e output/demo/target
 "$binary" config clear

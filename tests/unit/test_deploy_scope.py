@@ -36,26 +36,26 @@ public = { CPU = "device.cpu[0]", IP = "device.network@4", SUBNET = "device.netw
 files = { "secrets/input.json" = { from = "device.records", select = "device.selector" } }
 networks = { demo = { ipam = { config = [{ subnet = "$SUBNET" }] } } }
 
-[tasks.all.deploy]
+[tasks.all]
 dependencies = ["front", "store"]
-[tasks.store.deploy.services.setup]
+[tasks.store.services.setup]
 image = "shared"
 command = "true"
 oneshot = true
 container = { container_name = "demo-setup", network_mode = "none" }
-[tasks.store.deploy.services.server]
+[tasks.store.services.server]
 image = "backend"
 dependencies = ["setup"]
 command = "exec sleep 30"
 check = "kill -0 1"
 container = { container_name = "demo-server", network_mode = "none" }
-[tasks.front.deploy]
+[tasks.front]
 dependencies = ["store"]
-[tasks.front.deploy.services.client]
+[tasks.front.services.client]
 image = "shared"
 command = 'exec printf "%s" "$CPU"'
 check = 'test "$(printf %s "$CPU")" = "2"'
-[tasks.front.deploy.services.client.container]
+[tasks.front.services.client.container]
 container_name = "demo-client"
 cpuset = "${CPU}"
 environment = { CPU = "$CPU" }
@@ -214,7 +214,7 @@ class DeployScope(unittest.TestCase):
             self.assertFalse(pin.exists())
 
     def test_device_mount_requires_grants_on_all_activation_paths(self):
-        container = self.data["tasks"]["front"]["deploy"]["services"]["client"]["container"]
+        container = self.data["tasks"]["front"]["services"]["client"]["container"]
         container["volumes"] = ["/dev/example:/dev/example:rw"]
         doc = plan(decode(self.data), "install", "front").document
         self.assertFalse(doc["services"]["client"]["volumes"][0]["bind"]["create_host_path"])

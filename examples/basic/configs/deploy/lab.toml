@@ -1,9 +1,9 @@
 include = "deploy-baseline.toml"
 
-[tasks.example.deploy]
+[tasks.example]
 dependencies = []
 
-[tasks.all.deploy]
+[tasks.all]
 dependencies = ["example"]
 
 [device]
@@ -17,14 +17,14 @@ root = "/var/tmp/demo"
 [deployment.public]
 MODE = "deployment.runtime_profile"
 
-[tasks.example.deploy.services.demo]
+[tasks.example.services.demo]
 image = "demo"
 command = 'exec ./serve "$MODE"'
 check = "./check"
 
-[tasks.example.deploy.services.demo.container]
+[tasks.example.services.demo.container]
 container_name = "sample-demo"
 network_mode = "none"
 
-[tasks.example.deploy.services.demo.container.environment]
+[tasks.example.services.demo.container.environment]
 MODE = "${MODE}"

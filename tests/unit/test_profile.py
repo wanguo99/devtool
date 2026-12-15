@@ -39,7 +39,7 @@ platform="linux/${ARCH}"
 
     def test_duplicate_array_and_external_baseline(self):
         base = self.build.with_name("build-baseline.toml")
-        base.write_text('[tasks.all.build]\ndependencies=["hello"]')
+        base.write_text('[tasks.all]\ndependencies=["hello"]')
         with self.assertRaisesRegex(DevtoolError, "duplicate field"):
             load(self.root, self.build)
         base.rename(self.root / "external")

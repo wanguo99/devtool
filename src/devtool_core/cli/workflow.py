@@ -19,7 +19,7 @@ def run(root, args):
                 raise DevtoolError(f"missing or unsafe image directory: {image}")
         from .managed import run_deploy
         return run_deploy(args, config, image)
-    if args.group == "build":
+    if args.group in ("build", "clean", "distclean"):
         from ..execution.runner import run_build
         from ..planning.graph import build_order
         return run_build(args, config, build_order(args, config))

@@ -10,14 +10,14 @@ def ordered(tasks, names):
             return
         if name in stack:
             raise DevtoolError("dependency cycle: " + " -> ".join(stack + [name]))
-        if name not in tasks or not (tasks[name].build_command or tasks[name].dependencies):
+        if name not in tasks or not (tasks[name].build or tasks[name].dependencies):
             raise DevtoolError(f"unknown build task {name}")
         stack.append(name)
         for dependency in tasks[name].dependencies:
             visit(dependency)
         stack.pop()
         seen.add(name)
-        if tasks[name].build_command:
+        if tasks[name].build:
             result.append(tasks[name])
 
     for name in names:
@@ -29,7 +29,7 @@ def build_order(args, config):
     clean = args.action in ("clean", "distclean")
     if clean and args.task:
         task = config.tasks.get(args.task)
-        if not task or not task.build_command:
+        if not task or not task.build:
             raise DevtoolError(f"unknown build task {args.task}")
         tasks = [task]
     else:

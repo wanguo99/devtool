@@ -8,17 +8,17 @@ class Output(Workspace):
     def test_boundaries(self):
         self.cli("config", "set", "--build", "demo")
         self.build.with_name("other.toml").write_text(self.build.read_text())
-        self.cli("build", "compile", "--config", "other")
-        self.cli("build", "compile")
+        self.cli("build", "--config", "other")
+        self.cli("build")
         image = self.project / "image"
         image.mkdir()
         self.assertEqual({p.name for p in self.project.iterdir()}, {"build", "target", "image"})
-        self.cli("build", "distclean")
+        self.cli("distclean")
         self.assertFalse(image.exists())
         self.assertTrue((self.output / "other/target/hello/message").is_file())
         (self.project / "build").mkdir()
         (self.project / "target").symlink_to(self.root)
-        self.cli("build", "distclean", code=2)
+        self.cli("distclean", code=2)
         self.assertTrue((self.project / "build").exists())
         self.assertTrue(self.build.exists())
 

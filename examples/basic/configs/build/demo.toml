@@ -1,12 +1,11 @@
 include = "build-baseline.toml"
 
-[tasks.all.build]
+[tasks.all]
 dependencies = ["hello"]
 
 [tasks.hello]
 source_dir = "${ROOT}"
 
-[tasks.hello.build]
 build_dir = "hello"
-build_command = 'echo "$BUILD_PROFILE" > "$BUILD_DIR/message"'
+build = 'echo "$BUILD_PROFILE" > "$BUILD_DIR/message"'
 artifacts = [{from = "message", to = "hello/message"}]

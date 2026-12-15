@@ -5,7 +5,9 @@ from .. import __version__
 ACTIONS = {
     "config": ("set", "show", "clear"),
     "source": ("download", "update", "remove"),
-    "build": ("compile", "clean", "distclean"),
+    "build": (),
+    "clean": (),
+    "distclean": (),
     "deploy": ("install", "update", "start", "stop", "clean", "status", "logs"),
 }
 
@@ -24,6 +26,16 @@ def parse(argv):
     for group, actions in ACTIONS.items():
         parent = groups.add_parser(group)
         parent.set_defaults(usage_help=parent.print_help)
+        if not actions:
+            parent.set_defaults(usage_help=None, action=group)
+            parent.add_argument("task", nargs="?")
+            parent.add_argument("--config")
+            if group == "build":
+                modes = parent.add_mutually_exclusive_group()
+                for mode in ("debug", "release"):
+                    modes.add_argument("--" + mode, dest="profile", action="store_const", const=mode)
+                parent.add_argument("--jobs", type=int)
+            continue
         commands = parent.add_subparsers(dest="action")
         for action in actions:
             cmd = commands.add_parser(action)
@@ -37,11 +49,6 @@ def parse(argv):
                 continue
             cmd.add_argument("task", nargs=None if action == "remove" else "?")
             cmd.add_argument("--config")
-            if action == "compile":
-                modes = cmd.add_mutually_exclusive_group()
-                for mode in ("debug", "release"):
-                    modes.add_argument("--" + mode, dest="profile", action="store_const", const=mode)
-                cmd.add_argument("--jobs", type=int)
             if group == "deploy":
                 cmd.add_argument("--dry-run", action="store_true")
                 cmd.add_argument("--grant", action="append", default=[])
