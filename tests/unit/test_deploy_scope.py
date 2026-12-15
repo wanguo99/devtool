@@ -165,14 +165,44 @@ class DeployScope(unittest.TestCase):
         self.target.fail = "stop"
         with contextlib.redirect_stdout(io.StringIO()) as out:
             self.assertEqual(operate(self.target, plan(decode(self.data), "stop"), "stop"), 33)
-        self.assertIn("not executed: server", out.getvalue())
+        self.assertIn("未执行    server", out.getvalue())
         self.assertEqual([x[1] for x in self.target.calls if x[0] == "stop"], ["client"])
 
     def test_foreign_container(self):
         self.target.owner = "wrong"
-        with self.assertRaises(DevtoolError):
+        with self.assertRaisesRegex(DevtoolError, r"不匹配项 +归属目录$"):
             operate(self.target, plan(decode(self.data), "logs"), "logs")
         self.assertEqual(len(self.target.calls), 1)
+
+    def test_conflict_explains_identity_and_stops_before_commands(self):
+        deployment = plan(decode(self.data), "status")
+        labels = {OWNER: "/srv/other", "com.docker.compose.project": "other",
+                  "com.docker.compose.service": "setup", "com.docker.compose.project.working_dir": "/srv/other",
+                  "unrelated": "private-phrase"}
+
+        def conflict(metadata, identity="a" * 64):
+            def run(*args):
+                self.assertEqual(args[0], "inspect")
+                result = " ".join(map(json.dumps, [identity, "/demo-setup", "exited", metadata]))
+                return subprocess.CompletedProcess(args, 0, result, "")
+
+            with self.assertRaises(DevtoolError) as caught:
+                operate(run, deployment, "status")
+            message = str(caught.exception)
+            for private in ("demo@host.invalid", "private-phrase", "hidden-content", "unrelated"):
+                self.assertNotIn(private, message)
+            return message
+
+        message = conflict(labels)
+        for text in ("目标设备    host.invalid", "预期项目    demo", "实际项目    other",
+                     "冲突容器    demo-setup", "项目、归属目录、工作目录"):
+            self.assertIn(text, message)
+        self.assertIn("缺少标签    项目、服务、归属目录、工作目录", conflict(None))
+        self.assertIn("标签值无效", conflict({**labels, "com.docker.compose.project": "other\nforged"}))
+        self.assertIn("[redacted]", conflict({**labels, "com.docker.compose.project": "hidden-content"}))
+        self.assertIn("项目、服务", conflict({**labels, "com.docker.compose.service": "another"}))
+        self.assertIn("无法确认容器", conflict(labels, "bad-id"))
+        self.assertIn("无法确认容器", conflict([]))
 
     def test_restart_scope_and_order(self):
         full = plan(decode(self.data), "restart")
@@ -185,6 +215,40 @@ class DeployScope(unittest.TestCase):
         self.target.states["server"] = "exited"
         self.assertEqual(operate(self.target, full, "restart"), 0)
         self.assertEqual([c[1] for c in self.target.calls if c[0] == "restart"], ["client"])
+
+    def test_restart_recovers_only_after_selected_dependency_restart(self):
+        def restart(run, deployment, command, **env):
+            key = env["SERVICE"]
+            if key == "server":
+                self.target.states["client"] = "exited"
+            if key == "client":
+                self.assertEqual(env["STATE"], "running")
+                self.target.states[key] = "running"
+            return 0
+
+        with patch("devtool_core.delivery.managed_target.invoke", side_effect=restart), \
+             contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(operate(self.target, plan(decode(self.data), "restart"), "restart"), 0)
+        self.assertIn("[恢复] client", out.getvalue())
+        self.assertIn("重启完成，成功 2，跳过 0", out.getvalue())
+
+    def test_restart_rejects_skipped_dependency_or_replaced_container(self):
+        for replaced in (False, True):
+            self.target = Target()
+            if not replaced:
+                self.target.states["server"] = "exited"
+
+            def changed(*args):
+                if replaced and len(args) == 1:
+                    self.target.states = dict(reversed(self.target.states.items()))
+                    self.target.states["client"] = "exited"
+                if not replaced and len(self.target.calls) == 2:
+                    self.target.states["client"] = "exited"
+                return self.target(*args)
+
+            with self.subTest(replaced=replaced), self.assertRaisesRegex(DevtoolError, "client: container changed"):
+                operate(changed, plan(decode(self.data), "restart"), "restart")
+            self.assertFalse(any(c[:2] == ("restart", "client") for c in self.target.calls))
 
     def test_restart_changed_target(self):
         full = plan(decode(self.data), "restart")

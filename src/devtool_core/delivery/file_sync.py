@@ -98,5 +98,5 @@ def sync_files(run, plan, target_root):
         if result.returncode:
             raise DevtoolError(f"{task}: file rsync failed ({result.returncode})")
         added = sum(line.startswith("<f") for line in result.stdout.splitlines())
-        noun = "file" if added == 1 else "files"
-        print(f"{task}: {added} {noun} added to {dst}")
+        result_text = f"新增 {added} 个文件" if added else "无需新增"
+        print(f"{task:<16}  {result_text}    {dst}", flush=True)

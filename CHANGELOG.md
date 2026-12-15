@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.22.1
+
+- Explain ownership conflicts and suggest a manual scene switch only when the observed services match a unique local deployment.
+- Group deployment output by stage and report file additions, rsync transfer sizes, skipped services and operation duration.
+- During restart or update, restore an originally running client that exited after a selected dependency completed. Keep container identity and ownership checks in place.
+
 ## 0.22.0
 
 - Add command and action help, with Chinese descriptions in the CLI.

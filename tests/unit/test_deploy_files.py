@@ -131,7 +131,7 @@ class FileOperations(unittest.TestCase):
         return output.getvalue()
 
     def test_missing_only(self):
-        self.assertIn("1 file added", self.update("defaults"))
+        self.assertIn("新增 1 个文件", self.update("defaults"))
         self.assertFalse((self.dest / "public").exists())
         remote = self.dest / "options/nested/site.conf"
         remote.write_text("site")
@@ -142,17 +142,17 @@ class FileOperations(unittest.TestCase):
         (self.src / "site.conf").write_text("upstream")
         (self.src / "new file").write_text("new")
         remote.parent.chmod(0o750)
-        self.assertIn("1 file added", self.update("defaults"))
-        self.assertIn("0 files added", self.update("defaults"))
+        self.assertIn("新增 1 个文件", self.update("defaults"))
+        self.assertIn("无需新增", self.update("defaults"))
         self.assertEqual(remote.read_text(), "site")
         self.assertEqual(remote.stat().st_ctime_ns, original.st_ctime_ns)
         self.assertEqual(remote.parent.stat().st_mode & 0o777, 0o750)
         self.assertEqual(remote.with_name("new file").read_text(), "new")
         self.assertEqual(extra.read_text(), "local")
-        self.assertIn("1 file added", self.update("extras"))
+        self.assertIn("新增 1 个文件", self.update("extras"))
         single = self.dest / "public/color"
         single.write_text("")
-        self.assertIn("0 files added", self.update("extras"))
+        self.assertIn("无需新增", self.update("extras"))
         self.assertEqual(single.read_text(), "")
         self.assertFalse(self.inspect.calls)
 
@@ -161,7 +161,7 @@ class FileOperations(unittest.TestCase):
         site = self.dest / "options/nested/site.conf"
         site.write_text("first")
         self.data["deployment"].update(project="second", root=str(self.root / "another"))
-        self.assertIn("0 files added", self.update("defaults"))
+        self.assertIn("无需新增", self.update("defaults"))
         self.assertEqual(site.read_text(), "first")
 
     def test_conflicts_and_links(self):

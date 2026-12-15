@@ -5,6 +5,7 @@ import re
 import shlex
 import subprocess
 import tarfile
+import time
 
 from ..model import DevtoolError
 from .file_sync import prepare_mounts, require_files, sync_files
@@ -38,6 +39,73 @@ def transport(device):
         yield run
 
 
+class OwnershipConflict(DevtoolError):
+    def __init__(self, message, name, project):
+        super().__init__(message)
+        self.name = name
+        self.project = project
+
+
+def instance_commands(run, conflict):
+    """Read the conflicting Compose project without executing commands inside it."""
+    project = conflict.project
+    if not project:
+        return {}
+    result = run("ls", "-a", "--no-trunc", "--filter", f"label=com.docker.compose.project={project}",
+                 "--format", "{{.ID}}")
+    ids = result.stdout.splitlines()
+    if result.returncode or not ids or not all(re.fullmatch("[0-9a-f]{64}", i) for i in ids):
+        return {}
+    result = run("inspect", "--format", "{{json .Name}}\t{{json .Config.Labels}}\t{{json .Config.Cmd}}", *ids)
+    if result.returncode:
+        return {}
+    found = {}
+    for line in result.stdout.splitlines():
+        name, labels, command = map(json.loads, line.split("\t"))
+        if (not isinstance(name, str) or not name.startswith("/") or not isinstance(labels, dict)
+                or labels.get("com.docker.compose.project") != project
+                or not labels.get(OWNER) or labels[OWNER] != labels.get("com.docker.compose.project.working_dir")):
+            return {}
+        found[name[1:]] = (labels[OWNER], labels.get("com.docker.compose.service"), command)
+    return found if len(found) == len(ids) and conflict.name in found else {}
+
+
+def check_ownership(plan, name, service, labels):
+    root = plan.settings["root"]
+    project = plan.settings["project"]
+    expected = {
+        "com.docker.compose.project": ("项目", project),
+        "com.docker.compose.service": ("服务", service),
+        OWNER: ("归属目录", root),
+        "com.docker.compose.project.working_dir": ("工作目录", root),
+    }
+    missing = [field for key, (field, _) in expected.items() if key not in labels]
+    conflicts = [field for key, (field, value) in expected.items() if key in labels and labels[key] != value]
+    if not missing and not conflicts:
+        return
+
+    # Only display the project label. Other Docker labels may contain arbitrary data.
+    actual = labels.get("com.docker.compose.project")
+    if not isinstance(actual, str) or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,255}", actual):
+        shown = "（缺少标签）" if "com.docker.compose.project" not in labels else "（标签值无效）"
+        actual = None
+    else:
+        shown = redact(actual, plan)
+    host = plan.device["host"].rsplit("@", 1)[-1]
+    lines = [
+        "部署实例与当前配置不匹配",
+        f"目标设备    {host}",
+        f"预期项目    {project}",
+        f"实际项目    {shown}",
+        f"冲突容器    {name}",
+    ]
+    if conflicts:
+        lines.append("不匹配项    " + "、".join(conflicts))
+    if missing:
+        lines.append("缺少标签    " + "、".join(missing))
+    raise OwnershipConflict("\n".join(lines), name, actual)
+
+
 def inspect(run, plan, service):
     name = plan.document["services"][service]["container_name"]
     result = run("inspect", "--format", "{{json .Id}} {{json .Name}} {{json .State.Status}} {{json .Config.Labels}}", name)
@@ -49,13 +117,11 @@ def inspect(run, plan, service):
         identity, actual, status, labels = map(json.loads, result.stdout.strip().split(" ", 3))
         if (not isinstance(identity, str) or not re.fullmatch("[a-f0-9]{64}", identity) or actual != "/" + name
                 or not isinstance(status, str) or not re.fullmatch("[a-z]+", status)
-                or not isinstance(labels, dict) or labels.get(OWNER) != plan.settings["root"]
-                or labels.get("com.docker.compose.project") != plan.settings["project"]
-                or labels.get("com.docker.compose.service") != service
-                or labels.get("com.docker.compose.project.working_dir") != plan.settings["root"]):
+                or (labels is not None and not isinstance(labels, dict))):
             raise ValueError
     except (TypeError, ValueError):
-        raise DevtoolError(f"cannot confirm instance ownership for {service}") from None
+        raise DevtoolError(f"无法确认容器 {name} 的归属，Docker 返回的容器标识、状态或标签无效。") from None
+    check_ownership(plan, name, service, labels or {})
     return 0, (identity, status)
 
 
@@ -109,11 +175,12 @@ def prepare(run, plan, image_root):
     paths = {row["image"]: image_root / (row["image"] + ".tar") for row in plan.services.values()}
     tags = {key: image_tag(path) for key, path in paths.items()}
     doc = plan.render(tags)
+    print("-------- 镜像同步 --------", flush=True)
     sync_images(run.ssh, root, paths)
     for key, tag in tags.items():
         code = invoke(run, plan, command, IMAGE=tag, TAR=f"image/{key}.tar")
         if code:
-            print(f"{key}: load failed ({code})")
+            print(f"[失败] {key} 加载镜像失败（退出码 {code}）", flush=True)
             return code
     prepare_mounts(run, plan)
     for name, data in plan.files.items():
@@ -125,65 +192,87 @@ def prepare(run, plan, image_root):
 
 
 def operate(run, plan, action, image_root=None, target_root=None):
+    started = time.monotonic()
+    verb = {"install": "安装", "update": "更新", "stop": "停止", "clean": "清理",
+            "start": "启动", "restart": "重启"}.get(action)
     targets = {}
     for key, row in plan.services.items():
         if not row["operation"]:
             raise DevtoolError(f"missing {action} command for {row['module']}")
         code, snapshot = inspect(run, plan, key)
         if code:
-            print(f"{key}: inspect failed ({code})")
+            print(f"[失败] {key} 查询容器失败（退出码 {code}）", flush=True)
             return code
         state = snapshot[1]
         if action == "install" and state != "missing":
             raise DevtoolError(f"{key}: already exists, use update")
         if state == "missing" and action in {"status", "logs", "stop", "clean"}:
-            print(f"{key}: missing")
+            print(f"[跳过] {key}（容器不存在）", flush=True)
             continue
         if action != "install" and state == "missing":
             raise DevtoolError(f"{key}: not installed")
         if action == "clean" and state not in {"created", "exited"}:
-            raise DevtoolError(f"stop {key} before cleaning")
+            raise DevtoolError(f"{key} 尚未停止，请先执行 deploy stop 再清理。")
         if action == "update" and row.get("oneshot") and state == "running":
             raise DevtoolError(f"{key}: initialization still running")
         if action == "update" and state not in {"running", "created", "exited"}:
             raise DevtoolError(f"{key}: cannot preserve {state} during update")
         if action in {"restart", "stop"} and state != "running":
-            print(f"{key}: skipped ({state})")
+            reason = {"exited": "已退出", "created": "尚未启动"}.get(state, state)
+            print(f"[跳过] {key}（{reason}）", flush=True)
             continue
         targets[key] = snapshot
     if action in {"install", "update"}:
         if plan.file_tasks:
+            print("-------- 配置同步 --------", flush=True)
             sync_files(run, plan, target_root)
             if not plan.services:
+                print(f"配置更新完成，耗时 {time.monotonic() - started:.1f} 秒。", flush=True)
                 return 0
         require_files(run, plan)
         code = prepare(run, plan, image_root)
         if code:
             return code
+        print(f"-------- 服务{verb} --------", flush=True)
+    completed = set()
+    completed_modules = set()
     for index, (key, snapshot) in enumerate(targets.items()):
         row = plan.services[key]
         if action not in {"logs", "status"}:
             code, current = inspect(run, plan, key)
-            # Updating a dependency may disconnect a running client. Keep its
-            # original start intent only for the same, still-owned container.
+            # A completed dependency can disconnect its client. Preserve the original
+            # running intent only for the same container in this operation.
             dependent_exit = (
-                action == "update" and snapshot[1] == "running"
+                action in {"update", "restart"} and snapshot[1] == "running"
                 and current == (snapshot[0], "exited")
-                and (row["dependencies"] or set(row["module_dependencies"]).intersection(plan.modules))
+                and (not completed.isdisjoint(row["dependencies"])
+                     or not completed_modules.isdisjoint(row["module_dependencies"]))
             )
             if code or (current != snapshot and not dependent_exit):
                 raise DevtoolError(f"{key}: container changed before {action}")
+            if dependent_exit:
+                print(f"[恢复] {key}（依赖服务{verb}后已退出）", flush=True)
         code = invoke(run, plan, row["operation"], ACTION=action, SERVICE=key, STATE=snapshot[1],
                       CONTAINER=row["container"]["container_name"], ONESHOT=int(row.get("oneshot", False)),
                       COMPOSE_FILE=f"compose-{row['module']}.json", COMPOSE_PROJECT_NAME=plan.settings["project"],
                       COMPOSE_IGNORE_ORPHANS=1)
         if code:
-            print(f"{key}: {action} failed ({code}), not executed: {', '.join(list(targets)[index+1:]) or '-'}")
+            print(f"[失败] {key} {verb or action}失败（退出码 {code}）", flush=True)
+            if pending := list(targets)[index+1:]:
+                print(f"未执行    {'、'.join(pending)}", flush=True)
             return code
         if action in {"update", "restart"}:
             code, now = inspect(run, plan, key)
             if code or (action == "restart" and now != snapshot) or (
                     now[1] not in ({"running"} if snapshot[1] == "running" else {"created", "exited"})):
                 raise DevtoolError(f"{key}: unexpected state after {action}")
-        print(f"{key}: {action} OK")
+        completed.add(key)
+        completed_modules.add(row["module"])
+        if verb:
+            print(f"[成功] {key}", flush=True)
+        else:
+            print(f"{key}: {action} OK")
+    if verb:
+        skipped = len(plan.services) - len(targets)
+        print(f"{verb}完成，成功 {len(targets)}，跳过 {skipped}，耗时 {time.monotonic() - started:.1f} 秒。", flush=True)
     return 0

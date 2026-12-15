@@ -18,7 +18,7 @@ def run(root, args):
             project = selection(root, entries, "build").stem
             output = root / "output" / project
         from .managed import run_deploy
-        return run_deploy(args, config, output)
+        return run_deploy(args, config, output, entries["deploy"])
     if args.group in ("build", "clean", "distclean"):
         from ..execution.runner import run_build
         from ..planning.graph import build_order

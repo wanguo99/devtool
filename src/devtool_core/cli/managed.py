@@ -2,7 +2,8 @@
 import json
 
 from ..config.device import decode
-from ..delivery.managed_target import operate, transport
+from ..config.loader import load
+from ..delivery.managed_target import OwnershipConflict, instance_commands, operate, transport
 from ..planning.device import plan
 from ..model import DevtoolError
 
@@ -14,8 +15,55 @@ def directory(output, name):
     return path
 
 
-def run_deploy(args, config, output):
-    deployment = plan(decode(config.data), args.action, args.task)
+def supports(decoded, *commands):
+    return all(set(commands) <= row["commands"].keys() for row in decoded[2].values() if row.get("services"))
+
+
+def matching_configs(config, entries, project, actual):
+    """Only suggest local entries matching the same device and the entire observed service set."""
+    device = config.data["device"]
+    for name, path in entries.items():
+        try:
+            candidate = load(config.root, path)
+            decoded = decode(candidate.data)
+            target, settings = decoded[:2]
+            if (settings["project"] != project or target["host"] != device["host"]
+                    or target.get("port", 22) != device.get("port", 22)):
+                continue
+            services = plan(decoded, "status").services
+        except (OSError, DevtoolError):
+            continue
+        expected = {row["container"]["container_name"]: (settings["root"], key, [row["command"]])
+                    for key, row in services.items()}
+        if actual == expected:
+            yield name, supports(decoded, "stop", "clean")
+
+
+def conflict_hint(run, conflict, config, entries, decoded):
+    lines = [str(conflict), f"当前配置    {config.name}"]
+    try:
+        actual = instance_commands(run, conflict)
+        matches = list(matching_configs(config, entries, conflict.project, actual)) if actual else []
+    except (OSError, ValueError, TypeError):
+        matches = []
+    if len(matches) != 1 or matches[0][0] == config.name:
+        lines.append("无法唯一匹配现场配置，请核对部署场景和容器归属后再操作。")
+        return "\n".join(lines)
+    current, can_clean = matches[0]
+    lines.extend([f"现场匹配    {current}", f"核对现场    ./devtool deploy status --config {current}"])
+    if can_clean and "load" in decoded[1]["commands"] and supports(decoded, "install"):
+        lines.extend([
+            "确认允许停服并已准备好新场景的构建产物后，可执行以下命令切换整套服务",
+            f"./devtool deploy stop --config {current} &&",
+            f"./devtool deploy clean --config {current} &&",
+            f"./devtool deploy install --config {config.name}",
+        ])
+    return "\n".join(lines)
+
+
+def run_deploy(args, config, output, entries):
+    decoded = decode(config.data)
+    deployment = plan(decoded, args.action, args.task)
     image_root = directory(output, "image") if output and deployment.services else None
     target_root = directory(output, "target") if deployment.file_tasks else None
     if args.dry_run:
@@ -28,5 +76,11 @@ def run_deploy(args, config, output):
                               images=list(dict.fromkeys(row["image"] for row in services.values())),
                               image_checked=False, target_checked=False)))
         return 0
+    if args.action not in {"status", "logs"}:
+        print(f"======== deploy-{args.action} ========", flush=True)
+        print(f"部署配置    {config.name}", flush=True)
     with transport(deployment.device) as run:
-        return operate(run, deployment, args.action, image_root, target_root)
+        try:
+            return operate(run, deployment, args.action, image_root, target_root)
+        except OwnershipConflict as conflict:
+            raise DevtoolError(conflict_hint(run, conflict, config, entries, decoded)) from None

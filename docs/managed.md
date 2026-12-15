@@ -8,11 +8,15 @@ Use one uncompressed docker save archive with one image and tag per image key. T
 
 The load command runs once per selected image key. Commands and private inputs are published separately from image archives. Generated Compose files are named `compose-MODULE.json`. The example commands manage only the named service. Existing containers must belong to the selected project, working directory and service.
 
+If ownership differs, Devtool stops the operation. It can identify a local configuration by comparing the SSH destination, Compose project, deployment directory, service names, container names and startup commands. The comparison uses read-only Docker queries. A unique match can produce manual status, stop, clean and install commands. Check the live project and deployment window before switching. The comparison does not establish which local file originally deployed the project.
+
+The transfer summary shows literal and matched data separately from bytes sent and received by rsync. These counters use binary units and exclude archives already verified on the target.
+
 ## Lifecycle
 
 * Install expects absent containers. The example waits for initialization to exit successfully and for long-running services to become ready.
 * Update requires existing containers. It recreates running services and uses `--no-start` for inactive services, including completed initializers. If a running service exits while its declared dependencies are being updated, the controller passes its original running state to the update command. This requires the same owned container ID and a dependency in the selected scope. Paused or transitional states require operator attention. Updating an inactive container can change its Docker status from exited to created. It stays inactive throughout.
-* Start and restart omit initializers. Restart skips inactive containers and uses the existing Compose file. Neither command transfers files.
+* Start and restart omit initializers. Restart skips containers that were inactive at the start. If a running client exits after a dependency successfully restarts, its configured restart command still runs for the original container. The project command must wait for readiness before returning success. Neither command transfers files.
 * Stop and clean visit services in reverse order. Stop before clean. The example retains persistent directories, volumes, networks and tar files.
 * Use status and logs after a failure. Missing services are reported without blocking inspection of other services. For a partial install, stop and clean the affected module before reinstalling. For a failed update, examine the actual state before retrying. Explicitly start any service you want running if the failure left it stopped.
 

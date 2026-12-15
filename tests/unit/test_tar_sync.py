@@ -84,15 +84,15 @@ exec sh -c "$*"
         with self.source.open("r+b") as stream:
             stream.write(b"changed")
         os.utime(self.source, ns=(before.st_atime_ns, before.st_mtime_ns))
-        self.assertRegex(self.sync(), r"Matched data: 10\d{5} bytes")
+        self.assertRegex(self.sync(), r"复用数据 +1023\.00 KiB")
         self.assertEqual(self.target.read_bytes(), self.source.read_bytes())
-        self.assertIn("0 to sync, 1 unchanged", self.sync())
+        self.assertIn("待同步 0 个，未变化 1 个", self.sync())
 
     def test_reordered_blobs_reuse_original_basis(self):
         self.sync()
         old = self.source.read_bytes()
         self.source.write_bytes(old[524288:] + old[:524288])
-        self.assertIn("Literal data: 0 bytes", self.sync())
+        self.assertIn("增量数据    0 B", self.sync())
         self.assertEqual(self.target.read_bytes(), self.source.read_bytes())
 
     def test_interrupted_update_reuses_prefix_and_previous_suffix(self):
@@ -101,14 +101,14 @@ exec sh -c "$*"
         self.source.write_bytes(data)
         partial = self.target.parent / ".partial" / self.target.name
         partial.write_bytes(data[:131072])
-        self.assertIn("Literal data: 131072 bytes", self.sync())
+        self.assertIn("增量数据    128.00 KiB", self.sync())
         self.assertEqual(self.target.read_bytes(), data)
 
     def test_resume(self):
         partial = self.target.parent / ".partial" / self.target.name
         partial.parent.mkdir(parents=True)
         partial.write_bytes(self.source.read_bytes()[:512 * 1024])
-        self.assertRegex(self.sync(), r"Matched data: 52\d{4} bytes")
+        self.assertRegex(self.sync(), r"复用数据 +51[12]\.\d{2} KiB")
         self.assertFalse(partial.exists())
         self.assertEqual(self.target.read_bytes(), self.source.read_bytes())
 
@@ -135,5 +135,5 @@ exec sh -c "$*"
         with contextlib.redirect_stdout(output):
             sync_images([str(self.ssh), "--", "user@host.invalid"], str(self.root / "remote"),
                         {"app": self.source, "other": other})
-        self.assertIn("1 to sync, 1 unchanged", output.getvalue())
+        self.assertIn("待同步 1 个，未变化 1 个", output.getvalue())
         self.assertEqual((self.target.parent / other.name).read_bytes(), b"new")

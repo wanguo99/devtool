@@ -34,6 +34,24 @@ done
 """
 
 
+def size_text(count):
+    for unit in ("B", "KiB", "MiB", "GiB", "TiB"):
+        if count < 1024 or unit == "TiB":
+            return f"{count} B" if unit == "B" else f"{count:.2f} {unit}"
+        count /= 1024
+
+
+def transfer_stats(output):
+    # --stats runs under LC_ALL=C with --no-human-readable. Missing counters stay absent.
+    counters = {"Literal data": "增量数据", "Matched data": "复用数据",
+                "Total bytes sent": "实际发送", "Total bytes received": "实际接收"}
+    for line in output.splitlines():
+        key, _, value = line.partition(":")
+        number = value.strip().removesuffix(" bytes")
+        if key in counters and number.isdecimal():
+            print(f"{counters[key]}    {size_text(int(number))}", flush=True)
+
+
 def sync_images(ssh: list[str], root: str, images: dict[str, Path]):
     """Only publish complete verified tars. Retry with the same command after interruption."""
     if not images:
@@ -62,7 +80,7 @@ def sync_images(ssh: list[str], root: str, images: dict[str, Path]):
                      "".join(checks.values()), "preparation")
     if len(set(changed)) != len(changed) or not set(changed).issubset(checks):
         raise DevtoolError("unexpected image preparation output")
-    print(f"images: {len(changed)} to sync, {len(checks) - len(changed)} unchanged", flush=True)
+    print(f"镜像总数    {len(checks)} 个，待同步 {len(changed)} 个，未变化 {len(checks) - len(changed)} 个", flush=True)
     if not changed:
         return
 
@@ -75,9 +93,7 @@ def sync_images(ssh: list[str], root: str, images: dict[str, Path]):
                             errors="replace", env=env)
     if result.returncode:
         raise DevtoolError(f"image rsync failed ({result.returncode}), rerun to resume")
-    for line in result.stdout.splitlines():
-        if line.startswith(("Literal data:", "Matched data:", "Total bytes sent:", "Total bytes received:")):
-            print(line, flush=True)
+    transfer_stats(result.stdout)
 
     remote(f"set -e\ncd {quoted}/image/.partial\nsha256sum --check --status -\n"
            f"mv -f {shlex.join(changed)} ../", "".join(checks[name] for name in changed), "verification")
