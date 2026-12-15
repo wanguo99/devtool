@@ -238,6 +238,7 @@ def operate(run, plan, action, image_root=None, target_root=None):
     completed_modules = set()
     for index, (key, snapshot) in enumerate(targets.items()):
         row = plan.services[key]
+        dependent_exit = False
         if action not in {"logs", "status"}:
             code, current = inspect(run, plan, key)
             # A completed dependency can disconnect its client. Preserve the original
@@ -250,14 +251,13 @@ def operate(run, plan, action, image_root=None, target_root=None):
             )
             if code or (current != snapshot and not dependent_exit):
                 raise DevtoolError(f"{key}: container changed before {action}")
-            if dependent_exit:
-                print(f"[恢复] {key}（依赖服务{verb}后已退出）", flush=True)
         code = invoke(run, plan, row["operation"], ACTION=action, SERVICE=key, STATE=snapshot[1],
                       CONTAINER=row["container"]["container_name"], ONESHOT=int(row.get("oneshot", False)),
                       COMPOSE_FILE=f"compose-{row['module']}.json", COMPOSE_PROJECT_NAME=plan.settings["project"],
                       COMPOSE_IGNORE_ORPHANS=1)
         if code:
-            print(f"[失败] {key} {verb or action}失败（退出码 {code}）", flush=True)
+            operation = f"依赖服务{verb}后退出，恢复" if dependent_exit else (verb or action)
+            print(f"[失败] {key} {operation}失败（退出码 {code}）", flush=True)
             if pending := list(targets)[index+1:]:
                 print(f"未执行    {'、'.join(pending)}", flush=True)
             return code
@@ -265,6 +265,14 @@ def operate(run, plan, action, image_root=None, target_root=None):
             code, now = inspect(run, plan, key)
             if code or (action == "restart" and now != snapshot) or (
                     now[1] not in ({"running"} if snapshot[1] == "running" else {"created", "exited"})):
+                if dependent_exit:
+                    if code:
+                        reason = f"无法查询容器状态（退出码 {code}）"
+                    elif action == "restart" and now[0] != snapshot[0]:
+                        reason = "容器 ID 已改变"
+                    else:
+                        reason = f"容器状态为 {now[1]}"
+                    raise DevtoolError(f"{key} 在依赖服务{verb}后退出，恢复失败，{reason}。")
                 raise DevtoolError(f"{key}: unexpected state after {action}")
         completed.add(key)
         completed_modules.add(row["module"])

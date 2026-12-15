@@ -229,8 +229,31 @@ class DeployScope(unittest.TestCase):
         with patch("devtool_core.delivery.managed_target.invoke", side_effect=restart), \
              contextlib.redirect_stdout(io.StringIO()) as out:
             self.assertEqual(operate(self.target, plan(decode(self.data), "restart"), "restart"), 0)
-        self.assertIn("[恢复] client", out.getvalue())
-        self.assertIn("重启完成，成功 2，跳过 0", out.getvalue())
+        lines = out.getvalue().splitlines()
+        self.assertEqual(lines[:-1], ["[成功] server", "[成功] client"])
+        self.assertIn("重启完成，成功 2，跳过 0", lines[-1])
+
+    def test_restart_reports_dependency_exit_only_on_failure(self):
+        for code in (33, 0):
+            self.target = Target()
+
+            def restart(run, deployment, command, **env):
+                if env["SERVICE"] == "server":
+                    self.target.states["client"] = "exited"
+                    return 0
+                return code
+
+            full = plan(decode(self.data), "restart")
+            with self.subTest(code=code), patch("devtool_core.delivery.managed_target.invoke", side_effect=restart), \
+                 contextlib.redirect_stdout(io.StringIO()) as out:
+                if code:
+                    self.assertEqual(operate(self.target, full, "restart"), code)
+                    self.assertIn("client 依赖服务重启后退出，恢复失败（退出码 33）", out.getvalue())
+                else:
+                    with self.assertRaisesRegex(DevtoolError, "client .*恢复失败.*exited"):
+                        operate(self.target, full, "restart")
+                self.assertNotIn("[成功] client", out.getvalue())
+                self.assertNotIn("重启完成", out.getvalue())
 
     def test_restart_rejects_skipped_dependency_or_replaced_container(self):
         for replaced in (False, True):
@@ -278,8 +301,11 @@ class DeployScope(unittest.TestCase):
 
         full = plan(decode(self.data), "update")
         with patch("devtool_core.delivery.managed_target.prepare", return_value=0), \
-             patch("devtool_core.delivery.managed_target.invoke", side_effect=update):
+             patch("devtool_core.delivery.managed_target.invoke", side_effect=update), \
+             contextlib.redirect_stdout(io.StringIO()) as out:
             self.assertEqual(operate(self.target, full, "update"), 0)
+        self.assertNotIn("[恢复]", out.getvalue())
+        self.assertEqual(out.getvalue().count("[成功] client"), 1)
         self.assertEqual(self.target.states["client"], "running")
 
     def test_update_rejects_unrelated_exit_and_changed_identity(self):

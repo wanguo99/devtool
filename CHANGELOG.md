@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.22.2
+
+- Print one success line per service during restart and update. Report dependency exits only when recovery fails.
+
 ## 0.22.1
 
 - Explain ownership conflicts and suggest a manual scene switch only when the observed services match a unique local deployment.
