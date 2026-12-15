@@ -88,9 +88,11 @@ def decode_tasks(data):
     env = table(data.get("env", {}), "env")
     for name, value in env.items():
         if not NAME.fullmatch(name) or name.startswith("DEVTOOL_") or name in {
-                "SOURCE_DIR", "BUILD_DIR", "BUILD_PROFILE", "BUILD_JOBS"}:
+                "SOURCE_DIR", "BUILD_DIR", "BUILD_PROFILE"}:
             raise DevtoolError(f"invalid or reserved variable {name}")
         text(value, "env." + name)
+        if name == "BUILD_JOBS" and not re.fullmatch(r"[1-9][0-9]*", value):
+            raise DevtoolError("env.BUILD_JOBS: expected a positive integer string")
     tasks = {name: decode(name, task, env) for name, task in table(data.get("tasks"), "tasks").items()}
     checkouts = []
     for task in tasks.values():

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.21.2
+
+- Accept a positive `BUILD_JOBS` default in BUILD environment settings. An explicit `--jobs` takes precedence.
+- Expose the host build directory as `DEVTOOL_HOST_BUILD_DIR` so tasks can print log paths usable on the controller.
+
 ## 0.21.1
 
 - Cancel a containerized build or cleanup by removing its own builder, including when interrupted during creation. Wait for termination before returning to the caller so an immediate retry can acquire project locks.

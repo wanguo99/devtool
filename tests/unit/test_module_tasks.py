@@ -42,6 +42,12 @@ build = 'echo image >> log'
         self.assertEqual((self.root / "log").read_text().splitlines(),
                          ["debug 3", "first", "first", "image", "image", "clean-first", "clean-first", "clean-base"])
 
+    def test_job_default_and_override(self):
+        self.build.with_name("build-baseline.toml").write_text('[env]\nBUILD_JOBS="7"\n')
+        self.cli("build", "base")
+        self.cli("build", "base", "--jobs", "1")
+        self.assertEqual((self.root / "log").read_text().splitlines(), ["release 7", "release 1"])
+
     def test_failures(self):
         original = self.build.read_text()
         for replacement in ('["bad"]', '["first"]'):
@@ -56,16 +62,19 @@ build = 'echo image >> log'
     @patch("devtool_core.execution.component_build.subprocess.Popen")
     def test_builder(self, popen, run):
         self.build.write_text(self.build.read_text().replace('build_dir =', 'builder_image = "sample"\nbuild_dir ='))
+        self.build.with_name("build-baseline.toml").write_text('[env]\nBUILD_JOBS="7"\n')
         run.return_value.returncode = 0
         run.return_value.stdout = "a" * 64 + "\n"
         popen.return_value.wait.return_value = 7
         self.assertIn("first: exit 7", self.cli("build", code=7))
+        self.assertIn("BUILD_JOBS=7", run.call_args_list[1].args[0])
         popen.return_value.wait.return_value = 0
-        self.cli("build", code=2)
+        self.cli("build", "--jobs", "2", code=2)
         argv = run.call_args.args[0]
         self.assertEqual(argv[:2], ["docker", "create"])
         self.assertEqual(popen.call_args.args[0], ["docker", "start", "--attach", "a" * 64])
         for item in ["--rm", "--init", "--network=none", "--pull=never", "BUILD_DIR=/build", "SOURCE_DIR=/source",
+                     "BUILD_JOBS=2", "DEVTOOL_HOST_BUILD_DIR=" + str(self.project / "build/with space"),
                      str(self.root) + ":/source:ro", str(self.project / "build/with space") + ":/build:rw"]:
             self.assertIn(item, argv)
 

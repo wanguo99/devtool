@@ -30,9 +30,16 @@ build = "touch later"
         self.assertTrue((self.project / "build/hello/message").exists())
 
     def test_fixed_variables_cannot_be_overridden(self):
-        for key in ("BUILD_DIR", "SOURCE_DIR", "BUILD_PROFILE", "BUILD_JOBS", "DEVTOOL_CONFIG"):
+        for key in ("BUILD_DIR", "SOURCE_DIR", "BUILD_PROFILE", "DEVTOOL_HOST_BUILD_DIR", "DEVTOOL_CONFIG"):
             self.build.with_name("build-baseline.toml").write_text(f'[env]\nROOT="."\n{key}="x"')
             self.cli("config", "set", "--build", "demo", code=2)
+        self.assertFalse(self.output.exists())
+
+    def test_invalid_job_defaults(self):
+        for value in ('"0"', '"-1"', '"two"', '"1.5"', '2'):
+            with self.subTest(value=value):
+                self.build.with_name("build-baseline.toml").write_text(f'[env]\nROOT="."\nBUILD_JOBS={value}')
+                self.assertIn("BUILD_JOBS", self.cli("build", "--config", "demo", code=2))
         self.assertFalse(self.output.exists())
 
     def test_diagnostic_names_flat_field(self):
