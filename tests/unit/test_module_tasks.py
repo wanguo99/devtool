@@ -1,3 +1,5 @@
+import signal
+import subprocess
 from unittest.mock import patch
 from .test_selection import Workspace
 
@@ -51,13 +53,54 @@ build = 'echo image >> log'
         self.assertEqual((self.root / "log").read_text(), "release 1\n")
 
     @patch("devtool_core.execution.component_build.subprocess.run")
-    def test_builder(self, run):
+    @patch("devtool_core.execution.component_build.subprocess.Popen")
+    def test_builder(self, popen, run):
         self.build.write_text(self.build.read_text().replace('build_dir =', 'builder_image = "sample"\nbuild_dir ='))
-        run.return_value.returncode = 7
-        self.cli("build", code=7)
         run.return_value.returncode = 0
+        run.return_value.stdout = "a" * 64 + "\n"
+        popen.return_value.wait.return_value = 7
+        self.assertIn("first: exit 7", self.cli("build", code=7))
+        popen.return_value.wait.return_value = 0
         self.cli("build", code=2)
         argv = run.call_args.args[0]
-        for item in ["--network=none", "--pull=never", "BUILD_DIR=/build", "SOURCE_DIR=/source",
+        self.assertEqual(argv[:2], ["docker", "create"])
+        self.assertEqual(popen.call_args.args[0], ["docker", "start", "--attach", "a" * 64])
+        for item in ["--rm", "--init", "--network=none", "--pull=never", "BUILD_DIR=/build", "SOURCE_DIR=/source",
                      str(self.root) + ":/source:ro", str(self.project / "build/with space") + ":/build:rw"]:
             self.assertIn(item, argv)
+
+    @patch("devtool_core.execution.component_build.subprocess.run")
+    @patch("devtool_core.execution.component_build.subprocess.Popen")
+    def test_cancel_builder(self, popen, run):
+        self.build.write_text(self.build.read_text().replace('build_dir =', 'builder_image = "sample"\nbuild_dir ='))
+        cid = "b" * 64
+        original = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM)}
+
+        def create(argv, **kwargs):
+            if argv[:2] == ["docker", "create"]:
+                self.assertTrue(kwargs["start_new_session"])
+                if during_create:
+                    signal.raise_signal(sig)
+                return subprocess.CompletedProcess(argv, 0, cid + "\n")
+            return subprocess.CompletedProcess(argv, 0)
+
+        def interrupt(timeout):
+            popen.return_value.wait.side_effect = None
+            popen.return_value.wait.return_value = 137
+            signal.raise_signal(sig)
+            raise subprocess.TimeoutExpired("docker", timeout)
+
+        run.side_effect = create
+        for during_create, sig, code in [(True, signal.SIGTERM, 143), (False, signal.SIGINT, 130)]:
+            with self.subTest(sig=sig):
+                popen.return_value.wait.side_effect = [0] if during_create else interrupt
+                output = self.cli("build", code=code)
+                self.assertEqual(run.call_args.args[0], ["docker", "rm", "--force", cid])
+                if during_create:
+                    popen.assert_not_called()
+                else:
+                    self.assertTrue(popen.call_args.kwargs["start_new_session"])
+                    self.assertIn("cancelled", output)
+                self.assertFalse((self.project / "target").exists())
+                for number, handler in original.items():
+                    self.assertEqual(signal.getsignal(number), handler)

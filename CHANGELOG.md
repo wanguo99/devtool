@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.21.1
+
+- Cancel a containerized build or cleanup by removing its own builder, including when interrupted during creation. Wait for termination before returning to the caller so an immediate retry can acquire project locks.
+
 ## 0.21.0
 
 - Add independent file tasks, install-time seeding and explicit updates that preserve existing files. Report missing service requirements before changing a deployment.
