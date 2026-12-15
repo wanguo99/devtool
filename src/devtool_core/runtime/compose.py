@@ -89,6 +89,7 @@ def compose(settings, device, services, files, images=None):
                 raise DevtoolError("check conflicts with container.healthcheck")
             checks[key] = [*SHELL, service["check"]]
             row["healthcheck"] = {"test": ["CMD", *SHELL, service["check"].replace("$", "$$")],
+                                  "start_period": "10s", "start_interval": "1s",
                                   "interval": "5s", "timeout": "4s", "retries": 20}
         elif "healthcheck" in row and row["healthcheck"] != {"disable": True}:
             raise DevtoolError("define the check on the service")

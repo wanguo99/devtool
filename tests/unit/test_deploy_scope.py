@@ -123,6 +123,9 @@ class DeployScope(unittest.TestCase):
         self.assertEqual(row["command"], ['exec printf "%s" "$$CPU"'])
         command = [*row["entrypoint"], row["command"][0].replace("$$", "$")]
         self.assertEqual(subprocess.check_output(command, env=row["environment"]), b"2")
+        self.assertEqual(row["healthcheck"]["start_period"], "10s")
+        self.assertEqual(row["healthcheck"]["start_interval"], "1s")
+        self.assertEqual(row["healthcheck"]["interval"], "5s")
         check = [s.replace("$$", "$") for s in row["healthcheck"]["test"][1:]]
         self.assertEqual(check, part.checks["client"])
         subprocess.run(check, env=row["environment"], check=True)

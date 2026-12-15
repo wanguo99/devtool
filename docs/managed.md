@@ -1,6 +1,6 @@
 # Remote Compose operations
 
-Install rsync on both hosts and OpenSSH on the controller. Configure `device.host` as `user@host` and optionally set `device.port`. Supply an Ed25519 public key in `device.host_key` or provision known_hosts on the controller. Host verification is strict. If `device.password` is set, a local Python 3 askpass helper sends it over a private one-shot socket to OpenSSH. Otherwise SSH uses noninteractive authentication. The SSH account needs access to Docker Compose with support for `up --wait`, `up --no-start`, a POSIX shell and GNU coreutils. Store a separate root and project per instance. Use a single writer during deployment.
+Install rsync on both hosts and OpenSSH on the controller. Configure `device.host` as `user@host` and optionally set `device.port`. Supply an Ed25519 public key in `device.host_key` or provision known_hosts on the controller. Host verification is strict. If `device.password` is set, a local Python 3 askpass helper sends it over a private one-shot socket to OpenSSH. Otherwise SSH uses noninteractive authentication. The SSH account needs access to Docker Compose with support for `up --wait`, `up --no-start`, a POSIX shell and GNU coreutils. Generated service checks require support for `healthcheck.start_interval` on both Compose and Docker Engine. They run every second during startup for up to ten seconds and every five seconds after readiness. Store a separate root and project per instance. Use a single writer during deployment.
 
 ## Transfer
 

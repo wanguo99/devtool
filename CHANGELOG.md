@@ -2,6 +2,8 @@
 
 ## 0.20.0
 
+- Probe readiness every second during startup while retaining a five-second steady-state interval.
+
 - Preserve the initial running state of a dependent service that exits during an update of its dependencies.
 
 - Remove the retired OCI delivery pipeline, remote engine setup, transfer journals, plan and manifest helpers and old authentication arguments. Only selected Docker tar archives are sent over rsync.
