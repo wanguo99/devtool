@@ -11,7 +11,7 @@ The load command runs once per selected image key. Commands and private inputs a
 ## Lifecycle
 
 * Install expects absent containers. The example waits for initialization to exit successfully and for long-running services to become ready.
-* Update requires existing containers. It recreates running services and uses `--no-start` for inactive services, including completed initializers. Paused or transitional states require operator attention. Updating an inactive container can change its Docker status from exited to created. It stays inactive throughout.
+* Update requires existing containers. It recreates running services and uses `--no-start` for inactive services, including completed initializers. If a running service exits while its declared dependencies are being updated, the controller passes its original running state to the update command. This requires the same owned container ID and a dependency in the selected scope. Paused or transitional states require operator attention. Updating an inactive container can change its Docker status from exited to created. It stays inactive throughout.
 * Start and restart omit initializers. Restart skips inactive containers and uses the existing Compose file. Neither command transfers files.
 * Stop and clean visit services in reverse order. Stop before clean. The example retains persistent directories, volumes, networks and tar files.
 * Use status and logs after a failure. Missing services are reported without blocking inspection of other services. For a partial install, stop and clean the affected module before reinstalling. For a failed update, examine the actual state before retrying. Explicitly start any service you want running if the failure left it stopped.

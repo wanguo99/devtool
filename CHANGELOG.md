@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Preserve the initial running state of a dependent service that exits during an update of its dependencies.
+
 - Remove the retired OCI delivery pipeline, remote engine setup, transfer journals, plan and manifest helpers and old authentication arguments. Only selected Docker tar archives are sent over rsync.
 - Run the test suite and installed wheel in CI using BUILD entries.
 

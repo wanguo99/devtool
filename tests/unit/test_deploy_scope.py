@@ -198,6 +198,42 @@ class DeployScope(unittest.TestCase):
             operate(self.target, plan(decode(self.data), "restart", "front"), "restart")
         self.assertFalse(self.target.calls)
 
+    def test_update_restores_client_after_dependency_exit(self):
+        def update(run, deployment, command, **env):
+            key = env["SERVICE"]
+            if key == "server":
+                self.target.states["client"] = "exited"
+            if key == "client":
+                self.assertEqual(env["STATE"], "running")
+                self.target.states[key] = "running"
+            return 0
+
+        full = plan(decode(self.data), "update")
+        with patch("devtool_core.delivery.managed_target.prepare", return_value=0), \
+             patch("devtool_core.delivery.managed_target.invoke", side_effect=update):
+            self.assertEqual(operate(self.target, full, "update"), 0)
+        self.assertEqual(self.target.states["client"], "running")
+
+    def test_update_rejects_unrelated_exit_and_changed_identity(self):
+        for scope, replace in (("front", False), (None, True)):
+            def changed(*args):
+                result = self.target(*args)
+                if len(args) == 1 and "SERVICE=server " in args[0]:
+                    self.target.states["client"] = "exited"
+                    if replace:
+                        self.target.states = dict(reversed(self.target.states.items()))
+                return result
+
+            self.target = Target()
+            def transfer(*args):
+                if scope:
+                    self.target.states["client"] = "exited"
+                return 0
+
+            with self.subTest(scope=scope), patch("devtool_core.delivery.managed_target.prepare", transfer):
+                with self.assertRaisesRegex(DevtoolError, "client: container changed"):
+                    operate(changed, plan(decode(self.data), "update", scope), "update")
+
     def test_update_preserves_stopped_in_mixed_module(self):
         self.target.states["client"] = "exited"
         with patch("devtool_core.delivery.managed_target.prepare", return_value=0):

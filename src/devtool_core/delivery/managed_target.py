@@ -166,7 +166,14 @@ def operate(run, plan, action, image_root=None):
         row = plan.services[key]
         if action not in {"logs", "status"}:
             code, current = inspect(run, plan, key)
-            if code or current != snapshot:
+            # Updating a dependency may disconnect a running client. Keep its
+            # original start intent only for the same, still-owned container.
+            dependent_exit = (
+                action == "update" and snapshot[1] == "running"
+                and current == (snapshot[0], "exited")
+                and (row["dependencies"] or set(row["module_dependencies"]).intersection(plan.modules))
+            )
+            if code or (current != snapshot and not dependent_exit):
                 raise DevtoolError(f"{key}: container changed before {action}")
         code = invoke(run, plan, row["operation"], ACTION=action, SERVICE=key, STATE=snapshot[1],
                       CONTAINER=row["container"]["container_name"], ONESHOT=int(row.get("oneshot", False)),

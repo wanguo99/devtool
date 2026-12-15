@@ -76,6 +76,7 @@ def plan(decoded, action, task=None):
                 deps = [d for d in service["dependencies"]
                         if action not in ("start", "restart") or not rows[d].get("oneshot")]
                 services[key] = {**service, "dependencies": deps, "module": module,
+                                 "module_dependencies": modules[module]["dependencies"],
                                  "operation": modules[module]["commands"].get(action)}
     selected = ordered if task in (None, "all") else [task]
     if action in ("stop", "clean"):
