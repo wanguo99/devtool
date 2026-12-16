@@ -17,7 +17,7 @@ class Conflict(Workspace):
                        "com.docker.compose.project.working_dir": "/var/tmp/demo",
                        "com.docker.compose.service": "demo"}
         self.command = ['exec ./serve "$MODE"']
-        self.cli("config", "set", "--deploy", "next")
+        self.cli("config", "set", "--deploy-profile", "next")
         self.calls = []
 
     def remote(self, *args):
@@ -33,14 +33,19 @@ class Conflict(Workspace):
             self.fail("unexpected operation")
         return subprocess.CompletedProcess(args, 0, data, "")
 
-    def conflict(self):
+    def conflict(self, *args):
         with patch("devtool_core.cli.managed.transport") as ssh:
             ssh.return_value.__enter__.return_value = self.remote
-            text = self.cli("deploy", "status", code=2)
+            text = self.cli("deploy", *(args or ("status",)), code=2)
             ssh.assert_called_once()
         self.assertEqual((self.output / "deploy.toml").readlink().stem, "next")
         self.assertNotIn("exec ./serve", text)
         return text
+
+    def test_reinstall_hint_keeps_temporary_build(self):
+        (self.project / "image").mkdir(parents=True)
+        text = self.conflict("update", "example", "-b", "demo")
+        self.assertIn("./devtool deploy install --deploy-profile next --build-profile demo", text)
 
     def test_unique_match_by_device_and_command(self):
         (self.folder / "other.toml").write_text(self.original.replace("example.invalid", "other.invalid"))
@@ -49,9 +54,9 @@ class Conflict(Workspace):
         self.assertEqual(self.calls, ["inspect", "ls", "inspect"])
         self.assertIn("当前配置    next", text)
         self.assertIn("现场匹配    lab", text)
-        self.assertIn("./devtool deploy status --config lab", text)
-        self.assertIn("./devtool deploy stop --config lab &&\n./devtool deploy clean --config lab &&\n"
-                      "./devtool deploy install --config next", text)
+        self.assertIn("./devtool deploy status --deploy-profile lab", text)
+        self.assertIn("./devtool deploy stop --deploy-profile lab &&\n./devtool deploy clean --deploy-profile lab &&\n"
+                      "./devtool deploy install --deploy-profile next", text)
 
     def test_duplicate_or_changed_instances_never_suggest_cleaning(self):
         (self.folder / "duplicate.toml").write_text(self.original)

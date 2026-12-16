@@ -11,11 +11,11 @@ def run(root, args):
         from .listing import list_tasks
         return list_tasks(root, entries, args)
     kind = "deploy" if args.group == "deploy" else "build"
-    config = load(root, selection(root, entries, kind, args.config))
+    config = load(root, selection(root, entries, kind, getattr(args, kind + "_profile")))
     if kind == "deploy":
         output = None
         if args.action in ("install", "update"):
-            project = selection(root, entries, "build").stem
+            project = selection(root, entries, "build", args.build_profile).stem
             output = root / "output" / project
         from .managed import run_deploy
         return run_deploy(args, config, output, entries["deploy"])

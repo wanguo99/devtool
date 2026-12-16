@@ -43,7 +43,7 @@ url="{root}"
 branch="main"
 submodules=true
 """)
-        self.cli("config", "set", "--build", "demo")
+        self.cli("config", "set", "--build-profile", "demo")
         self.cli("source", "download")
 
     def test_direct_only_and_ff(self):
@@ -94,7 +94,7 @@ type="docker"
 platform="linux/arm64"
 default=false
 """)
-        self.cli("config", "set", "--build", "demo")
+        self.cli("config", "set", "--build-profile", "demo")
         self.cli("source", "download")
         run.assert_not_called()
         run.return_value.returncode = 0

@@ -6,7 +6,7 @@ The source launcher and Linux executable call `devtool_core.cli.main`. The publi
 * `config/loader.py` returns a `model.Configuration`. BUILD entries contain typed tasks decoded by `config/tasks.py`. DEPLOY entries retain merged data for deployment-specific validation and public variable binding.
 * `planning/graph.py` validates dependencies and orders build tasks. `execution/runner.py` dispatches each task once and stops on failures. `execution/component_build.py` builds local and container command lines.
 * `sources/` owns Git protection and fixed image inspection. `artifacts/collect.py` copies declared outputs. `runtime/output.py` guards output paths.
-* Deployment reads the saved BUILD output only for install and update. Service transfers use the image directory. File tasks use the target directory.
+* Install and update resolve BUILD and DEPLOY independently. Each explicit profile overrides the corresponding saved selection for that invocation. Other deployment actions read only DEPLOY. Service transfers use the image directory. File tasks use the target directory.
 
 No build ledger or implicit image dependencies are used. Project scripts own compilation, packaging and incremental cache decisions.
 

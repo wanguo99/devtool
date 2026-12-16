@@ -6,9 +6,9 @@ from .test_selection import Workspace
 
 class Output(Workspace):
     def test_boundaries(self):
-        self.cli("config", "set", "--build", "demo")
+        self.cli("config", "set", "--build-profile", "demo")
         self.build.with_name("other.toml").write_text(self.build.read_text())
-        self.cli("build", "--config", "other")
+        self.cli("build", "--build-profile", "other")
         self.cli("build")
         image = self.project / "image"
         image.mkdir()

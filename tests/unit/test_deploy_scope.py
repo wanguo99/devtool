@@ -423,7 +423,7 @@ class DeployScope(unittest.TestCase):
             def invoke(*argv, expected=0):
                 out, err = io.StringIO(), io.StringIO()
                 with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-                    result = main(["--project", directory, "deploy", *argv, "--config", "sample"])
+                    result = main(["--project", directory, "deploy", *argv, "--deploy-profile", "sample"])
                 self.assertEqual(result, expected, err.getvalue())
                 for secret in ("demo@host", "private-phrase", "hidden-content", "printf", "192.0.2."):
                     self.assertNotIn(secret, out.getvalue() + err.getvalue())

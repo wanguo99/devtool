@@ -12,6 +12,6 @@ Read [README](README.md), [architecture](docs/architecture.md), [configuration](
 
 ## Validation
 
-Run focused tests first. From the repository root, run the complete offline suite with `./devtool build test --config devtool`. Check the sample in README when changing configuration or command dispatch. For Compose rendering run `PYTHONPATH=src python3 tests/integration/managed_compose.py`. The [local lifecycle test](docs/managed.md) uses an isolated local Docker project. Never use actual deployment targets in engine tests.
+Run focused tests first. From the repository root, run the complete offline suite with `./devtool build test --deploy-profile devtool`. Check the sample in README when changing configuration or command dispatch. For Compose rendering run `PYTHONPATH=src python3 tests/integration/managed_compose.py`. The [local lifecycle test](docs/managed.md) uses an isolated local Docker project. Never use actual deployment targets in engine tests.
 
 When changing packaging, follow [binary.md](docs/binary.md). Review `git diff --check`, inspect the final changes and push only when authorized.

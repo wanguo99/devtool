@@ -3,7 +3,7 @@
 Run project-defined builds with Python 3.11+ and Bash. Use independent BUILD and DEPLOY entries. Start with a copy of [the synthetic configuration](examples/basic/configs). Run these commands from the repository root.
 
 ```sh
-./devtool --project examples/basic config set --build demo --deploy lab
+./devtool --project examples/basic config set --build-profile demo --deploy-profile lab
 ./devtool help build
 ./devtool --project examples/basic list
 ./devtool --project examples/basic build
@@ -14,6 +14,8 @@ cat examples/basic/output/demo/target/hello/message
 ./devtool --project examples/basic config clear
 ```
 
+Choose a [build profile and deployment profile](docs/configuration.md#profiles) with `-b` and `-d`. Save defaults with `config set` or override either for one command. For example, `./devtool --project examples/basic list -b demo -d lab` lists both without saving anything.
+
 Use `./devtool help` for the command overview and `./devtool help deploy update` for one action. Use [list](docs/configuration.md#task-discovery) to see the tasks available in a particular configuration, even before downloading sources.
 
 Use `clean NAME` or `distclean NAME` for one task. Unqualified `distclean` also removes build, target and image for the selected project.
@@ -23,9 +25,9 @@ Bare build, clean and distclean use the default task graph. Config, source and d
 Run the offline suite from a source checkout. Git and rsync enable the local repository and transfer tests.
 
 ```sh
-./devtool build test --config devtool
+./devtool build test --build-profile devtool
 ```
 
-Copy [templates/configs](templates/configs) into a new workspace for a harmless example. Run `./devtool build --config example` there. See [Linux executable distribution](docs/binary.md) for building, verifying and installing a standalone controller.
+Copy [templates/configs](templates/configs) into a new workspace for a harmless example. Run `./devtool build --build-profile example` there. See [Linux executable distribution](docs/binary.md) for building, verifying and installing a standalone controller.
 
 Use `deploy restart [MODULE] --dry-run` to preview persistent services. Restart skips inactive containers. See the [command contract](docs/configuration.md#deploy) and [transfer and recovery guide](docs/managed.md).

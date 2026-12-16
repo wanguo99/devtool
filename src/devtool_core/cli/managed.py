@@ -39,7 +39,7 @@ def matching_configs(config, entries, project, actual):
             yield name, supports(decoded, "stop", "clean")
 
 
-def conflict_hint(run, conflict, config, entries, decoded):
+def conflict_hint(run, conflict, config, entries, decoded, output):
     lines = [str(conflict), f"当前配置    {config.name}"]
     try:
         actual = instance_commands(run, conflict)
@@ -50,13 +50,14 @@ def conflict_hint(run, conflict, config, entries, decoded):
         lines.append("无法唯一匹配现场配置，请核对部署场景和容器归属后再操作。")
         return "\n".join(lines)
     current, can_clean = matches[0]
-    lines.extend([f"现场匹配    {current}", f"核对现场    ./devtool deploy status --config {current}"])
+    lines.extend([f"现场匹配    {current}", f"核对现场    ./devtool deploy status --deploy-profile {current}"])
     if can_clean and "load" in decoded[1]["commands"] and supports(decoded, "install"):
+        build = f" --build-profile {output.name}" if output else ""
         lines.extend([
             "确认允许停服并已准备好新场景的构建产物后，可执行以下命令切换整套服务",
-            f"./devtool deploy stop --config {current} &&",
-            f"./devtool deploy clean --config {current} &&",
-            f"./devtool deploy install --config {config.name}",
+            f"./devtool deploy stop --deploy-profile {current} &&",
+            f"./devtool deploy clean --deploy-profile {current} &&",
+            f"./devtool deploy install --deploy-profile {config.name}{build}",
         ])
     return "\n".join(lines)
 
@@ -78,9 +79,11 @@ def run_deploy(args, config, output, entries):
         return 0
     if args.action not in {"status", "logs"}:
         print(f"======== deploy-{args.action} ========", flush=True)
+        if output:
+            print(f"构建配置    {output.name}", flush=True)
         print(f"部署配置    {config.name}", flush=True)
     with transport(deployment.device) as run:
         try:
             return operate(run, deployment, args.action, image_root, target_root)
         except OwnershipConflict as conflict:
-            raise DevtoolError(conflict_hint(run, conflict, config, entries, decoded)) from None
+            raise DevtoolError(conflict_hint(run, conflict, config, entries, decoded, output)) from None

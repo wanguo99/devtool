@@ -82,7 +82,7 @@ class FilePreview(Workspace):
         (lab.parent / "deploy-baseline.toml").write_text("")
         lab.write_text('include = "deploy-baseline.toml"\n' + SAMPLE +
                        '\n[tasks.defaults]\nfiles = [{from = "hello/", to = "options/"}]\n')
-        self.cli("config", "set", "--build", "demo", "--deploy", "lab")
+        self.cli("config", "set", "--build-profile", "demo", "--deploy-profile", "lab")
         self.cli("build")
         preview = json.loads(self.cli("deploy", "update", "defaults", "--dry-run"))
         self.assertEqual(preview["file_tasks"], ["defaults"])

@@ -5,7 +5,7 @@ Build from the Devtool source checkout. The packaging script uses a native Docke
 ## Build and verify
 
 ```sh
-./devtool build binary --config devtool
+./devtool build binary --build-profile devtool
 ./scripts/test-binary.sh
 (cd "dist/linux-$(uname -m)" && sha256sum -c devtool.sha256)
 ```
@@ -20,7 +20,7 @@ Copy the executable to the project root as `devtool` with execute permission. Co
 
 ```sh
 ./devtool --version
-./devtool build --config example
+./devtool build --build-profile example
 ```
 
 Install the external commands your project uses on the controller. This includes Bash, any project-specific scripts and tools, and Python 3 for the password-based SSH askpass helper. Remote deployments use SSH and rsync. See [target requirements](managed.md). No Devtool installation is required on the target.

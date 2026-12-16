@@ -33,7 +33,7 @@ build = 'cat "$DEVTOOL_TARGET_ROOT/file" >> log'
 source_dir = "."
 build = 'echo image >> log'
 """)
-        self.cli("config", "set", "--build", "demo")
+        self.cli("config", "set", "--build-profile", "demo")
 
     def test_sequence(self):
         output = self.cli("build", "--debug", "--jobs", "3")

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.23.0
+
+- Replace `--build`, `--deploy` and `--config` with `--build-profile` (`-b`) and `--deploy-profile` (`-d`). Existing default selections remain valid.
+- Allow independent, temporary profiles for install, update and unscoped task listing. Show the effective build for transfers and retain it in reinstall guidance.
+
 ## 0.22.2
 
 - Print one success line per service during restart and update. Report dependency exits only when recovery fails.

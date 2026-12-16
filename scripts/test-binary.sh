@@ -9,7 +9,8 @@ trap 'rm -rf "$scratch"' EXIT HUP INT TERM
 mkdir "$scratch/isolated sample"
 cd "$scratch/isolated sample"
 cp -R "$root/examples/basic/configs" .
-"$binary" config set --build demo --deploy lab
+"$binary" list -b demo -d lab | grep -q "^hello "
+"$binary" config set --build-profile demo --deploy-profile lab
 "$binary" help deploy update | grep -q -- "--dry-run"
 "$binary" list build | grep -q "^hello "
 "$binary" list deploy | grep -q "^defaults .*update$"
@@ -18,7 +19,7 @@ test "$(cat output/demo/target/hello/message)" = release
 "$binary" build hello --debug
 test "$(cat output/demo/target/hello/message)" = debug
 "$binary" deploy status example --dry-run | grep -q 'offline-plan'
-"$binary" deploy update defaults --dry-run | grep -q 'output/demo/target'
+"$binary" deploy update defaults -b demo -d lab --dry-run | grep -q 'output/demo/target'
 "$binary" distclean
 test ! -e output/demo/build
 test ! -e output/demo/target

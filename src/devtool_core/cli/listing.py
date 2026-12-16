@@ -65,7 +65,7 @@ def list_tasks(root, entries, args):
     selected = "build" if args.scope == "source" else args.scope
     for kind in ([selected] if selected else kinds):
         label = kinds[kind]
-        path = selection(root, entries, kind, args.config, optional=not args.scope)
+        path = selection(root, entries, kind, getattr(args, kind + "_profile"), optional=not args.scope)
         labels.append(f"{label}    {path.stem if path else '未选择'}")
         if not path:
             continue
@@ -78,7 +78,7 @@ def list_tasks(root, entries, args):
         if args.scope != "source":
             sections.append("======== build ========\n" + build_tasks(config.tasks))
     if not sections:
-        sections.append("请先运行 devtool config set，或用 devtool list build --config NAME 临时查询。")
+        sections.append("请先运行 devtool config set，或用 devtool list build --build-profile NAME 临时查询。")
     divider = "=" * 64
     summary = "\n".join([divider, *labels, divider])
     print("\n\n".join([summary, *sections]))

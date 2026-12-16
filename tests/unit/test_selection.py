@@ -41,7 +41,7 @@ class Selection(Workspace):
         link = self.output / "build.toml"
         self.assertEqual(str(link.readlink()), "../configs/build/demo.toml")
         self.assertIn(str(self.project / "image"), self.cli("config", "show"))
-        self.cli("config", "clear", "--build")
+        self.cli("config", "clear", "--build-profile")
         self.assertFalse(link.exists())
         self.assertTrue((self.output / "deploy.toml").exists())
         with patch("builtins.input", side_effect=["1", "0"]):
@@ -54,15 +54,15 @@ class Selection(Workspace):
 
     def test_invalid(self):
         for name in ["build-baseline", "../demo", "missing"]:
-            self.cli("config", "set", "--build", name, code=2)
+            self.cli("config", "set", "--build-profile", name, code=2)
         other = self.root / "configs/deploy/demo.toml"
         other.touch()
-        self.assertIn("duplicate", self.cli("config", "set", "--build", "demo", code=2))
+        self.assertIn("duplicate", self.cli("config", "set", "--build-profile", "demo", code=2))
         other.unlink()
         baseline = self.build.with_name("build-baseline.toml")
         for data in ['include="demo.toml"', '[tasks.hello]\nsource_dir="."']:
             baseline.write_text(data)
-            self.cli("config", "set", "--build", "demo", code=2)
+            self.cli("config", "set", "--build-profile", "demo", code=2)
         self.assertFalse(self.output.exists())
 
     def test_variables(self):

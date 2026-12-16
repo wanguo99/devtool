@@ -32,6 +32,25 @@ class Parser(argparse.ArgumentParser):
         super().__init__(*args, allow_abbrev=False, **kwargs)
 
 
+class ProfileOption(argparse.Action):
+    def __call__(self, parser, namespace, values, option_string=None):
+        if getattr(namespace, self.dest) is not None:
+            raise argparse.ArgumentError(self, "同一配置只能指定一次")
+        setattr(namespace, self.dest, True if self.nargs == 0 else values)
+
+
+def add_profile(parser, kind, action=None):
+    label = "构建" if kind == "build" else "部署"
+    flags = ("-" + kind[0], f"--{kind}-profile")
+    if action == "clear":
+        parser.add_argument(*flags, action=ProfileOption, nargs=0, help=f"清除默认{label}配置")
+    elif action == "set":
+        parser.add_argument(*flags, action=ProfileOption, nargs="?", const=True, metavar="NAME",
+                            help=f"保存默认{label}配置，省略名称时交互选择")
+    else:
+        parser.add_argument(*flags, action=ProfileOption, metavar="NAME", help=f"临时选择{label}配置，不改变默认值")
+
+
 def parse(argv):
     parser = Parser(prog="devtool", epilog="用 devtool help build 查看命令用法，用 devtool list build 查看可用任务。")
     parser.add_argument("--version", action="version", version=__version__)
@@ -50,16 +69,17 @@ def parse(argv):
             parent.set_defaults(usage_help=None)
             parent.add_argument("scope", nargs="?", choices=("source", "build", "deploy"),
                                 help="省略时列出所有已选配置的任务")
-            parent.add_argument("--config", help="指定查询范围后临时选择配置，不改变已保存的选择")
+            add_profile(parent, "build")
+            add_profile(parent, "deploy")
             continue
         if not actions:
             parent.set_defaults(usage_help=None, action=group)
             parent.add_argument("task", nargs="?", help="任务名，省略时使用默认任务，见 devtool list build")
-            parent.add_argument("--config", help="临时指定构建配置名")
+            add_profile(parent, "build")
             if group == "build":
                 modes = parent.add_mutually_exclusive_group()
                 for mode, label in (("debug", "调试模式"), ("release", "发布模式（默认）")):
-                    modes.add_argument("--" + mode, dest="profile", action="store_const", const=mode,
+                    modes.add_argument("--" + mode, dest="build_mode", action="store_const", const=mode,
                                        help=label)
                 parent.add_argument("--jobs", type=int, help="临时指定并行作业数")
             continue
@@ -69,15 +89,15 @@ def parse(argv):
             topics[group, action] = cmd
             cmd.set_defaults(usage_help=None, task=None)
             if group == "config":
-                for kind in ("build", "deploy"):
-                    if action == "set":
-                        cmd.add_argument("--" + kind, action="append", nargs="?", help="指定配置名，省略名称时交互选择")
-                    elif action == "clear":
-                        cmd.add_argument("--" + kind, action="store_true", default=None, help="清除对应选择")
+                if action in ("set", "clear"):
+                    add_profile(cmd, "build", action)
+                    add_profile(cmd, "deploy", action)
                 continue
             cmd.add_argument("task", nargs=None if action == "remove" else "?", help=f"任务名，见 devtool list {group}")
-            cmd.add_argument("--config", help="临时指定配置名")
+            if group == "source" or action in ("install", "update"):
+                add_profile(cmd, "build")
             if group == "deploy":
+                add_profile(cmd, "deploy")
                 cmd.add_argument("--dry-run", action="store_true", help="离线预览操作范围，不连接设备")
     args = parser.parse_args(argv)
     if args.group == "help":
@@ -85,8 +105,11 @@ def parse(argv):
         if topic is None:
             help_cmd.error(f"unknown command: {args.command} {args.subcommand}")
         args.usage_help = topic.print_help
-    if args.group == "list" and args.config is not None and not args.scope:
-        parser.error("list --config requires a scope: source, build or deploy")
+    if args.group == "list":
+        if args.scope == "deploy" and args.build_profile is not None:
+            parser.error("list deploy 只支持 --deploy-profile")
+        if args.scope in ("source", "build") and args.deploy_profile is not None:
+            parser.error(f"list {args.scope} 只支持 --build-profile")
     if getattr(args, "jobs", None) is not None and args.jobs < 1:
         parser.error("--jobs must be positive")
     return args

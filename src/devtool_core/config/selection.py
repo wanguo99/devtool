@@ -37,7 +37,7 @@ def selection(root, entries, kind, name=None, optional=False):
     if not link.is_symlink():
         if optional and not link.exists():
             return None
-        raise DevtoolError(f"missing {kind} selection: run config set --{kind}")
+        raise DevtoolError(f"missing {kind} selection: run config set --{kind}-profile")
     target = link.readlink()
     path = entries[kind].get(target.stem)
     if not path or target != Path(os.path.relpath(path, link.parent)):
@@ -98,15 +98,14 @@ def configure(root, entries, args):
                 output = root / "output" / path.stem
                 print(f"output: {output}\nimage: {output / 'image'}")
         return 0
-    requested = [k for k in KINDS if getattr(args, k) is not None] or KINDS
+    requested = [k for k in KINDS if getattr(args, k + "_profile") is not None] or KINDS
     changes = {}
     for kind in requested:
         path = None
         if args.action == "set":
-            values = getattr(args, kind)
-            if values and len(values) > 1:
-                raise DevtoolError(f"specify --{kind} once")
-            name = values[0] if values and values[0] is not None else choose(kind, entries[kind])
+            name = getattr(args, kind + "_profile")
+            if name is None or name is True:
+                name = choose(kind, entries[kind])
             path = selection(root, entries, kind, name)
             load(root, path)
         changes[root / "output" / f"{kind}.toml"] = path

@@ -85,7 +85,7 @@ def execute(config, task, args, command):
     env.update(DEVTOOL_HOST_BUILD_DIR=str(build), DEVTOOL_CWD=os.getcwd(),
                BUILD_USER=getpass.getuser(), BUILD_HOST=socket.gethostname(),
                BUILD_JOBS=str(getattr(args, "jobs", None) or env.get("BUILD_JOBS", "1")),
-               BUILD_PROFILE=getattr(args, "profile", None) or "release")
+               BUILD_PROFILE=getattr(args, "build_mode", None) or "release")
     if task.builder_image:
         env.update(SOURCE_DIR="/source", BUILD_DIR="/build" if task.build_dir else "/source")
         argv = ["docker", "create", "--rm", "--init", "--network=none", "--pull=never",
