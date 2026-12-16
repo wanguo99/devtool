@@ -11,7 +11,7 @@ Other commands use a requested profile for one invocation and read the saved def
 | Command | Available profiles |
 | --- | --- |
 | `source` actions, `build`, `clean`, `distclean` | `-b NAME` |
-| `deploy install`, `deploy update` | `-b NAME` for the local image and target directories, `-d NAME` for the deployment |
+| `deploy install`, `deploy update` | `-b NAME` for the local image directory, `-d NAME` for the deployment |
 | Other `deploy` actions | `-d NAME` |
 | `list` without a scope | Either or both |
 
@@ -25,7 +25,7 @@ A temporary build leaves the next deployment's default unchanged. To deploy its 
 | --- | --- | --- |
 | `list source [-b NAME]` | BUILD | Git and Docker inputs with default download flags. Only Git inputs support update and remove. |
 | `list build [-b NAME]` | BUILD | Default dependency order, then explicit tasks, available cleanup commands and named groups. |
-| `list deploy [-d NAME]` | DEPLOY | Service modules and configured actions, followed by file tasks supporting update. |
+| `list deploy [-d NAME]` | DEPLOY | Service modules and configured actions, followed by package tasks supporting install, update and clean. |
 
 Listing works offline without checkouts, build outputs or a running target. It reports configured capabilities only. Service installation and update require a load command. Container actions include all selected containers, including one-shot services. Image listing supports service tasks. Image removal takes explicit Docker references, so it is not a task action.
 
@@ -76,9 +76,9 @@ Try the [synthetic entry](../examples/basic/configs/deploy/lab.toml) from the so
 
 The deployment entry declares a device, a deployment and a set of modules. The dependencies of `tasks.all` list each service module once. An explicit module selects just its services. Each service declares an image key, a container and a command. The generated Compose entry runs the command and optional check through the container's shell. Only fields bound through `deployment.public` participate in variable substitution. Keep connection credentials and private file data out of the public table.
 
-Use `--dry-run` to see the selected modules, services and image keys without opening a connection. Install and update previews report `file_tasks` and `requires_files`. They check that the selected BUILD has an image directory for service transfers and a target directory for file transfers. They do not inspect local file contents or remote availability.
+Use `--dry-run` to see the selected modules, services and image keys without opening a connection. Install and update previews report `file_tasks` and `requires_files`. They check that the selected BUILD has an image directory for image and package transfers. They do not inspect local file contents or remote availability.
 
-Define the shared `load`, `install` and `update` commands in [deployment.commands](../examples/basic/configs/deploy/deploy-baseline.toml). An `install` or `update` string on `[tasks.NAME]` overrides its shared command. Commands are trusted remote shell programs. The engine runs each with `/bin/sh -ec` in `deployment.root`. Only select configurations you trust. The service-level `command` runs inside the container.
+Define the shared `load`, `install`, `update` and `clean` commands in [deployment.commands](../examples/basic/configs/deploy/deploy-baseline.toml). An `install`, `update` or `clean` string on `[tasks.NAME]` overrides its shared command. Commands are trusted remote shell programs. The engine runs each with `/bin/sh -ec` in `deployment.root`. Only select configurations you trust. The service-level `command` runs inside the container.
 
 | Shell input | Meaning |
 | --- | --- |
@@ -95,32 +95,19 @@ For [image listing](managed.md#remote-images), `deployment.image_prefix` optiona
 
 Builder commands receive `BUILD_USER` and `BUILD_HOST` from the controller. Project scripts may use them for artifact metadata.
 
+### Cleaning services
+
+`deploy clean [MODULE]` reads only DEPLOY and runs the configured clean command in reverse dependency order. Missing containers have `STATE=missing` and an empty `IMAGE`. For existing containers `IMAGE` contains the installed reference. `IMAGE_KEY` and `TAR` identify the configured archive. `LAST_IN_MODULE`, `LAST_SERVICE` and `ALL_SERVICES` are 1 on the last selected service in its module, on the last selected service overall and on a whole-project operation respectively. Otherwise each is 0. Keep cleanup confined to the selected resources. A package directory may still live under the working directory after service cleanup.
+
 ## File tasks
 
-The [lab entry](../examples/basic/configs/deploy/lab.toml) stores operator-editable files outside the instance's Compose working directory. The relevant fields are shown below.
+The [lab entry](../examples/basic/configs/deploy/lab.toml) demonstrates package commands and paths. File tasks are separate from service dependencies and `tasks.all`. Define all three shell commands on each file task. They run in the remote working directory with `DATA_ROOT`, `ACTION` and `TASK` set.
 
-```toml
-[deployment]
-root = "/var/tmp/demo"
-data_root = "/var/tmp/demo-data"
+* `files` maps each gzip tar archive from BUILD's image directory to a relative path inside the remote working directory. The controller validates member paths and types, sends each archive with rsync and verifies SHA-256 before running the command.
+* `provides = ["options/"]` declares the exclusive destination directories under the instance data root. Packages may contain directories and regular files only. Declare required service inputs as `requires_files = ["options/message"]`.
+* An optional `links = [{from = "options/message", to = "active/message"}]` creates a relative symbolic link under the data root after command success. Both paths are relative to that root. A service can declare `active/message` as its required path. Keep link destinations separate from extracted directories.
+* `default_actions = ["install"]` selects packages during whole-project installation. Installing one module also selects packages needed by that module. The sample uses GNU tar to skip existing files. Install retains existing valid links. A mismatch against the selected required path stops service deployment.
+* `deploy update defaults` explicitly executes the update command and replaces the declared links. The sample overwrites same-name files, including manual edits. Restart affected services separately. Service updates check required files before publishing images.
+* `deploy clean defaults` executes the package cleanup command and removes declared links without a BUILD or a local package. The example removes the entire owned directory including manually added files. Stop dependent services first. A failed command stops execution without rolling back earlier writes.
 
-[deployment.public]
-DATA = "deployment.data_root"
-
-[tasks.defaults]
-files = [{from = "hello/", to = "options/"}]
-
-[tasks.example]
-requires_files = ["options/message"]
-
-[tasks.example.services.demo.container]
-volumes = ["${DATA}:/settings:ro"]
-```
-
-Each file task contains only a nonempty `files` array. Leave these tasks out of service dependencies and `tasks.all`. Each `from` is relative to the selected BUILD's target directory. Each `to` and `requires_files` path is relative to `deployment.data_root`. Use a trailing slash on both sides for directory trees, neither for individual files. Destination paths must be disjoint. Keep paths canonical and avoid symbolic links. A required path must match one file destination or fall under one directory destination.
-
-* `deploy install` copies missing files from every file task before publishing services. Installing one module copies complete tasks associated with its required paths.
-* `deploy update example` checks required files before changing the device. A missing file stops the update and identifies the task to run. Service updates never copy file tasks.
-* `deploy update defaults` copies only missing files. It needs no images, leaves existing files and extra files alone and runs no container commands. Restart services separately if needed. Other actions apply to service modules only.
-
-See [deployment and recovery](managed.md) for permissions and shared directories.
+Use separate instance data roots. Check `--dry-run` for packages and link mappings. Only use trusted configurations and packages. See [deployment and recovery](managed.md) for permissions.

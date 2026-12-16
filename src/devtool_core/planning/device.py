@@ -7,7 +7,7 @@ from ..runtime.compose import compose
 from ..runtime.docker import DOCKER_ACTIONS
 
 
-ACTIONS = {"install", "update"}
+ACTIONS = {"install", "update", "clean"}
 
 
 def order(rows):
@@ -41,6 +41,8 @@ class Deployment:
     private_values: set = field(repr=False)
     file_tasks: dict
     requires_files: dict
+    required_links: dict
+    all_services: bool
 
     def render(self, identities):
         return compose(self.settings, self.device, self.services, self.files, identities)[0]
@@ -67,21 +69,24 @@ def plan(decoded, action, task=None):
     if action not in ACTIONS | DOCKER_ACTIONS.keys() or task is not None and task not in modules:
         raise DevtoolError("unknown deployment action or module")
     ordered = module_order(modules)
-    mappings = {k: row["files"] for k, row in modules.items() if "files" in row}
-    if task in mappings and action != "update":
-        raise DevtoolError(f"{task}: file tasks use deploy update")
-    names, services, required = set(), {}, {}
+    mappings = {k: row for k, row in modules.items() if "files" in row}
+    if task in mappings and action not in ACTIONS:
+        raise DevtoolError(f"{task}: file tasks support install, update and clean")
+    names, services, required, links = set(), {}, {}, {}
     for module in ordered:
         entry = modules[module]
         for path in entry["requires_files"]:
-            source = next((key for key, pairs in mappings.items() for _, dst in pairs
-                           if path == dst or (dst.endswith("/") and path.startswith(dst))), None)
+            source = next((key for key, row in mappings.items()
+                           if path in row["links"] or path.startswith(tuple(row["provides"]))), None)
             if not source:
                 raise DevtoolError(f"{module}: no file mapping for {path}")
             if action in ("install", "update") and task in (None, "all", module):
                 required[path] = source
-    sync = {k: pairs for k, pairs in mappings.items()
-            if k == task or (action == "install" and (task in (None, "all") or k in required.values()))}
+                if path in mappings[source]["links"]:
+                    links[path] = mappings[source]["links"][path]
+    sync = {k: row for k, row in mappings.items()
+            if k == task or (task in (None, "all") and action in row["default_actions"])
+            or (action == "install" and k in required.values())}
     for module in ordered:
         rows = modules[module]["services"]
         for key in order(rows):
@@ -96,5 +101,9 @@ def plan(decoded, action, task=None):
                                  "module_dependencies": modules[module]["dependencies"],
                                  "operation": modules[module]["commands"].get(action)}
     selected = ordered if task in (None, "all") else [task]
+    if action == "clean":
+        selected = selected[::-1]
+        services = dict(reversed(services.items()))
     document, checks, private = compose(settings, device, services, files)
-    return Deployment(device, settings, selected, services, document, checks, private, private_values, sync, required)
+    return Deployment(device, settings, selected, services, document, checks, private, private_values, sync, required,
+                      links, task in (None, "all"))

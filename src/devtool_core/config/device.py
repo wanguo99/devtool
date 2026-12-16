@@ -53,23 +53,42 @@ def relative(value, label):
     return value
 
 
-def file_mappings(row, module, public, destinations):
-    items = row["files"]
-    if module == "all" or len(row) != 1 or not isinstance(items, list) or not items:
-        raise DevtoolError(f"{module}: expected a standalone non-empty files array")
-    result = []
-    for item in items:
-        fields(item, {"from", "to"}, module)
-        src, dst = (expand(item.get(k), public, module) for k in ("from", "to"))
-        if src.endswith("/") != dst.endswith("/"):
-            raise DevtoolError(f"{module}: use trailing / on both directory paths")
-        relative(src.removesuffix("/"), module)
-        path = PurePosixPath(relative(dst.removesuffix("/"), module))
-        if any(path.is_relative_to(other) or other.is_relative_to(path) for other in destinations):
-            raise DevtoolError(f"{module}: overlapping file destination {dst}")
-        destinations.add(path)
-        result.append((src, dst))
-    return result
+def claim(value, label, destinations):
+    path = PurePosixPath(relative(value, label))
+    if any(path.is_relative_to(other) or other.is_relative_to(path) for other in destinations):
+        raise DevtoolError(f"{label}: overlapping destination {path}")
+    destinations.add(path)
+    return value
+
+
+def file_task(row, module, public, packages, destinations):
+    fields(row, {"files", "provides", "links", "default_actions"} | ACTIONS, module)
+    commands = {k: text(row.get(k), module + "." + k) for k in ACTIONS}
+    defaults = strings(row.get("default_actions", ["install"]), module)
+    if set(defaults) - ACTIONS or module == "all":
+        raise DevtoolError(f"{module}: invalid default actions or task")
+    provides = []
+    for item in strings(row.get("provides"), module):
+        if not item.endswith("/"):
+            raise DevtoolError(f"{module}: provides expects directory paths ending with /")
+        provides.append(claim(item[:-1], module, destinations) + "/")
+    if not provides or not isinstance(row["files"], list) or not row["files"]:
+        raise DevtoolError(f"{module}: missing files or provides")
+    files = []
+    for pair in row["files"]:
+        fields(pair, {"from", "to"}, module)
+        src, dst = (expand(pair.get(k), public, module) for k in ("from", "to"))
+        files.append((relative(src, module), claim(dst, module, packages)))
+    links = {}
+    if not isinstance(row.get("links", []), list):
+        raise DevtoolError(f"{module}: expected links array")
+    for pair in row.get("links", []):
+        fields(pair, {"from", "to"}, module)
+        src, dst = (relative(expand(pair.get(k), public, module), module) for k in ("from", "to"))
+        if not src.startswith(tuple(provides)):
+            raise DevtoolError(f"{module}: link source outside provides")
+        links[claim(dst, module, destinations)] = src
+    return dict(files=files, provides=provides, links=links, commands=commands, default_actions=defaults)
 
 
 def decode(data):
@@ -104,15 +123,16 @@ def decode(data):
     for action, body in commands.items():
         text(body, action)
     settings["commands"] = commands
-    modules, seen, destinations = {}, set(), set()
+    modules, seen, destinations, packages = {}, set(), set(), set()
     for module, task in mapping(data.get("tasks"), "tasks").items():
         name(module, "module")
-        row = fields(task, {"dependencies", "services", "requires_files", "files"} | ACTIONS, module)
+        row = mapping(task, module)
         if "files" in row:
             if "data_root" not in settings:
                 raise DevtoolError(f"{module}: missing deployment.data_root")
-            modules[module] = {"files": file_mappings(row, module, public, destinations)}
+            modules[module] = file_task(row, module, public, packages, destinations)
             continue
+        fields(task, {"dependencies", "services", "requires_files"} | ACTIONS, module)
         required = [relative(expand(path, public, module), module)
                     for path in strings(row.get("requires_files", []), module + ".requires_files")]
         if module == "all" and required:

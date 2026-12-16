@@ -7,5 +7,10 @@ dependencies = ["hello"]
 source_dir = "${ROOT}"
 
 build_dir = "hello"
-build = 'echo "$BUILD_PROFILE" > "$BUILD_DIR/message"'
+build = '''
+mkdir -p "$BUILD_DIR/options" "$DEVTOOL_IMAGE_ROOT"
+echo "$BUILD_PROFILE" > "$BUILD_DIR/message"
+cp "$BUILD_DIR/message" "$BUILD_DIR/options/message"
+tar -czf "$DEVTOOL_IMAGE_ROOT/options.tar.gz" -C "$BUILD_DIR" options
+'''
 artifacts = [{from = "message", to = "hello/message"}]

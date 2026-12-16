@@ -20,7 +20,7 @@ Use `./devtool help` for the command overview and `./devtool help deploy update`
 
 Use `clean NAME` or `distclean NAME` for one task. Unqualified `distclean` also removes build, target and image for the selected project.
 
-Bare build, clean and distclean use the default task graph. Config, source and deploy require an action. Use `--version` to check the executable before migrating a workspace. See [configuration](docs/configuration.md) and [architecture](docs/architecture.md). Use the [deployment example](docs/configuration.md#deploy) to preview service selection. The target runs the trusted shell commands from DEPLOY with Docker Compose. Service install and update transfer image archives. Use a [file task](docs/configuration.md#file-tasks) to add missing files to a shared data directory without restarting services.
+Bare build, clean and distclean use the default task graph. Config, source and deploy require an action. Use `--version` to check the executable before migrating a workspace. See [configuration](docs/configuration.md) and [architecture](docs/architecture.md). Use the [deployment example](docs/configuration.md#deploy) to preview service selection. The target runs the trusted shell commands from DEPLOY with Docker Compose. Service install and update transfer image archives. Use a [file task](docs/configuration.md#file-tasks) to install, update or clean packages in an instance data directory without restarting services.
 
 Run the offline suite from a source checkout. Git and rsync enable the local repository and transfer tests.
 

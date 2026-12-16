@@ -90,15 +90,15 @@ def run_deploy(args, config, output, entries):
     if args.action in IMAGE_ACTIONS:
         return run_images(args, config, decoded)
     deployment = plan(decoded, args.action, args.task)
-    image_root = directory(output, "image") if output and deployment.services else None
-    target_root = directory(output, "target") if deployment.file_tasks else None
+    image_root = directory(output, "image") if output else None
     docker = DockerExecutor.containers(deployment, args.action, args.native_args) if args.action in DOCKER_ACTIONS else None
     if args.dry_run:
         services = deployment.services
         extra = {"commands": docker.commands} if docker else {}
         print(json.dumps(dict(mode="offline-plan", action=args.action, project=deployment.document["name"],
                               config=config.name, image_root=str(image_root.relative_to(config.root)) if image_root else None,
-                              target_root=str(target_root.relative_to(config.root)) if target_root else None,
+                              packages={k: v["files"] for k, v in deployment.file_tasks.items()},
+                              links={k: v["links"] for k, v in deployment.file_tasks.items()},
                               file_tasks=list(deployment.file_tasks), requires_files=deployment.requires_files,
                               modules=deployment.modules, services=list(services),
                               images=list(dict.fromkeys(row["image"] for row in services.values())),
@@ -112,6 +112,6 @@ def run_deploy(args, config, output, entries):
         if docker:
             return docker.run(run.ssh)
         try:
-            return operate(run, deployment, args.action, image_root, target_root)
+            return operate(run, deployment, args.action, image_root)
         except OwnershipConflict as conflict:
             raise DevtoolError(conflict_hint(run, conflict, config, entries, decoded, output)) from None

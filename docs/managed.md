@@ -48,8 +48,8 @@ See [configuration](configuration.md#deploy) for command variables. The isolated
 PYTHONPATH=src python3 tests/integration/restart.py redis:7.2-alpine
 ```
 
-## Shared data
+## Instance data
 
-Use distinct, absolute, non-overlapping paths for `deployment.root` and `deployment.data_root`. Projects may share a data root. Serialize writes across those projects. Bind the root or a subdirectory with an explicit `:ro` or `:rw` mode. The SSH user creates missing bind directories with umask 077 before Compose runs. Existing directories keep their permissions. Compose host path creation is disabled. Provide a writable parent and provision appropriate access for any service running under a different UID.
+Use distinct, absolute, non-overlapping paths for `deployment.root` and `deployment.data_root`. Use an independent data root per instance. Bind the root or a subdirectory with an explicit `:ro` or `:rw` mode. The SSH user creates missing bind directories with umask 077 before Compose runs. Existing directories keep their permissions. Compose host path creation is disabled. Provide a writable parent and provision appropriate access for any service running under a different UID.
 
-[File tasks](configuration.md#file-tasks) transfer regular files and directories with rsync `--ignore-existing`. A conflict between a file and a directory, a symlink in a mapped path or an unreadable file stops the operation. Correct the conflict and repeat the file update. Previously added files remain. Removing a container leaves bind-mounted files intact.
+[File tasks](configuration.md#file-tasks) transfer gzip tar archives and execute explicit project commands. Correct conflicting directories or links before retrying. Removing a container leaves bind-mounted files intact. The example skips package tasks during service update and cleanup. Review individual package commands before explicit updates or cleanup.

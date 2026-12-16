@@ -67,7 +67,7 @@ platform = "linux/amd64"
             self.assertIn(f"======== {scope} ========", text)
         self.assertRegex(text, r"docs\s+git\s+否")
         self.assertRegex(text, r"runtime\s+docker\s+是")
-        self.assertRegex(text, r"defaults\s+配置\s+update\n")
+        self.assertRegex(text, r"defaults\s+配置\s+install update clean\n")
         self.assertIn(" ".join(k for k in ACTIONS["deploy"] if k != "rmi"), text)
         self.assertNotIn("rmi", text)
         for private in ("never-print-me", "example.invalid", "exec ./serve", "docker compose", "BUILD_PROFILE"):
@@ -91,5 +91,5 @@ platform = "linux/amd64"
         deploy.with_name("deploy-baseline.toml").write_text("")
         text = self.cli("list", "deploy", "-d", "lab")
         self.assertRegex(text, r"example\s+服务\s+start restart stop rm ps logs images\n")
-        self.assertRegex(text, r"defaults\s+配置\s+update\n")
+        self.assertRegex(text, r"defaults\s+配置\s+install update clean\n")
         self.assertFalse(self.output.exists())

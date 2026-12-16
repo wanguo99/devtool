@@ -11,7 +11,7 @@ ACTIONS = {
     "clean": {},
     "distclean": {},
     "deploy": {
-        "install": "安装服务", "update": "更新服务或补齐配置文件",
+        "install": "安装服务或配置", "update": "更新服务或指定配置", "clean": "清理服务或指定配置",
         **DOCKER_ACTIONS, **IMAGE_ACTIONS,
     },
 }
@@ -84,7 +84,7 @@ def parse(argv):
                 parent.add_argument("--jobs", type=int, help="临时指定并行作业数")
             continue
         if group == "deploy":
-            parent.epilog = "install/update 传输并部署产物。其余命令通过 SSH 调用 Docker 操作容器或镜像。"
+            parent.epilog = "install/update 传输并部署产物。clean 执行远端清理命令。其余命令通过 SSH 调用 Docker 操作容器或镜像。"
         commands = parent.add_subparsers(dest="action")
         for action, description in actions.items():
             cmd = commands.add_parser(action, help=description, description=description)

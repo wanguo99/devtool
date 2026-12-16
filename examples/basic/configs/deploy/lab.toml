@@ -1,7 +1,12 @@
 include = "deploy-baseline.toml"
 
 [tasks.defaults]
-files = [{from = "hello/", to = "options/"}]
+files = [{from = "options.tar.gz", to = "packages/options.tar.gz"}]
+provides = ["options/"]
+default_actions = ["install"]
+install = 'tar --skip-old-files -xzf packages/options.tar.gz -C "$DATA_ROOT"'
+update = 'tar -xzf packages/options.tar.gz -C "$DATA_ROOT"'
+clean = 'rm -rf -- "${DATA_ROOT:?}/options" && rm -f -- packages/options.tar.gz'
 
 [tasks.example]
 dependencies = []

@@ -1,8 +1,10 @@
-"""Publish missing files under a shared data root without changing existing files."""
-import os
-from pathlib import Path, PurePosixPath
+"""Transfer packages to a remote project and manage declared relative links."""
+import hashlib
+import posixpath
+from pathlib import PurePosixPath
 import shlex
 import subprocess
+import tarfile
 
 from ..model import DevtoolError
 from ..runtime import external_environment
@@ -14,16 +16,24 @@ def require_files(run, plan):
         return
     root = plan.settings["data_root"]
     required = {f"{root}/{path}": task for path, task in plan.requires_files.items()}
-    result = run('''while IFS= read -r file; do
-        if ! test -f "$file" || ! test -r "$file" || test "$(realpath -e -- "$file")" != "$file"; then
-            printf '%s\\n' "$file"
+    rows = []
+    for path in plan.requires_files:
+        source = plan.required_links.get(path)
+        expected = posixpath.relpath(source, posixpath.dirname(path) or ".") if source else "-"
+        rows.append(f"{root}/{path} {root}/{source or path} {expected}\n")
+    result = run("""while read -r file source expected; do
+        if ! test -f "$file" || ! test -r "$file" || test "$(realpath -e -- "$file")" != "$source" ||
+           test "$(realpath -e -- "$(dirname "$file")")" != "$(dirname "$file")" ||
+           { test "$expected" != - && test "$(readlink -- "$file")" != "$expected"; }; then
+            echo "$file"
         fi
-    done''', data="".join(path + "\n" for path in required))
+    done""", data="".join(rows))
     missing = result.stdout.splitlines()
     if result.returncode or not set(missing).issubset(required):
         raise DevtoolError("cannot check required files")
     if missing:
-        details = [f"{path} (run ./devtool deploy update {required[path]})" for path in missing]
+        details = [f"{path} (run ./devtool deploy install {required[path]} to restore missing files "
+                   f"or deploy update {required[path]} to switch)" for path in missing]
         raise DevtoolError(f"{plan.settings['project']}: missing or unreadable files: " + ", ".join(details))
 
 
@@ -48,55 +58,128 @@ def prepare_mounts(run, plan):
                                  and PurePosixPath(v["source"]).is_relative_to(root)})
 
 
-def inventory(source, dest):
-    """Validate sources and record expected types in parent-first order."""
-    if "\n" in source.name or "\r" in source.name or source.is_symlink() or not os.access(source, os.R_OK):
-        raise DevtoolError(f"invalid or unreadable file source {source}")
-    if source.is_dir():
-        yield f"d{dest}\n"
-        for child in source.iterdir():
-            yield from inventory(child, dest / child.name)
-    elif source.is_file():
-        yield f"f{dest}\n"
-    else:
-        raise DevtoolError(f"unsupported file source {source}")
+def inventory(path, provides, entries):
+    """Reject unsafe archive paths and implicit directory/file collisions."""
+    if not path.is_file():
+        raise DevtoolError(f"missing package {path}")
+    try:
+        with path.open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        with tarfile.open(path, "r:gz") as archive:
+            seen = set()
+            for item in archive:
+                name = item.name
+                member = PurePosixPath(name)
+                if (not (item.isfile() or item.isdir()) or name in seen
+                        or name != str(member) or ".." in member.parts
+                        or not (name + ("/" if item.isdir() else "")).startswith(tuple(provides))
+                        or any(ord(char) < 32 for char in name)):
+                    raise DevtoolError(f"unsafe package member in {path}")
+                seen.add(name)
+                for parent in reversed(member.parents[:-1]):
+                    if entries.setdefault(str(parent), "d") != "d":
+                        raise DevtoolError(f"file used as directory in {path}")
+                if name in entries and (entries[name] != "d" or not item.isdir()):
+                    raise DevtoolError(f"conflicting package entries in {path}")
+                entries[name] = "d" if item.isdir() else "f"
+            if not seen:
+                raise DevtoolError(f"empty package {path}")
+        return digest
+    except (tarfile.TarError, EOFError, OSError) as exc:
+        raise DevtoolError(f"invalid package {path}") from exc
 
 
-def sync_files(run, plan, target_root):
-    root = PurePosixPath(plan.settings["data_root"])
-    # Check every mapped path, including nested links and file/directory
-    # conflicts. --ignore-existing alone can still replace a directory link.
-    entries, directories, transfers = [], set(), []
-    for task, mappings in plan.file_tasks.items():
-        for src, dst in mappings:
-            source, dest = physical(target_root / src), root / dst
-            if not source.exists() or source.is_dir() != src.endswith("/"):
-                raise DevtoolError(f"{task}: missing or invalid target {src}")
-            directories.add(dest.parent)
-            entries.extend(inventory(source, dest))
-            transfers.append((task, f"{target_root}/{src}", f"{root}/{dst}"))
-    ensure_directories(run, directories)
+def check_paths(run, root, entries):
     result = run('''set -eu
         while IFS= read -r entry; do
             path=${entry#?}
             test ! -L "$path"
+            test "$(realpath -m -- "$path")" = "$path"
             if test -e "$path"; then
                 case "$entry" in
                     d*) test -d "$path" && test -x "$path" || exit 1 ;;
                     f*) test -f "$path" && test -r "$path" || exit 1 ;;
                 esac
             fi
-        done''', data="".join(entries))
+        done''', data="".join(f"{kind}{root}/{path}\n" for path, kind in entries.items()))
     if result.returncode:
         raise DevtoolError(f"unsafe or conflicting destination under {root} ({result.returncode})")
 
-    for task, src, dst in transfers:
-        cmd = ["rsync", "--recursive", "--ignore-existing", "--protect-args", "--out-format=%i",
-               "-e", shlex.join(run.ssh[:-2]), "--", src, f"{run.ssh[-1]}:{dst}"]
-        result = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True,
-                                errors="replace", env=external_environment())
-        if result.returncode:
-            raise DevtoolError(f"{task}: file rsync failed ({result.returncode})")
-        added = sum(line.startswith("<f") for line in result.stdout.splitlines())
-        result_text = f"新增 {added} 个文件" if added else "无需新增"
-        print(f"{task:<16}  {result_text}    {dst}", flush=True)
+
+def links(run, root, row, action):
+    if not row["links"]:
+        return
+    records = []
+    for dst, src in row["links"].items():
+        target = posixpath.relpath(src, posixpath.dirname(dst) or ".")
+        prefix = next(folder for folder in row["provides"] if src.startswith(folder))
+        records.append(f"{root}/{dst} {root}/{src} {target} {root}/{prefix}\n")
+    result = run(f"action={action}\n" + '''
+        set -eu
+        while read -r dst src target prefix; do
+            parent=$(dirname -- "$dst")
+            test "$(realpath -m -- "$parent")" = "$parent"
+            test ! -e "$dst" || test -L "$dst"
+            if test "$action" = check && test -L "$dst"; then
+                case "$(readlink -- "$dst")" in /*) exit 1 ;; esac
+                case "$(realpath -m -- "$dst")" in "$prefix"*) ;; *) exit 1 ;; esac
+            fi
+            case "$action" in
+                clean) rm -f -- "$dst" ;;
+                check) true ;;
+                *)
+                    test -f "$src" && test -r "$src" || exit 1
+                    test "$(realpath -e -- "$src")" = "$src"
+                    if test "$action" = install && test -L "$dst" && test -f "$dst"; then
+                        if test "$(readlink -- "$dst")" != "$target"; then echo "$dst"; fi
+                        continue
+                    fi
+                    mkdir -p -- "$parent"
+                    tmp=$(mktemp -d "$parent/.link-XXXXXXXX")
+                    trap 'rm -f "$tmp/link"; rmdir "$tmp"' EXIT
+                    ln -s -- "$target" "$tmp/link"
+                    mv -Tf -- "$tmp/link" "$dst"
+                    rmdir "$tmp"
+                    trap - EXIT
+                    ;;
+            esac
+        done''', data="".join(records))
+    if result.returncode:
+        raise DevtoolError(f"unsafe or unavailable file task links under {root}")
+    for path in result.stdout.splitlines():
+        print(f"保留已有链接 {path}，请显式更新配置以切换入口。", flush=True)
+
+
+def sync_files(run, plan, image_root, action, invoke):
+    root, control = plan.settings["data_root"], plan.settings["root"]
+    for task, row in plan.file_tasks.items():
+        entries, transfers = {}, []
+        packages = {dst: "f" for _, dst in row["files"]}
+        if action != "clean":
+            for src, dst in row["files"]:
+                path = physical(image_root / src)
+                digest = inventory(path, row["provides"], entries)
+                transfers.append((path, f"{control}/{dst}", digest))
+            for name in row["links"].values():
+                if entries.get(name) != "f":
+                    raise DevtoolError(f"{task}: missing package link source {name}")
+        ensure_directories(run, {root, control} | {posixpath.dirname(dest) for _, dest, _ in transfers})
+        check_paths(run, control, packages)
+        check_paths(run, root, entries or {folder[:-1]: "d" for folder in row["provides"]})
+        links(run, root, row, "check")
+        for path, dest, digest in transfers:
+            cmd = ["rsync", "--checksum", "--protect-args", "-e", shlex.join(run.ssh[:-2]),
+                   "--", str(path), f"{run.ssh[-1]}:{dest}"]
+            result = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True,
+                                    env=external_environment())
+            if result.returncode or run("sha256sum --check --status -", data=f"{digest}  {dest}\n").returncode:
+                raise DevtoolError(f"{task}: package sync or checksum failed")
+        code = invoke(run, plan, row["commands"][action], DATA_ROOT=root, ACTION=action, TASK=task)
+        if code:
+            print(f"[失败] {task} {action}（退出码 {code}）", flush=True)
+            return code
+        if action != "clean":
+            check_paths(run, root, {name: "f" for name in row["links"].values()})
+        links(run, root, row, action)
+        print(f"[成功] {task} {action}", flush=True)
+    return 0

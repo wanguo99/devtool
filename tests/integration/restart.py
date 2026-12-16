@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import tarfile
 import tempfile
 import tomllib
 import uuid
@@ -41,7 +42,13 @@ def main(image):
         config.update(device={"host": "guest@example.invalid"}, tasks={"all": {"dependencies": ["backend", "frontend"]}})
         config["deployment"].update(root=str(root / "control"), project=project, runtime_profile="example",
                                     data_root=str(root / "shared"), public={"DATA": "deployment.data_root"})
-        config["tasks"]["defaults"] = {"files": [{"from": "defaults/", "to": "options/"}]}
+        config["tasks"]["defaults"] = tomllib.loads(baseline.with_name("lab.toml").read_text())["tasks"]["defaults"]
+
+        def package():
+            with tarfile.open(root / "options.tar.gz", "w:gz") as archive:
+                archive.add(source, arcname="options")
+
+        package()
         for module, keys in (("backend", ("init", "server")), ("frontend", ("client",))):
             config["tasks"][module] = dict(requires_files=["options/setting"], services={
                 k: dict(image="base", oneshot=k == "init", dependencies=["init"] if k == "server" else [],
@@ -61,7 +68,7 @@ def main(image):
                 options = ["-t", "1"] if action in {"stop", "restart"} else []
                 assert DockerExecutor.containers(deployment, action, options).run(run.ssh) == 0
             else:
-                assert operate(run, deployment, action, root, root / "target") == 0
+                assert operate(run, deployment, action, root) == 0
 
         try:
             execute("install")
@@ -85,13 +92,18 @@ def main(image):
             assert setting.read_text() == "before"
             setting.write_text("after")
             (source / "new").write_text("new")
+            package()
+            execute("install", "defaults")
+            assert setting.read_text() == "after"
+            (source / "setting").write_text("updated")
+            package()
             execute("update", "defaults")
             assert (setting.parent / "new").read_text() == "new"
-            assert setting.read_text() == "after"
+            assert setting.read_text() == "updated"
             assert list(map(state, ("init", "server", "client"))) == [initial, server, client]
             execute("restart", "frontend")
             assert state("client")[0] == client[0] and state("client")[1] != client[1]
-            assert run("exec", project+"-client", "cat", "/observed").stdout == "after"
+            assert run("exec", project+"-client", "cat", "/observed").stdout == "updated"
             assert state("server") == server
             execute("stop", "frontend")
             stopped = state("client")
@@ -114,7 +126,11 @@ def main(image):
             execute("ps")
             execute("stop")
             execute("rm")
-            assert setting.read_text() == "after"
+            assert setting.read_text() == "updated"
+            execute("clean")
+            assert setting.read_text() == "updated"
+            execute("clean", "defaults")
+            assert not setting.exists()
         finally:
             for name in ("init", "server", "client"):
                 run("rm", "-f", project + "-" + name)

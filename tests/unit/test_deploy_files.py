@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+import tarfile
 import tempfile
 import tomllib
 import unittest
@@ -22,10 +23,15 @@ from .test_selection import Workspace
 def example():
     data = tomllib.loads(SAMPLE)
     tasks = data["tasks"]
-    tasks["defaults"] = {"files": [{"from": "templates/", "to": "options/"}]}
-    tasks["extras"] = {"files": [{"from": "theme", "to": "public/color"}]}
+    for name, folder in [("defaults", "options"), ("extras", "public")]:
+        package = f"packages/{name}.tar.gz"
+        tasks[name] = dict(files=[{"from": name+".tar.gz", "to": package}], provides=[folder+"/"],
+                           install=f'tar --skip-old-files -xzf {package} -C "$DATA_ROOT"',
+                           update=f'tar -xzf {package} -C "$DATA_ROOT"',
+                           clean=f'rm -rf -- "$DATA_ROOT/{folder}" && rm -f -- {package}')
+    tasks["defaults"]["links"] = [{"from": "options/nested/site.conf", "to": "active/site"}]
     tasks["front"]["requires_files"] = ["public/color"]
-    tasks["store"]["requires_files"] = ["options/nested/site.conf"]
+    tasks["store"]["requires_files"] = ["active/site"]
     return data
 
 
@@ -35,7 +41,7 @@ class FileScope(unittest.TestCase):
         full = plan(decoded, "install")
         self.assertEqual(full.modules, ["store", "front"])
         self.assertEqual(list(full.file_tasks), ["defaults", "extras"])
-        self.assertEqual(full.requires_files, {"public/color": "extras", "options/nested/site.conf": "defaults"})
+        self.assertEqual(full.requires_files, {"public/color": "extras", "active/site": "defaults"})
         self.assertEqual(full.document["services"]["client"]["volumes"][0],
                          {"type": "bind", "source": "/srv/demo-data/state", "target": "/state",
                           "read_only": False, "bind": {"create_host_path": False}})
@@ -48,18 +54,18 @@ class FileScope(unittest.TestCase):
         self.assertEqual(list(only.file_tasks), ["defaults"])
         self.assertEqual(only.modules, ["defaults"])
         self.assertFalse(only.services or only.files or only.requires_files)
-        for action in ("start", "restart", "stop", "rm", "logs", "ps", "install"):
-            with self.subTest(action=action), self.assertRaisesRegex(DevtoolError, "deploy update"):
+        for action in ("start", "restart", "stop", "rm", "logs", "ps"):
+            with self.subTest(action=action), self.assertRaisesRegex(DevtoolError, "file tasks"):
                 plan(decoded, action, "extras")
 
     def test_invalid_fields(self):
         for source, dest in (("../x", "x"), ("", "x"), ("/tmp", "x"), ("a//", "b/"), ("a", "b/"),
-                             ("a/", "b"), ("a", "x/./y"), ("a", "options/nested"), ("a", "../abs")):
+                             ("a/", "b"), ("a", "x/./y"), ("a", "packages/defaults.tar.gz"), ("a", "../abs")):
             data = example()
             data["tasks"]["extras"]["files"] = [{"from": source, "to": dest}]
             with self.subTest(dest=dest, source=source), self.assertRaises(DevtoolError):
                 decode(data)
-        for path in ("other", "public/color/extra", "options", "options2/file", "../options/site"):
+        for path in ("other", "options", "options2/file", "../options/site"):
             data = example()
             data["tasks"]["front"]["requires_files"] = [path]
             with self.subTest(path=path), self.assertRaises(DevtoolError):
@@ -77,23 +83,19 @@ class FileScope(unittest.TestCase):
 
 class FilePreview(Workspace):
     @patch("devtool_core.cli.managed.transport")
-    def test_target_without_image(self, transport):
-        lab = self.root / "configs/deploy/lab.toml"
-        (lab.parent / "deploy-baseline.toml").write_text("")
-        lab.write_text('include = "deploy-baseline.toml"\n' + SAMPLE +
-                       '\n[tasks.defaults]\nfiles = [{from = "hello/", to = "options/"}]\n')
-        self.cli("config", "set", "--build-profile", "demo", "--deploy-profile", "lab")
+    def test_image_without_target(self, transport):
+        self.cli("config", "set", "-b", "demo", "-d", "lab")
         self.cli("build")
-        preview = json.loads(self.cli("deploy", "update", "defaults", "--dry-run"))
-        self.assertEqual(preview["file_tasks"], ["defaults"])
-        self.assertEqual(preview["target_root"], "output/demo/target")
-        self.assertIsNone(preview["image_root"])
-        self.assertEqual(preview["images"], [])
-        self.assertEqual(preview["services"], [])
-        self.assertFalse((self.project / "image").exists())
-        (self.project / "target").rename(self.project / "moved")
-        (self.project / "target").symlink_to("moved")
+        for action in ["install", "update", "clean"]:
+            preview = json.loads(self.cli("deploy", action, "defaults", "--dry-run"))
+            self.assertEqual(preview["file_tasks"], ["defaults"])
+            self.assertEqual(preview["image_root"], None if action == "clean" else "output/demo/image")
+            self.assertEqual(preview["images"], [])
+            self.assertEqual(preview["services"], [])
+        (self.project / "image").rename(self.project / "moved")
+        (self.project / "image").symlink_to("moved")
         self.cli("deploy", "update", "defaults", "--dry-run", code=2)
+        self.cli("deploy", "clean", "defaults", "--dry-run")
         transport.assert_not_called()
 
 
@@ -106,15 +108,17 @@ class FileOperations(unittest.TestCase):
         self.data = example()
         self.dest = self.root / "data"
         self.data["deployment"]["data_root"] = str(self.dest)
-        self.local = self.root / "some target"
+        self.data["deployment"]["root"] = str(self.root / "control")
+        self.local = self.root / "image"
         self.src = self.local / "templates/nested"
         self.src.mkdir(parents=True)
         (self.src / "site.conf").write_text("base")
-        (self.local / "theme").write_text("new")
+        self.pack()
         ssh = self.root / "ssh"
         ssh.write_text('#!/bin/sh\nshift 3; exec sh -c "$*"\n')
         ssh.chmod(0o700)
         self.inspect = Target()
+        self.inspect.owner = str(self.root / "control")
 
         def run(*args, data=None):
             if len(args) > 1:
@@ -124,53 +128,59 @@ class FileOperations(unittest.TestCase):
         run.ssh = [str(ssh), "--", "test@host.invalid"]
         self.run_local = run
 
-    def update(self, module):
-        request = plan(decode(self.data), "update", module)
+    def pack(self):
+        with tarfile.open(self.local / "defaults.tar.gz", "w:gz") as archive:
+            archive.add(self.src.parent, arcname="options")
+
+    def update(self, module, action="update", expected=0):
+        request = plan(decode(self.data), action, module)
         with contextlib.redirect_stdout(io.StringIO()) as output:
-            self.assertEqual(operate(self.run_local, request, "update", target_root=self.local), 0)
+            self.assertEqual(operate(self.run_local, request, action, self.local), expected)
         return output.getvalue()
 
-    def test_missing_only(self):
-        self.assertIn("新增 1 个文件", self.update("defaults"))
-        self.assertFalse((self.dest / "public").exists())
-        remote = self.dest / "options/nested/site.conf"
-        remote.write_text("site")
-        remote.chmod(0o600)
-        original = remote.stat()
-        extra = remote.with_name("extra")
-        extra.write_text("local")
-        (self.src / "site.conf").write_text("upstream")
+    def test_lifecycle(self):
+        self.update("defaults", "install")
+        link = self.dest / "active/site"
+        self.assertEqual(str(link.readlink()), "../options/nested/site.conf")
+        self.assertEqual(link.read_text(), "base")
+        link.write_text("manual")
+        extra = self.dest / "options/extra"
+        extra.write_text("keep")
         (self.src / "new file").write_text("new")
-        remote.parent.chmod(0o750)
-        self.assertIn("新增 1 个文件", self.update("defaults"))
-        self.assertIn("无需新增", self.update("defaults"))
-        self.assertEqual(remote.read_text(), "site")
-        self.assertEqual(remote.stat().st_ctime_ns, original.st_ctime_ns)
-        self.assertEqual(remote.parent.stat().st_mode & 0o777, 0o750)
-        self.assertEqual(remote.with_name("new file").read_text(), "new")
-        self.assertEqual(extra.read_text(), "local")
-        self.assertIn("新增 1 个文件", self.update("extras"))
-        single = self.dest / "public/color"
-        single.write_text("")
-        self.assertIn("无需新增", self.update("extras"))
-        self.assertEqual(single.read_text(), "")
-        self.assertFalse(self.inspect.calls)
-
-    def test_shared_root_two_projects(self):
+        self.pack()
+        self.update("defaults", "install")
+        self.assertEqual(link.read_text(), "manual")
         self.update("defaults")
-        site = self.dest / "options/nested/site.conf"
-        site.write_text("first")
-        self.data["deployment"].update(project="second", root=str(self.root / "another"))
-        self.assertIn("无需新增", self.update("defaults"))
-        self.assertEqual(site.read_text(), "first")
+        self.assertEqual(link.read_text(), "base")
+        self.assertEqual(extra.read_text(), "keep")
+        self.assertEqual((link.resolve().parent / "new file").read_text(), "new")
+        self.data["tasks"]["defaults"]["links"][0]["from"] = "options/nested/other"
+        (self.src / "other").write_text("second")
+        self.pack()
+        self.update("defaults", "install")
+        self.assertEqual(link.read_text(), "base")
+        self.data["tasks"]["defaults"]["update"] = "exit 17"
+        self.update("defaults", expected=17)
+        self.assertEqual(link.read_text(), "base")
+        self.data["tasks"]["defaults"]["update"] = example()["tasks"]["defaults"]["update"]
+        self.update("defaults")
+        self.assertEqual(link.read_text(), "second")
+        shutil.rmtree(self.local)
+        for _ in range(2):
+            self.update("defaults", "clean")
+            self.assertFalse(link.is_symlink())
+            self.assertFalse(extra.exists())
+        self.assertFalse(self.inspect.calls)
 
     def test_conflicts_and_links(self):
         link = self.src / "link"
         link.symlink_to("site.conf")
+        self.pack()
         with self.assertRaises(DevtoolError):
             self.update("defaults")
         self.assertFalse(self.dest.exists())
         link.unlink()
+        self.pack()
         nested = self.dest / "options/nested"
         nested.parent.mkdir(parents=True)
         nested.symlink_to(self.src)
@@ -181,14 +191,12 @@ class FileOperations(unittest.TestCase):
         (nested / "site.conf").mkdir()
         with self.assertRaises(DevtoolError):
             self.update("defaults")
-        (self.local / "theme").unlink()
         with self.assertRaisesRegex(DevtoolError, "missing"):
             self.update("extras")
-        (self.dest / "public").symlink_to(self.src)
-        (self.local / "theme").touch()
+        with tarfile.open(self.local / "defaults.tar.gz", "w:gz") as archive:
+            archive.add(self.src / "site.conf", arcname="options/../escape")
         with self.assertRaises(DevtoolError):
-            self.update("extras")
-        self.assertFalse((self.src / "color").exists())
+            self.update("defaults")
 
     def test_mount_creation(self):
         selected = plan(decode(self.data), "update", "front")
@@ -212,3 +220,42 @@ class FileOperations(unittest.TestCase):
             with patch("devtool_core.delivery.managed_target.invoke", return_value=0):
                 self.update("store")
             prepare.assert_called_once()
+
+    def test_clean_service_scope(self):
+        self.data["deployment"]["commands"]["clean"] = "true"
+        self.data["tasks"]["store"]["clean"] = "echo store"
+
+        def run(*args, data=None):
+            if "{{.Config.Image}}" in args:
+                return subprocess.CompletedProcess(args, 0, "unit:sample\n", "")
+            return self.run_local(*args, data=data)
+
+        with patch("devtool_core.delivery.managed_target.invoke", return_value=0) as execute:
+            with contextlib.redirect_stdout(io.StringIO()):
+                scope = plan(decode(self.data), "clean")
+                self.assertFalse(scope.file_tasks)
+                self.assertEqual(operate(run, scope, "clean"), 0)
+            calls = execute.call_args_list
+            self.assertEqual([c.kwargs["SERVICE"] for c in calls], ["client", "server", "setup"])
+            self.assertEqual([c.kwargs["LAST_IN_MODULE"] for c in calls], [1, 0, 1])
+            self.assertEqual([c.kwargs["LAST_SERVICE"] for c in calls], [0, 0, 1])
+            self.assertEqual([c.args[-1] for c in calls], ["true", "echo store", "echo store"])
+            self.assertEqual(calls[-1].kwargs["IMAGE"], "unit:sample")
+            self.assertEqual(calls[-1].kwargs["ALL_SERVICES"], 1)
+            self.assertFalse(self.dest.exists())
+            execute.reset_mock()
+            with contextlib.redirect_stdout(io.StringIO()):
+                scope = plan(decode(self.data), "clean", "front")
+                self.assertEqual(operate(run, scope, "clean"), 0)
+            execute.assert_called_once()
+            self.assertEqual(execute.call_args.kwargs["ALL_SERVICES"], 0)
+
+    def test_reject_foreign_link(self):
+        self.update("defaults")
+        link = self.dest / "active/site"
+        link.unlink()
+        link.symlink_to("../../outside")
+        for action in ("install", "update", "clean"):
+            with self.assertRaises(DevtoolError):
+                self.update("defaults", action)
+        self.assertTrue(link.is_symlink())

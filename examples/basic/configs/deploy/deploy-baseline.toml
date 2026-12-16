@@ -16,3 +16,4 @@ else
     docker compose up --no-start --no-deps --force-recreate "$SERVICE"
 fi
 '''
+clean = 'if [ "$STATE" != missing ]; then docker rm -f "$CONTAINER"; fi'

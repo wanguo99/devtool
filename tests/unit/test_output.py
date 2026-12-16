@@ -11,7 +11,7 @@ class Output(Workspace):
         self.cli("build", "--build-profile", "other")
         self.cli("build")
         image = self.project / "image"
-        image.mkdir()
+        self.assertTrue((image / "options.tar.gz").is_file())
         self.assertEqual({p.name for p in self.project.iterdir()}, {"build", "target", "image"})
         self.cli("distclean")
         self.assertFalse(image.exists())

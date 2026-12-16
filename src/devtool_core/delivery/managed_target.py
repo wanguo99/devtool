@@ -8,7 +8,7 @@ import tarfile
 import time
 
 from ..model import DevtoolError
-from .file_sync import prepare_mounts, require_files, sync_files
+from .file_sync import ensure_directories, prepare_mounts, require_files, sync_files
 from ..runtime import external_environment
 from ..runtime.ssh_session import (device_known_hosts, host_key_options, password_session,
                                    session_options, valid_host)
@@ -189,9 +189,9 @@ def prepare(run, plan, image_root):
     return 0
 
 
-def operate(run, plan, action, image_root=None, target_root=None):
+def operate(run, plan, action, image_root=None):
     started = time.monotonic()
-    verb = {"install": "安装", "update": "更新"}[action]
+    verb = {"install": "安装", "update": "更新", "clean": "清理"}[action]
     targets = {}
     for key, row in plan.services.items():
         if not row["operation"]:
@@ -203,26 +203,32 @@ def operate(run, plan, action, image_root=None, target_root=None):
         state = snapshot[1]
         if action == "install" and state != "missing":
             raise DevtoolError(f"{key}: already exists, use update")
-        if action != "install" and state == "missing":
+        if action == "update" and state == "missing":
             raise DevtoolError(f"{key}: not installed")
         if action == "update" and row.get("oneshot") and state == "running":
             raise DevtoolError(f"{key}: initialization still running")
         if action == "update" and state not in {"running", "created", "exited"}:
             raise DevtoolError(f"{key}: cannot preserve {state} during update")
         targets[key] = snapshot
+    if action == "clean" and targets:
+        ensure_directories(run, {plan.settings["root"]})
     if plan.file_tasks:
         print("-------- 配置同步 --------", flush=True)
-        sync_files(run, plan, target_root)
+        code = sync_files(run, plan, image_root, action, invoke)
+        if code:
+            return code
         if not plan.services:
-            print(f"配置更新完成，耗时 {time.monotonic() - started:.1f} 秒。", flush=True)
+            print(f"配置{verb}完成，耗时 {time.monotonic() - started:.1f} 秒。", flush=True)
             return 0
-    require_files(run, plan)
-    code = prepare(run, plan, image_root)
-    if code:
-        return code
+    if action != "clean":
+        require_files(run, plan)
+        code = prepare(run, plan, image_root)
+        if code:
+            return code
     print(f"-------- 服务{verb} --------", flush=True)
     completed = set()
     completed_modules = set()
+    keys = list(targets)
     for index, (key, snapshot) in enumerate(targets.items()):
         row = plan.services[key]
         code, current = inspect(run, plan, key)
@@ -233,9 +239,22 @@ def operate(run, plan, action, image_root=None, target_root=None):
             and (not completed.isdisjoint(row["dependencies"])
                  or not completed_modules.isdisjoint(row["module_dependencies"]))
         )
-        if code or (current != snapshot and not dependent_exit):
+        same_clean_target = action == "clean" and current and current[0] == snapshot[0]
+        if code or (current != snapshot and not dependent_exit and not same_clean_target):
             raise DevtoolError(f"{key}: container changed before {action}")
-        code = invoke(run, plan, row["operation"], ACTION=action, SERVICE=key, STATE=snapshot[1],
+        extra = {}
+        if action == "clean":
+            image = ""
+            if snapshot[0]:
+                result = run("inspect", "--format", "{{.Config.Image}}", snapshot[0])
+                image = result.stdout.strip()
+                if result.returncode or not re.fullmatch("[a-zA-Z0-9][a-zA-Z0-9@.:/_-]*", image):
+                    raise DevtoolError(f"{key}: cannot identify installed image")
+            last = index == len(keys) - 1
+            extra = dict(IMAGE=image, IMAGE_KEY=row["image"], TAR=f"image/{row['image']}.tar",
+                         LAST_SERVICE=int(last), ALL_SERVICES=int(plan.all_services),
+                         LAST_IN_MODULE=int(last or plan.services[keys[index+1]]["module"] != row["module"]))
+        code = invoke(run, plan, row["operation"], **extra, ACTION=action, SERVICE=key, STATE=snapshot[1],
                       CONTAINER=row["container"]["container_name"], ONESHOT=int(row.get("oneshot", False)),
                       COMPOSE_FILE=f"compose-{row['module']}.json", COMPOSE_PROJECT_NAME=plan.settings["project"],
                       COMPOSE_IGNORE_ORPHANS=1)

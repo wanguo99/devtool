@@ -54,7 +54,7 @@ def deploy_tasks(data):
         if "load" not in settings["commands"]:
             actions = [a for a in actions if a not in ("install", "update")]
         rows.append((name, "服务", " ".join(actions) or "—"))
-    rows.extend((name, "配置", "update") for name, row in modules.items() if "files" in row)
+    rows.extend((name, "配置", "install update clean") for name, row in modules.items() if "files" in row)
     return table(("任务名称", "类型", "支持操作"), rows)
 
 

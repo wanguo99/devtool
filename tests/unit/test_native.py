@@ -36,7 +36,7 @@ class Native(Workspace):
             argv, = json.loads(raw)["commands"]
             self.assertEqual(argv[:6], ["docker", "ps", "-a", "-q", "--format", "{{.Names}}"])
             self.assertTrue(argv[6].startswith("--filter=name=^/"))
-            for cmd in ("logs --head 5", "logs --tail", "ps -b missing", "clean", "status", "rm typo"):
+            for cmd in ("logs --head 5", "logs --tail", "ps -b missing", "clean -b demo", "status", "rm typo"):
                 self.cli("deploy", *cmd.split(), "-d", "lab", "--dry-run", code=2)
 
     def test_start_requests_a_pty_only_for_interactive_terminal_input(self):

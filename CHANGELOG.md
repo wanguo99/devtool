@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.26.0
+
+- Add remote clean commands, including reverse service ordering and explicit package cleanup.
+- Replace loose file mappings with gzip tar packages from the image directory. File tasks declare their own install, update and clean commands, owned directories and optional relative links. Migrate existing configurations before using this release.
+
 ## 0.25.1
 
 - Request an SSH terminal for interactive Docker start with terminal input so default and custom detach keys work. Keep pipes and non-interactive commands unchanged.
