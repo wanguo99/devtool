@@ -24,7 +24,10 @@ File counts compare regular file contents before and after the action. Identical
 
 ## Docker over SSH
 
-`deploy ps|logs|start|stop|restart|rm [MODULE]` invokes the corresponding Docker CLI command. Omitting the module selects all configured containers, including initializers. Verify names with `--dry-run` before mutating anything. These operations require no BUILD, image transfer, Compose file or ownership label. They do not wait for dependencies or perform recovery.
+Omitting the module selects all configured containers, including initializers. Check `--dry-run` before changing services. No BUILD or image transfer is needed for these commands.
+
+* Ordinary `start` and `stop` use the installed `compose-MODULE.json` on the target. Compose handles dependencies within each module. Modules start in dependency order with `docker compose start --wait --wait-timeout 120` and stop in reverse order with `docker compose stop`. A nonzero exit stops the sequence. The timeout for shutdown is set separately with `-t`.
+* Whole-project `restart` runs that stop sequence followed by start. Named restart, explicit Docker signals, start with Docker attach options, ps, logs and rm use Docker directly by container name without Compose readiness checks.
 
 * `ps` uses exact container name filters. Add `-a` to include inactive containers.
 * `logs` streams the retained log as supplied by Docker. Use `-n 50` for the last 50 lines or `--follow --tail 0` for new lines only. Each container has its own stream. Follow mode runs them concurrently until interrupted. Output has no added prefixes or redaction and may contain secrets.

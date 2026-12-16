@@ -59,6 +59,8 @@ def main(image):
                         container=dict(network_mode="none", container_name=project + "-" + k,
                                        stop_grace_period="1s", volumes=["${DATA}:/data:rw"])) for k in keys})
 
+        config["tasks"]["backend"]["services"]["server"]["check"] = "test -f /observed"
+
         def state(name):
             r = run("inspect", "--format", "{{.Id}} {{.State.StartedAt}} {{.State.Status}}", project + "-" + name)
             r.check_returncode()

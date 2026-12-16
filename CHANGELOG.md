@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.29.0
+
+- Use Compose stop and start --wait for module lifecycle and whole-project restarts.
+
 ## 0.28.0
 
 - Support plain file transfers alongside gzip tar package tasks.

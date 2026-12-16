@@ -96,7 +96,24 @@ class DockerExecutor:
 
     @classmethod
     def containers(cls, plan, action, options):
-        return cls(action, options, [row["container"]["container_name"] for row in plan.services.values()])
+        executor = cls(action, options, [row["container"]["container_name"] for row in plan.services.values()])
+        if action not in ("start", "stop", "restart") or (action == "restart" and not plan.all_services):
+            return executor
+        # Compose has no attach/interactive start or custom stop signal.
+        if (action == "start" and options) or any(arg in ("-s", "--signal") for arg in options):
+            return executor
+        commands = []
+        for module in plan.modules:
+            services = [k for k, row in plan.services.items() if row["module"] == module]
+            file = f"{plan.settings['root']}/compose-{module}.json"
+            commands.append((["docker", "compose", "-f", file], services))
+        executor.commands = []
+        if action in ("stop", "restart"):
+            executor.commands.extend([*prefix, "stop", *options, *keys] for prefix, keys in reversed(commands))
+        if action in ("start", "restart"):
+            executor.commands.extend([*prefix, "start", "--wait", "--wait-timeout", "120", *keys]
+                                     for prefix, keys in commands)
+        return executor
 
     def _commands(self, names):
         action = self.action

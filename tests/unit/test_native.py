@@ -25,6 +25,22 @@ class Native(Workspace):
                             "args=shlex.split(sys.argv[-1])\nkey=args[-1]\n" + body)
         self.ssh.chmod(0o700)
 
+    def test_compose_lifecycle(self):
+        decoded = decode(tomllib.loads(SAMPLE))
+        backend = ["docker", "compose", "-f", "/srv/demo/compose-store.json"]
+        front = ["docker", "compose", "-f", "/srv/demo/compose-front.json"]
+        start = ["start", "--wait", "--wait-timeout", "120"]
+        stop = ["stop", "-t", "5"]
+        expected = [[*front, *stop, "client"], [*backend, *stop, "setup", "server"],
+                    [*backend, *start, "setup", "server"], [*front, *start, "client"]]
+        for task in (None, "all"):
+            executor = DockerExecutor.containers(plan(decoded, "restart", task), "restart", ["-t", "5"])
+            self.assertEqual(executor.commands, expected)
+        with patch("subprocess.Popen") as launch:
+            launch.return_value.wait.side_effect = [0, 0, 1]
+            self.assertEqual(executor.run(self.target.ssh), 1)
+            self.assertEqual(launch.call_count, 3)
+
     def test_native_profiles_and_flags(self):
         with patch("devtool_core.cli.managed.transport", side_effect=AssertionError):
             for cmd in ("logs", "logs -n 0 -f", "logs --follow --tail 15", "logs --since 1m -t --details",
@@ -52,7 +68,7 @@ class Native(Workspace):
                     expected = ["-t"] if request else []
                     self.assertEqual([program, *args], [str(self.ssh), *expected, "--", "guest@example.invalid"])
                     self.assertIsNone(launch.call_args.kwargs["stdin"])
-                    self.assertEqual(shlex.split(command)[-1], "sample-demo")
+                    self.assertEqual(shlex.split(command)[-1], "sample-demo" if flags else "demo")
                     if "--detach-keys" in flags:
                         self.assertEqual(shlex.split(command)[2:-1], ["-a", "-i", "--detach-keys", "ctrl-x,ctrl-y"])
 
@@ -108,7 +124,7 @@ class Native(Workspace):
                              [["docker", "logs", *options, "demo-" + key] for key in ("setup", "server", "client")])
             selected = plan(decode(tomllib.loads(SAMPLE)), "stop", "store")
             self.assertEqual(DockerExecutor.containers(selected, "stop", []).run(self.target.ssh), 0)
-            self.assertEqual(shlex.split(launch.call_args.args[0][-1]), ["docker", "stop", "demo-setup", "demo-server"])
+            self.assertEqual(shlex.split(launch.call_args.args[0][-1]), ["docker", "compose", "-f", "/srv/demo/compose-store.json", "stop", "setup", "server"])
         self.assertFalse(self.target.calls)
 
     def test_original_output(self):
