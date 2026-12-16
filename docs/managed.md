@@ -25,7 +25,8 @@ The transfer summary shows literal and matched data separately from bytes sent a
 * `ps` uses exact container name filters. Add `-a` to include inactive containers.
 * `logs` streams the retained log as supplied by Docker. Use `-n 50` for the last 50 lines or `--follow --tail 0` for new lines only. Each container has its own stream. Follow mode runs them concurrently until interrupted. Output has no added prefixes or redaction and may contain secrets.
 * `start` and `restart` can run completed initializers. Restart can also start stopped containers. Neither applies changed deployment settings.
-* `stop` and `rm` take Docker options. Removal normally requires stopped containers. Force and volume flags have their native destructive effects.
+* `start -ai` requests an SSH terminal when input comes from a terminal. For containers created with interactive TTY support, press Ctrl+P then Ctrl+Q to detach, or specify a sequence with `--detach-keys ctrl-x,ctrl-y`. Piped input and attach-only commands keep the non-PTY transport.
+* `stop` and `rm` take Docker options. The legacy link removal option is unavailable because tasks address containers by name. Removal normally requires stopped containers. Force and volume flags have their native destructive effects.
 
 ## Remote images
 

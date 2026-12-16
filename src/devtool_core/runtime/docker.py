@@ -1,5 +1,6 @@
 """Run Docker container and image commands over SSH with native output."""
 import argparse
+import os
 import re
 import shlex
 import subprocess
@@ -60,12 +61,11 @@ def native_options(cmd, action):
         value("--platform")
     elif action == "rm":
         flag("-f", "--force", help="强制删除运行中的容器")
-        flag("-l", "--link")
         flag("-v", "--volumes", help="同时删除匿名卷")
     elif action == "start":
-        flag("-a", "--attach")
-        flag("-i", "--interactive")
-        value("--detach-keys")
+        flag("-a", "--attach", help="连接容器的标准输出和错误输出")
+        flag("-i", "--interactive", help="连接标准输入，从终端交互时分配远端伪终端")
+        value("--detach-keys", help="指定分离快捷键，例如 ctrl-x,ctrl-y")
     elif action in ("restart", "stop"):
         value("-t", "--timeout")
         value("-s", "--signal")
@@ -120,6 +120,9 @@ class DockerExecutor:
     def run(self, ssh):
         commands = self.commands
         action, options = self.action, self.options
+        # Docker handles detach keys in terminal mode. Keep piped input byte-transparent.
+        if action == "start" and ("-i" in options or "--interactive" in options) and os.isatty(0):
+            ssh = [ssh[0], "-t", *ssh[1:]]
         # Docker logs accepts exactly one container. Follow each stream concurrently.
         follow = action == "logs" and any(x in options for x in ("-f", "--follow"))
         parallel = follow and len(commands) > 1

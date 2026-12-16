@@ -39,6 +39,31 @@ class Native(Workspace):
             for cmd in ("logs --head 5", "logs --tail", "ps -b missing", "clean", "status", "rm typo"):
                 self.cli("deploy", *cmd.split(), "-d", "lab", "--dry-run", code=2)
 
+    def test_start_requests_a_pty_only_for_interactive_terminal_input(self):
+        with patch("devtool_core.cli.managed.transport") as transport, patch("subprocess.Popen") as launch:
+            transport.return_value.__enter__.return_value = self.target
+            launch.return_value.wait.return_value = 0
+            for flags, tty, request in (("-ai --detach-keys ctrl-x,ctrl-y", True, True),
+                                        ("--interactive", True, True), ("-ai", False, False),
+                                        ("-a", True, False), ("", True, False)):
+                with self.subTest(flags=flags, tty=tty), patch("os.isatty", return_value=tty):
+                    self.cli("deploy", "start", "example", *flags.split(), "-d", "lab")
+                    program, *args, command = launch.call_args.args[0]
+                    expected = ["-t"] if request else []
+                    self.assertEqual([program, *args], [str(self.ssh), *expected, "--", "guest@example.invalid"])
+                    self.assertIsNone(launch.call_args.kwargs["stdin"])
+                    self.assertEqual(shlex.split(command)[-1], "sample-demo")
+                    if "--detach-keys" in flags:
+                        self.assertEqual(shlex.split(command)[2:-1], ["-a", "-i", "--detach-keys", "ctrl-x,ctrl-y"])
+
+    def test_link_options_rejected_before_ssh(self):
+        with patch("devtool_core.cli.managed.transport", side_effect=AssertionError):
+            for flag in ("-l", "--link", "-fl"):
+                self.cli("deploy", "rm", "example", flag, "-d", "lab", code=2)
+            self.assertNotIn("--link", self.cli("help", "deploy", "rm"))
+            raw = self.cli("deploy", "ps", "-l", "-d", "lab", "--dry-run")
+            self.assertEqual(json.loads(raw)["commands"][0][:3], ["docker", "ps", "-l"])
+
     def test_image_listing_with_and_without_task(self):
         def preview(*args):
             return json.loads(self.cli("deploy", "images", *args, "-d", "lab", "--dry-run"))["commands"]

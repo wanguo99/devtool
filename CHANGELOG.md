@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.25.1
+
+- Request an SSH terminal for interactive Docker start with terminal input so default and custom detach keys work. Keep pipes and non-interactive commands unchanged.
+- Remove the legacy `rm --link` option. Keep `ps -l` for the latest container.
+
 ## 0.25.0
 
 - Add `deploy images` for native image listing and optional task-based repository selection over SSH.
