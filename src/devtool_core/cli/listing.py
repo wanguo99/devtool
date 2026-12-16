@@ -50,7 +50,7 @@ def deploy_tasks(data):
     rows = []
     for name in module_order(modules):
         module = modules[name]
-        actions = [action for action in ACTIONS["deploy"] if action in DOCKER_ACTIONS or action in module["commands"]]
+        actions = [action for action in ACTIONS["deploy"] if action in DOCKER_ACTIONS or action == "images" or action in module["commands"]]
         if "load" not in settings["commands"]:
             actions = [a for a in actions if a not in ("install", "update")]
         rows.append((name, "服务", " ".join(actions) or "—"))

@@ -1,4 +1,4 @@
-"""Map selected tasks to Docker container names and pass native output through SSH."""
+"""Run Docker container and image commands over SSH with native output."""
 import argparse
 import re
 import shlex
@@ -9,6 +9,7 @@ from ..model import DevtoolError
 from . import external_environment
 
 
+IMAGE_ACTIONS = {"images": "列出设备镜像，可按任务或仓库筛选", "rmi": "按镜像 ID 或引用删除设备镜像"}
 DOCKER_ACTIONS = {
     "start": "启动服务", "restart": "重启服务", "stop": "停止服务", "rm": "移除服务容器",
     "ps": "列出运行中的容器", "logs": "查看容器日志，默认输出全部保留的日志",
@@ -45,6 +46,18 @@ def native_options(cmd, action):
         value("-f", "--filter")
         value("-n", "--last")
         value("--format")
+    elif action == "images":
+        flag("-a", "--all", help="包含中间镜像")
+        flag("-q", "--quiet", help="仅显示镜像 ID")
+        flag("--digests")
+        flag("--no-trunc")
+        flag("--tree")
+        value("-f", "--filter")
+        value("--format")
+    elif action == "rmi":
+        flag("-f", "--force", help="强制删除指定镜像")
+        flag("--no-prune", help="保留无标签的父镜像")
+        value("--platform")
     elif action == "rm":
         flag("-f", "--force", help="强制删除运行中的容器")
         flag("-l", "--link")
@@ -74,19 +87,29 @@ exit "$result"
 
 class DockerExecutor:
     """Keep the offline preview and the remote argv identical."""
-    def __init__(self, plan, action, options):
-        if action not in DOCKER_ACTIONS:
+    def __init__(self, action, options, targets):
+        if action not in DOCKER_ACTIONS and action not in IMAGE_ACTIONS:
             raise DevtoolError("unsupported Docker action")
         self.action = action
         self.options = options
-        self.commands = self._commands(plan)
+        self.commands = self._commands(targets)
 
-    def _commands(self, plan):
-        action, options = self.action, self.options
-        names = [row["container"]["container_name"] for row in plan.services.values()]
+    @classmethod
+    def containers(cls, plan, action, options):
+        return cls(action, options, [row["container"]["container_name"] for row in plan.services.values()])
+
+    def _commands(self, names):
+        action = self.action
+        argv = ["docker", action, *self.options]
+        if any(not name or name.startswith("-") for name in names):
+            raise DevtoolError("invalid Docker target")
+        if action == "images":
+            # A positional argument accepts one repository. Reference filters combine with OR.
+            if len(names) > 1:
+                names = [f"--filter=reference={name}" for name in names]
+            return [[*argv, *names]]
         if not names:
-            raise DevtoolError("no containers selected")
-        argv = ["docker", action, *options]
+            raise DevtoolError("no Docker targets selected")
         if action == "logs":
             return [[*argv, name] for name in names]
         if action == "ps":

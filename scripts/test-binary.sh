@@ -21,6 +21,8 @@ test "$(cat output/demo/target/hello/message)" = debug
 "$binary" deploy ps example -a --dry-run | grep -q 'offline-plan'
 "$binary" deploy update defaults -b demo -d lab --dry-run | grep -q 'output/demo/target'
 "$binary" deploy logs example -f -n 0 --dry-run | grep -q 'sample-demo'
+"$binary" deploy images example -q --dry-run | grep -q '"images", "-q", "demo"'
+"$binary" deploy rmi demo:1 demo:2 --dry-run | grep -q '"rmi", "demo:1", "demo:2"'
 "$binary" distclean
 test ! -e output/demo/build
 test ! -e output/demo/target

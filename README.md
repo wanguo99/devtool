@@ -30,4 +30,4 @@ Run the offline suite from a source checkout. Git and rsync enable the local rep
 
 Copy [templates/configs](templates/configs) into a new workspace for a harmless example. Run `./devtool build --build-profile example` there. See [Linux executable distribution](docs/binary.md) for building, verifying and installing a standalone controller.
 
-Use `deploy ps -a` to inspect containers and `deploy logs example -f -n 50` to follow one module. The six Docker actions map task names to container names over SSH. Preview the actual arguments with `--dry-run`. See the [command contract](docs/configuration.md#deploy) and [transfer and recovery guide](docs/managed.md).
+Use `deploy ps -a` to inspect containers and `deploy logs example -f -n 50` to follow one module. Container actions map tasks to container names over SSH. Use `deploy images` to list remote images and `deploy images example` to filter by task. Use `deploy rmi IMAGE [IMAGE ...]` with explicit Docker references or IDs. Preview the actual arguments with `--dry-run`. See the [command contract](docs/configuration.md#deploy) and [transfer and recovery guide](docs/managed.md).

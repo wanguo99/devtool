@@ -4,8 +4,8 @@ import json
 from ..config.device import decode
 from ..config.loader import load
 from ..delivery.managed_target import OwnershipConflict, instance_commands, operate, transport
-from ..planning.device import plan
-from ..runtime.docker import DOCKER_ACTIONS, DockerExecutor
+from ..planning.device import module_order, plan
+from ..runtime.docker import DOCKER_ACTIONS, IMAGE_ACTIONS, DockerExecutor
 from ..model import DevtoolError
 
 
@@ -63,12 +63,36 @@ def conflict_hint(run, conflict, config, entries, decoded, output):
     return "\n".join(lines)
 
 
+def run_images(args, config, decoded):
+    device, settings, modules = decoded[:3]
+    if args.action == "rmi":
+        targets = args.images
+    elif args.task in modules:
+        if "files" in modules[args.task]:
+            raise DevtoolError(f"{args.task}: file tasks have no images")
+        selected = module_order(modules) if args.task == "all" else [args.task]
+        prefix = settings.get("image_prefix", "")
+        targets = list(dict.fromkeys(prefix + row["image"] for name in selected
+                                     for row in modules[name]["services"].values()))
+    else:
+        targets = [] if args.task is None else [args.task]
+    docker = DockerExecutor(args.action, args.native_args, targets)
+    if args.dry_run:
+        print(json.dumps(dict(mode="offline-plan", action=args.action, config=config.name,
+                              commands=docker.commands, target_checked=False)))
+        return 0
+    with transport(device) as run:
+        return docker.run(run.ssh)
+
+
 def run_deploy(args, config, output, entries):
     decoded = decode(config.data)
+    if args.action in IMAGE_ACTIONS:
+        return run_images(args, config, decoded)
     deployment = plan(decoded, args.action, args.task)
     image_root = directory(output, "image") if output and deployment.services else None
     target_root = directory(output, "target") if deployment.file_tasks else None
-    docker = DockerExecutor(deployment, args.action, args.native_args) if args.action in DOCKER_ACTIONS else None
+    docker = DockerExecutor.containers(deployment, args.action, args.native_args) if args.action in DOCKER_ACTIONS else None
     if args.dry_run:
         services = deployment.services
         extra = {"commands": docker.commands} if docker else {}

@@ -27,7 +27,7 @@ A temporary build leaves the next deployment's default unchanged. To deploy its 
 | `list build [-b NAME]` | BUILD | Default dependency order, then explicit tasks, available cleanup commands and named groups. |
 | `list deploy [-d NAME]` | DEPLOY | Service modules and configured actions, followed by file tasks supporting update. |
 
-Listing works offline without checkouts, build outputs or a running target. It reports configured capabilities only. Service installation and update require a load command. All six Docker actions include every selected container, including one-shot services.
+Listing works offline without checkouts, build outputs or a running target. It reports configured capabilities only. Service installation and update require a load command. Container actions include all selected containers, including one-shot services. Image listing supports service tasks. Image removal takes explicit Docker references, so it is not a task action.
 
 ## Source
 
@@ -89,7 +89,9 @@ Define the shared `load`, `install` and `update` commands in [deployment.command
 
 The example uses immutable, content-specific tags. Replace its load command with `docker image load -i "$TAR"` when reusing mutable tags. Keep each operation scoped to `"$SERVICE"`. The engine stops on failure and does not attempt a rollback.
 
-The [Docker actions](managed.md#docker-over-ssh) use each service's `container.container_name` directly. They have no configurable shell commands. Their previews include a `commands` array of Docker argument lists.
+The [container actions](managed.md#docker-over-ssh) use each service's `container.container_name` directly. They have no configurable shell commands. Their previews include a `commands` array of Docker argument lists.
+
+For [image listing](managed.md#remote-images), `deployment.image_prefix` optionally prepends a literal prefix to each service image key. For example, `image_prefix = "team/"` maps `demo` to `team/demo`. Omit it to use the key directly. It affects only task-based listing. Install and update still read actual tags from the tar archives.
 
 Builder commands receive `BUILD_USER` and `BUILD_HOST` from the controller. Project scripts may use them for artifact metadata.
 

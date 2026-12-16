@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.25.0
+
+- Add `deploy images` for native image listing and optional task-based repository selection over SSH.
+- Add `deploy rmi` with explicit image arguments, native options and offline preview.
+
 ## 0.24.0
 
 - Keep install and update as project commands. Replace deploy status and clean with ps and rm. Map task names to Docker containers for ps, logs, start, stop, restart and rm over SSH.

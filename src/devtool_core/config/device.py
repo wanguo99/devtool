@@ -77,7 +77,7 @@ def decode(data):
     device = mapping(data.get("device"), "device")
     connection(device)
     config = fields(data.get("deployment"), {"runtime_profile", "project", "root", "public", "data_root",
-                                             "networks", "volumes", "files", "commands"}, "deployment")
+                                             "networks", "volumes", "files", "commands", "image_prefix"}, "deployment")
     name(config.get("runtime_profile"), "runtime_profile")
     for key in ("networks", "volumes", "public", "files", "commands"):
         mapping(config.get(key, {}), key)
@@ -97,6 +97,9 @@ def decode(data):
             raise DevtoolError("deployment roots must be separate")
     if not re.fullmatch("[a-z0-9][a-z0-9_-]*", text(settings.get("project"), "deployment.project")):
         raise DevtoolError("invalid deployment.project")
+    if "image_prefix" in settings and not re.fullmatch(
+            r"[a-z0-9][a-z0-9._:/-]*", text(settings["image_prefix"], "deployment.image_prefix")):
+        raise DevtoolError("invalid deployment.image_prefix")
     commands = fields(config.get("commands", {}), ACTIONS | {"load"}, "deployment.commands")
     for action, body in commands.items():
         text(body, action)

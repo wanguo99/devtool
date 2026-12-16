@@ -59,7 +59,7 @@ def main(image):
             deployment = plan(decode(config), action, module)
             if action in DOCKER_ACTIONS:
                 options = ["-t", "1"] if action in {"stop", "restart"} else []
-                assert DockerExecutor(deployment, action, options).run(run.ssh) == 0
+                assert DockerExecutor.containers(deployment, action, options).run(run.ssh) == 0
             else:
                 assert operate(run, deployment, action, root, root / "target") == 0
 

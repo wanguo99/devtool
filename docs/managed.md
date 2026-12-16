@@ -27,6 +27,14 @@ The transfer summary shows literal and matched data separately from bytes sent a
 * `start` and `restart` can run completed initializers. Restart can also start stopped containers. Neither applies changed deployment settings.
 * `stop` and `rm` take Docker options. Removal normally requires stopped containers. Force and volume flags have their native destructive effects.
 
+## Remote images
+
+Use `deploy images` for the remote Docker image list. Add `-a` for intermediate images or `--digests` for digests. No build selection or running container is required. Docker lists images loaded into its store, excluding tar files on disk.
+
+* `deploy images example` resolves the task's distinct image keys and optional [repository prefix](configuration.md#deploy). Multiple repositories use repeated reference filters. Use `images all` to select the configured service tasks.
+* `deploy images team/demo:release` forwards a repository or tagged reference when it does not match a task. Raw filters and output formats are also supported.
+* `deploy rmi IMAGE [IMAGE ...]` takes literal references or IDs, never a task expansion. Docker treats an untagged repository name as its latest tag. Check the target with `--dry-run`. Force removal requires explicitly passing `-f`. The command does not stop containers or delete tar archives.
+
 ## Manual deployment
 
 A manually built single-tag `docker image save` archive named `KEY.tar` can be used in the selected image directory. Use a fresh tag for changed content if the load command skips existing tags. The target can load it with `docker image load -i KEY.tar`. For a module already deployed, run `docker compose -f compose-MODULE.json up -d --no-deps SERVICE` from the project directory after checking the referenced image and inputs.

@@ -39,15 +39,50 @@ class Native(Workspace):
             for cmd in ("logs --head 5", "logs --tail", "ps -b missing", "clean", "status", "rm typo"):
                 self.cli("deploy", *cmd.split(), "-d", "lab", "--dry-run", code=2)
 
+    def test_image_listing_with_and_without_task(self):
+        def preview(*args):
+            return json.loads(self.cli("deploy", "images", *args, "-d", "lab", "--dry-run"))["commands"]
+        with patch("devtool_core.cli.managed.transport", side_effect=AssertionError):
+            self.assertEqual(preview(), [["docker", "images"]])
+            self.assertEqual(preview("example", "-aq"), [["docker", "images", "-a", "-q", "demo"]])
+            self.assertEqual(preview("other:1", "--digests", "--no-trunc"),
+                             [["docker", "images", "--digests", "--no-trunc", "other:1"]])
+            options = ["--tree", "--filter", "dangling=true", "--format", "{{.Repository}} {{.ID}}"]
+            self.assertEqual(preview(*options), [["docker", "images", *options]])
+            folder = self.root / "configs/deploy"
+            (folder / "lab.toml").write_text('include = "deploy-baseline.toml"\n' + SAMPLE.replace(
+                "[deployment]", '[deployment]\nimage_prefix = "local/sample-"'))
+            (folder / "deploy-baseline.toml").write_text("")
+            self.assertEqual(preview("front"), [["docker", "images", "local/sample-shared"]])
+            self.assertEqual(preview("all"), [["docker", "images", "--filter=reference=local/sample-shared",
+                                               "--filter=reference=local/sample-backend"]])
+
+    def test_rmi_requires_explicit_native_targets(self):
+        with patch("devtool_core.cli.managed.transport", side_effect=AssertionError):
+            for command in ("rmi", "rmi -f", "rmi -- --force", "images defaults", "images -b demo"):
+                self.cli("deploy", *command.split(), "-d", "lab", "--dry-run", code=2)
+            refs = ["0123456789ab", "localhost:5000/team/demo:build1", "example"]
+            options = ["--no-prune", "--platform", "linux/arm64", "-f"]
+            raw = self.cli("deploy", "rmi", *options, *refs, "-d", "lab", "--dry-run")
+            self.assertEqual(json.loads(raw)["commands"], [["docker", "rmi", *options, *refs]])
+
+    def test_image_ssh_quoting_and_exit_status(self):
+        with patch("devtool_core.cli.managed.transport") as ssh, patch("subprocess.Popen") as launch:
+            ssh.return_value.__enter__.return_value = self.target
+            launch.return_value.wait.return_value = 17
+            for action, args in (("images", ["--format", "{{.Tag}} ; echo $HOME"]), ("rmi", ["demo:1", "demo:2"])):
+                self.cli("deploy", action, "-d", "lab", *args, code=17)
+                self.assertEqual(shlex.split(launch.call_args.args[0][-1]), ["docker", action, *args])
+
     def test_ssh_quoting_and_group_mapping(self):
         with patch("subprocess.Popen") as launch:
             launch.return_value.wait.return_value = 0
             options = ["--since", "x ; $HOME ' and spaces"]
-            self.assertEqual(DockerExecutor(self.deployment, "logs", options).run(self.target.ssh), 0)
+            self.assertEqual(DockerExecutor.containers(self.deployment, "logs", options).run(self.target.ssh), 0)
             self.assertEqual([shlex.split(c.args[0][-1]) for c in launch.call_args_list],
                              [["docker", "logs", *options, "demo-" + key] for key in ("setup", "server", "client")])
             selected = plan(decode(tomllib.loads(SAMPLE)), "stop", "store")
-            self.assertEqual(DockerExecutor(selected, "stop", []).run(self.target.ssh), 0)
+            self.assertEqual(DockerExecutor.containers(selected, "stop", []).run(self.target.ssh), 0)
             self.assertEqual(shlex.split(launch.call_args.args[0][-1]), ["docker", "stop", "demo-setup", "demo-server"])
         self.assertFalse(self.target.calls)
 
@@ -61,7 +96,7 @@ os.write(2, b'host.invalid\\n')
             def capture(*args, **kwargs):
                 return launch(*args, stdout=out, stderr=err, **kwargs)
             with patch("subprocess.Popen", side_effect=capture):
-                self.assertEqual(DockerExecutor(self.deployment, "logs", []).run(self.target.ssh), 0)
+                self.assertEqual(DockerExecutor.containers(self.deployment, "logs", []).run(self.target.ssh), 0)
         self.assertEqual((self.root / "out").read_bytes(), b"".join(
             f"demo-{key}".encode() + b" private-phrase\xffhidden-content\n"
             for key in ("setup", "server", "client")))
@@ -80,7 +115,7 @@ os.write(2, b'host.invalid\\n')
         with patch("subprocess.Popen", side_effect=capture), patch("devtool_core.runtime.docker.time") as clock:
             clock.sleep.side_effect = KeyboardInterrupt
             with self.assertRaises(KeyboardInterrupt):
-                DockerExecutor(self.deployment, "logs", ["-f", "-n", "0"]).run(self.target.ssh)
+                DockerExecutor.containers(self.deployment, "logs", ["-f", "-n", "0"]).run(self.target.ssh)
         self.assertEqual(len(children), 3)
         self.assertTrue(all(child.returncode is not None for child in children))
 
@@ -89,4 +124,4 @@ os.write(2, b'host.invalid\\n')
 if key == 'demo-server': raise SystemExit(17)
 time.sleep(5)
 """)
-        self.assertEqual(DockerExecutor(self.deployment, "logs", ["--follow"]).run(self.target.ssh), 17)
+        self.assertEqual(DockerExecutor.containers(self.deployment, "logs", ["--follow"]).run(self.target.ssh), 17)

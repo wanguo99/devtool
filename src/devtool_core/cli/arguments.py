@@ -1,7 +1,7 @@
 """Public command grammar."""
 import argparse
 from .. import __version__
-from ..runtime.docker import DOCKER_ACTIONS, native_options
+from ..runtime.docker import DOCKER_ACTIONS, IMAGE_ACTIONS, native_options
 
 ACTIONS = {
     "config": {"set": "保存配置选择", "show": "显示当前选择", "clear": "清除配置选择"},
@@ -12,7 +12,7 @@ ACTIONS = {
     "distclean": {},
     "deploy": {
         "install": "安装服务", "update": "更新服务或补齐配置文件",
-        **DOCKER_ACTIONS,
+        **DOCKER_ACTIONS, **IMAGE_ACTIONS,
     },
 }
 
@@ -84,7 +84,7 @@ def parse(argv):
                 parent.add_argument("--jobs", type=int, help="临时指定并行作业数")
             continue
         if group == "deploy":
-            parent.epilog = "install/update 传输并部署产物。其余命令将任务映射为容器名，通过 SSH 调用 Docker。"
+            parent.epilog = "install/update 传输并部署产物。其余命令通过 SSH 调用 Docker 操作容器或镜像。"
         commands = parent.add_subparsers(dest="action")
         for action, description in actions.items():
             cmd = commands.add_parser(action, help=description, description=description)
@@ -95,7 +95,12 @@ def parse(argv):
                     add_profile(cmd, "build", action)
                     add_profile(cmd, "deploy", action)
                 continue
-            cmd.add_argument("task", nargs=None if action == "remove" else "?", help=f"任务名，见 devtool list {group}")
+            if action == "rmi":
+                cmd.add_argument("images", nargs="+", metavar="IMAGE", help="镜像 ID 或镜像引用，原样传递，不展开任务名")
+            elif action == "images":
+                cmd.add_argument("task", nargs="?", metavar="TASK|REPOSITORY[:TAG]", help="省略时查看设备上所有仓库")
+            else:
+                cmd.add_argument("task", nargs=None if action == "remove" else "?", help=f"任务名，见 devtool list {group}")
             if group == "source" or action in ("install", "update"):
                 add_profile(cmd, "build")
             if group == "deploy":
