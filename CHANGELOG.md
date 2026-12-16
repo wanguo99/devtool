@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.28.0
+
+- Support plain file transfers alongside gzip tar package tasks.
+
 ## 0.27.0
 
 - Report managed deployment scope, archive progress, image load outcomes and service state changes with timings.

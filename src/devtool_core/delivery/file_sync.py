@@ -193,7 +193,14 @@ def sync_files(run, plan, image_root, action, invoke):
         if action != "clean":
             for src, dst in row["files"]:
                 path = physical(image_root / src)
-                digest = inventory(path, row["provides"], entries)
+                if row["format"] == "plain":
+                    if not path.is_file():
+                        raise DevtoolError(f"missing file {path}")
+                    with path.open("rb") as stream:
+                        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+                    entries[dst] = "f"
+                else:
+                    digest = inventory(path, row["provides"], entries)
                 transfers.append((path, f"{control}/{dst}", digest))
             for name in row["links"].values():
                 if entries.get(name) != "f":
@@ -208,7 +215,7 @@ def sync_files(run, plan, image_root, action, invoke):
             before = check_paths(run, root, entries, snapshot=True)
         links(run, root, row, "check")
         for path, dest, digest in transfers:
-            cmd = ["rsync", "--checksum", "--protect-args", "-e", shlex.join(run.ssh[:-2]),
+            cmd = ["rsync", "--checksum", "--chmod=F600", "--protect-args", "-e", shlex.join(run.ssh[:-2]),
                    "--", str(path), f"{run.ssh[-1]}:{dest}"]
             result = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True,
                                     env=external_environment())
@@ -234,6 +241,8 @@ def sync_files(run, plan, image_root, action, invoke):
                 kept += 1
             else:
                 replaced += 1
+        if missing and row["format"] == "plain":
+            raise DevtoolError(f"{task}: {missing} files missing after {action}")
         changes = links(run, root, row, action)
         summary = f"文件新增 {added}，保留 {kept}，覆盖 {replaced}"
         if missing:

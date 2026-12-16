@@ -145,6 +145,25 @@ class FileOperations(unittest.TestCase):
         self.assertEqual((self.dest / "active/site").read_text(), "base")
         self.update("defaults", "clean")
 
+    def test_plain_files(self):
+        row = self.data["tasks"]["extras"]
+        row.update(format="plain", files=[{"from": "templates/nested/site.conf", "to": "public/color"}],
+                   install='test -f "$DATA_ROOT/public/color" || install -Dm600 public/color "$DATA_ROOT/public/color"',
+                   update='install -Dm600 public/color "$DATA_ROOT/public/color"')
+        self.update("extras", "install")
+        path = self.dest / "public/color"
+        self.assertEqual(path.read_text(), "base")
+        path.write_text("edited")
+        self.update("extras", "install")
+        self.assertEqual(path.read_text(), "edited")
+        self.update("extras")
+        self.assertEqual(path.read_text(), "base")
+        self.update("extras", "clean")
+        self.assertFalse(path.exists())
+        row["files"][0]["to"] = "outside/color"
+        with self.assertRaisesRegex(DevtoolError, "outside provides"):
+            decode(self.data)
+
     def test_lifecycle(self):
         first = self.update("defaults", "install")
         self.assertIn("文件新增 1，保留 0，覆盖 0", first)

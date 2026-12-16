@@ -62,7 +62,7 @@ def claim(value, label, destinations):
 
 
 def file_task(row, module, public, packages, destinations):
-    fields(row, {"files", "provides", "links", "default_actions"} | ACTIONS, module)
+    fields(row, {"format", "files", "provides", "links", "default_actions"} | ACTIONS, module)
     commands = {k: text(row.get(k), module + "." + k) for k in ACTIONS}
     defaults = strings(row.get("default_actions", ["install"]), module)
     if set(defaults) - ACTIONS or module == "all":
@@ -74,11 +74,16 @@ def file_task(row, module, public, packages, destinations):
         provides.append(claim(item[:-1], module, destinations) + "/")
     if not provides or not isinstance(row["files"], list) or not row["files"]:
         raise DevtoolError(f"{module}: missing files or provides")
+    fmt = row.get("format", "tar.gz")
+    if fmt not in ("tar.gz", "plain"):
+        raise DevtoolError(f"{module}: invalid file format")
     files = []
     for pair in row["files"]:
         fields(pair, {"from", "to"}, module)
         src, dst = (expand(pair.get(k), public, module) for k in ("from", "to"))
         files.append((relative(src, module), claim(dst, module, packages)))
+        if fmt == "plain" and not dst.startswith(tuple(provides)):
+            raise DevtoolError(f"{module}: file outside provides")
     links = {}
     if not isinstance(row.get("links", []), list):
         raise DevtoolError(f"{module}: expected links array")
@@ -88,7 +93,7 @@ def file_task(row, module, public, packages, destinations):
         if not src.startswith(tuple(provides)):
             raise DevtoolError(f"{module}: link source outside provides")
         links[claim(dst, module, destinations)] = src
-    return dict(files=files, provides=provides, links=links, commands=commands, default_actions=defaults)
+    return dict(format=fmt, files=files, provides=provides, links=links, commands=commands, default_actions=defaults)
 
 
 def decode(data):
