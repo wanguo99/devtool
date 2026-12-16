@@ -6,4 +6,4 @@ dependencies = ["example"]
 [tasks.example]
 source_dir = "."
 
-build = 'echo "Ready for $BUILD_PROFILE builds"'
+build = 'echo "Ready to build"'

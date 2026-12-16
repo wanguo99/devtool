@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.30.0
+
+Build commands now own build options. Removed --debug, --release and implicit BUILD_PROFILE.
+
 ## 0.29.0
 
 - Use Compose stop and start --wait for module lifecycle and whole-project restarts.

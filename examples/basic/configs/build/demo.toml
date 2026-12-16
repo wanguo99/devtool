@@ -1,5 +1,8 @@
 include = "build-baseline.toml"
 
+[env]
+BUILD_PROFILE = "release"
+
 [tasks.all]
 dependencies = ["hello"]
 

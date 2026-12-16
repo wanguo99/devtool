@@ -88,7 +88,7 @@ def decode_tasks(data):
     env = table(data.get("env", {}), "env")
     for name, value in env.items():
         if not NAME.fullmatch(name) or name.startswith("DEVTOOL_") or name in {
-                "SOURCE_DIR", "BUILD_DIR", "BUILD_PROFILE"}:
+                "SOURCE_DIR", "BUILD_DIR"}:
             raise DevtoolError(f"invalid or reserved variable {name}")
         text(value, "env." + name)
         if name == "BUILD_JOBS" and not re.fullmatch(r"[1-9][0-9]*", value):

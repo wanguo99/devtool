@@ -77,10 +77,6 @@ def parse(argv):
             parent.add_argument("task", nargs="?", help="任务名，省略时使用默认任务，见 devtool list build")
             add_profile(parent, "build")
             if group == "build":
-                modes = parent.add_mutually_exclusive_group()
-                for mode, label in (("debug", "调试模式"), ("release", "发布模式（默认）")):
-                    modes.add_argument("--" + mode, dest="build_mode", action="store_const", const=mode,
-                                       help=label)
                 parent.add_argument("--jobs", type=int, help="临时指定并行作业数")
             continue
         if group == "deploy":

@@ -9,6 +9,8 @@ class Tasks(Workspace):
     def setUp(self):
         super().setUp()
         self.build.write_text("""include = "build-baseline.toml"
+[env]
+BUILD_PROFILE = "release"
 [tasks.all]
 dependencies = ["first", "second", "image"]
 [tasks.base]
@@ -36,7 +38,9 @@ build = 'echo image >> log'
         self.cli("config", "set", "--build-profile", "demo")
 
     def test_sequence(self):
-        output = self.cli("build", "--debug", "--jobs", "3")
+        for flag in ("--debug", "--release"):
+            self.cli("build", flag, code=2)
+        output = self.cli("build", "--jobs", "3")
         self.assertEqual(output.splitlines(), [
             f"======== build-{name} ========" for name in ("base", "first", "second", "image")
         ])
@@ -44,7 +48,7 @@ build = 'echo image >> log'
         self.assertEqual(self.cli("clean", "first").strip(), "======== clean-first ========")
         self.cli("clean")
         self.assertEqual((self.root / "log").read_text().splitlines(),
-                         ["debug 3", "first", "first", "image", "image", "clean-first", "clean-first", "clean-base"])
+                         ["release 3", "first", "first", "image", "image", "clean-first", "clean-first", "clean-base"])
 
     def test_local_task_sees_invocation_directory(self):
         self.build.write_text(self.build.read_text().replace('echo image', 'echo "$DEVTOOL_CWD"'))

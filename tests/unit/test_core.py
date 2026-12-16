@@ -30,7 +30,7 @@ build = "touch later"
         self.assertTrue((self.project / "build/hello/message").exists())
 
     def test_fixed_variables_cannot_be_overridden(self):
-        for key in ("BUILD_DIR", "SOURCE_DIR", "BUILD_PROFILE", "DEVTOOL_HOST_BUILD_DIR", "DEVTOOL_CONFIG"):
+        for key in ("BUILD_DIR", "SOURCE_DIR", "DEVTOOL_HOST_BUILD_DIR", "DEVTOOL_CONFIG"):
             self.build.with_name("build-baseline.toml").write_text(f'[env]\nROOT="."\n{key}="x"')
             self.cli("config", "set", "--build-profile", "demo", code=2)
         self.assertFalse(self.output.exists())

@@ -16,7 +16,8 @@ cp -R "$root/examples/basic/configs" .
 "$binary" list deploy | grep -q "^defaults .*install update clean$"
 "$binary" build
 test "$(cat output/demo/target/hello/message)" = release
-"$binary" build hello --debug
+sed -i 's/BUILD_PROFILE = "release"/BUILD_PROFILE = "debug"/' configs/build/demo.toml
+"$binary" build hello
 test "$(cat output/demo/target/hello/message)" = debug
 "$binary" deploy ps example -a --dry-run | grep -q 'offline-plan'
 "$binary" deploy update defaults -b demo -d lab --dry-run | grep -q "output/demo/image"
