@@ -13,13 +13,13 @@ cp -R "$root/examples/basic/configs" .
 "$binary" config set --build-profile demo --deploy-profile lab
 "$binary" help deploy update | grep -q -- "--dry-run"
 "$binary" list build | grep -q "^hello "
-"$binary" list deploy | grep -q "^defaults .*update$"
+"$binary" list deploy | grep -q "^defaults .*install update clean$"
 "$binary" build
 test "$(cat output/demo/target/hello/message)" = release
 "$binary" build hello --debug
 test "$(cat output/demo/target/hello/message)" = debug
 "$binary" deploy ps example -a --dry-run | grep -q 'offline-plan'
-"$binary" deploy update defaults -b demo -d lab --dry-run | grep -q 'output/demo/target'
+"$binary" deploy update defaults -b demo -d lab --dry-run | grep -q "output/demo/image"
 "$binary" deploy logs example -f -n 0 --dry-run | grep -q 'sample-demo'
 "$binary" deploy images example -q --dry-run | grep -q '"images", "-q", "demo"'
 "$binary" deploy rmi demo:1 demo:2 --dry-run | grep -q '"rmi", "demo:1", "demo:2"'
