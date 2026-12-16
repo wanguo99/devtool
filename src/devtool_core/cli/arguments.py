@@ -1,6 +1,7 @@
 """Public command grammar."""
 import argparse
 from .. import __version__
+from ..runtime.docker import DOCKER_ACTIONS, native_options
 
 ACTIONS = {
     "config": {"set": "保存配置选择", "show": "显示当前选择", "clear": "清除配置选择"},
@@ -10,9 +11,8 @@ ACTIONS = {
     "clean": {},
     "distclean": {},
     "deploy": {
-        "install": "安装服务", "update": "更新服务或补齐配置文件", "start": "启动服务",
-        "restart": "重启正在运行的服务", "stop": "停止服务", "clean": "清理已停止的服务",
-        "status": "查看服务状态", "logs": "查看服务日志",
+        "install": "安装服务", "update": "更新服务或补齐配置文件",
+        **DOCKER_ACTIONS,
     },
 }
 
@@ -83,6 +83,8 @@ def parse(argv):
                                        help=label)
                 parent.add_argument("--jobs", type=int, help="临时指定并行作业数")
             continue
+        if group == "deploy":
+            parent.epilog = "install/update 传输并部署产物。其余命令将任务映射为容器名，通过 SSH 调用 Docker。"
         commands = parent.add_subparsers(dest="action")
         for action, description in actions.items():
             cmd = commands.add_parser(action, help=description, description=description)
@@ -98,6 +100,8 @@ def parse(argv):
                 add_profile(cmd, "build")
             if group == "deploy":
                 add_profile(cmd, "deploy")
+                cmd.set_defaults(native_args=[])
+                native_options(cmd, action)
                 cmd.add_argument("--dry-run", action="store_true", help="离线预览操作范围，不连接设备")
     args = parser.parse_args(argv)
     if args.group == "help":

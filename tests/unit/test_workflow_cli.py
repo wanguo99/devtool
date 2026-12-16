@@ -32,7 +32,7 @@ class Workflow(Workspace):
         self.cli("build", code=2)
         lab = self.root / "configs/deploy/lab.toml"
         lab.write_text(lab.read_text().replace("[tasks.all]", "[tasks.all.deploy]"))
-        self.cli("deploy", "status", "--deploy-profile", "lab", "--dry-run", code=2)
+        self.cli("deploy", "ps", "--deploy-profile", "lab", "--dry-run", code=2)
 
     def test_deploy_image_selection(self):
         self.cli("config", "set", "--build-profile", "demo")
@@ -54,7 +54,7 @@ class Workflow(Workspace):
         self.assertFalse(summary["image_checked"])
         self.cli("config", "clear", "--build-profile")
         self.cli("deploy", "install", "--dry-run", code=2)
-        self.cli("deploy", "status", "--dry-run")
+        self.cli("deploy", "ps", "--dry-run")
         self.cli("deploy", "logs", "--dry-run")
         transport.assert_not_called()
 
@@ -97,7 +97,7 @@ class Workflow(Workspace):
 
     def test_wrong_or_duplicate_profile_fails_before_execution(self):
         for command in ("build -d lab", "source download -d lab", "clean -d lab", "distclean -d lab",
-                        "deploy restart -b demo", "deploy status -b demo", "deploy clean -b demo",
+                        "deploy restart -b demo", "deploy ps -b demo", "deploy rm -b demo",
                         "build -b demo -b demo", "deploy update -d lab --deploy-profile lab",
                         "config clear -d -d", "config set -b lab", "list -b missing", "list -d demo"):
             with self.subTest(command=command):

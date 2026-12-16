@@ -5,6 +5,7 @@ from ..config.device import decode
 from ..config.loader import load
 from ..delivery.managed_target import OwnershipConflict, instance_commands, operate, transport
 from ..planning.device import plan
+from ..runtime.docker import DOCKER_ACTIONS, DockerExecutor
 from ..model import DevtoolError
 
 
@@ -30,13 +31,13 @@ def matching_configs(config, entries, project, actual):
             if (settings["project"] != project or target["host"] != device["host"]
                     or target.get("port", 22) != device.get("port", 22)):
                 continue
-            services = plan(decoded, "status").services
+            services = plan(decoded, "ps").services
         except (OSError, DevtoolError):
             continue
         expected = {row["container"]["container_name"]: (settings["root"], key, [row["command"]])
                     for key, row in services.items()}
         if actual == expected:
-            yield name, supports(decoded, "stop", "clean")
+            yield name
 
 
 def conflict_hint(run, conflict, config, entries, decoded, output):
@@ -46,17 +47,17 @@ def conflict_hint(run, conflict, config, entries, decoded, output):
         matches = list(matching_configs(config, entries, conflict.project, actual)) if actual else []
     except (OSError, ValueError, TypeError):
         matches = []
-    if len(matches) != 1 or matches[0][0] == config.name:
+    if len(matches) != 1 or matches[0] == config.name:
         lines.append("无法唯一匹配现场配置，请核对部署场景和容器归属后再操作。")
         return "\n".join(lines)
-    current, can_clean = matches[0]
-    lines.extend([f"现场匹配    {current}", f"核对现场    ./devtool deploy status --deploy-profile {current}"])
-    if can_clean and "load" in decoded[1]["commands"] and supports(decoded, "install"):
+    current = matches[0]
+    lines.extend([f"现场匹配    {current}", f"核对现场    ./devtool deploy ps -a --deploy-profile {current}"])
+    if "load" in decoded[1]["commands"] and supports(decoded, "install"):
         build = f" --build-profile {output.name}" if output else ""
         lines.extend([
             "确认允许停服并已准备好新场景的构建产物后，可执行以下命令切换整套服务",
             f"./devtool deploy stop --deploy-profile {current} &&",
-            f"./devtool deploy clean --deploy-profile {current} &&",
+            f"./devtool deploy rm --deploy-profile {current} &&",
             f"./devtool deploy install --deploy-profile {config.name}{build}",
         ])
     return "\n".join(lines)
@@ -67,22 +68,25 @@ def run_deploy(args, config, output, entries):
     deployment = plan(decoded, args.action, args.task)
     image_root = directory(output, "image") if output and deployment.services else None
     target_root = directory(output, "target") if deployment.file_tasks else None
+    docker = DockerExecutor(deployment, args.action, args.native_args) if args.action in DOCKER_ACTIONS else None
     if args.dry_run:
         services = deployment.services
+        extra = {"commands": docker.commands} if docker else {}
         print(json.dumps(dict(mode="offline-plan", action=args.action, project=deployment.document["name"],
                               config=config.name, image_root=str(image_root.relative_to(config.root)) if image_root else None,
                               target_root=str(target_root.relative_to(config.root)) if target_root else None,
                               file_tasks=list(deployment.file_tasks), requires_files=deployment.requires_files,
                               modules=deployment.modules, services=list(services),
                               images=list(dict.fromkeys(row["image"] for row in services.values())),
-                              image_checked=False, target_checked=False)))
+                              image_checked=False, target_checked=False, **extra)))
         return 0
-    if args.action not in {"status", "logs"}:
+    if output:
         print(f"======== deploy-{args.action} ========", flush=True)
-        if output:
-            print(f"构建配置    {output.name}", flush=True)
+        print(f"构建配置    {output.name}", flush=True)
         print(f"部署配置    {config.name}", flush=True)
     with transport(deployment.device) as run:
+        if docker:
+            return docker.run(run.ssh)
         try:
             return operate(run, deployment, args.action, image_root, target_root)
         except OwnershipConflict as conflict:

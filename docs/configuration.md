@@ -27,7 +27,7 @@ A temporary build leaves the next deployment's default unchanged. To deploy its 
 | `list build [-b NAME]` | BUILD | Default dependency order, then explicit tasks, available cleanup commands and named groups. |
 | `list deploy [-d NAME]` | DEPLOY | Service modules and configured actions, followed by file tasks supporting update. |
 
-Listing works offline without checkouts, build outputs or a running target. It reports configured capabilities only. Service installation and update require a load command. Start and restart skip modules made entirely of one-shot services.
+Listing works offline without checkouts, build outputs or a running target. It reports configured capabilities only. Service installation and update require a load command. All six Docker actions include every selected container, including one-shot services.
 
 ## Source
 
@@ -70,7 +70,7 @@ Try the [synthetic entry](../examples/basic/configs/deploy/lab.toml) from the so
 
 ```sh
 ./devtool --project examples/basic config set -d lab
-./devtool --project examples/basic deploy status example --dry-run
+./devtool --project examples/basic deploy ps example -a --dry-run
 ./devtool --project examples/basic config clear -d
 ```
 
@@ -78,7 +78,7 @@ The deployment entry declares a device, a deployment and a set of modules. The d
 
 Use `--dry-run` to see the selected modules, services and image keys without opening a connection. Install and update previews report `file_tasks` and `requires_files`. They check that the selected BUILD has an image directory for service transfers and a target directory for file transfers. They do not inspect local file contents or remote availability.
 
-Define shared commands in [deployment.commands](../examples/basic/configs/deploy/deploy-baseline.toml). An action string on `[tasks.NAME]` overrides its shared command. Commands are trusted remote shell programs. The engine runs each with `/bin/sh -ec` in `deployment.root`. Only select configurations you trust. The service-level `command` runs inside the container.
+Define the shared `load`, `install` and `update` commands in [deployment.commands](../examples/basic/configs/deploy/deploy-baseline.toml). An `install` or `update` string on `[tasks.NAME]` overrides its shared command. Commands are trusted remote shell programs. The engine runs each with `/bin/sh -ec` in `deployment.root`. Only select configurations you trust. The service-level `command` runs inside the container.
 
 | Shell input | Meaning |
 | --- | --- |
@@ -88,6 +88,8 @@ Define shared commands in [deployment.commands](../examples/basic/configs/deploy
 | `STATE`, `ONESHOT` | Pre-operation Docker state or missing, and 1 for initialization tasks or 0 otherwise |
 
 The example uses immutable, content-specific tags. Replace its load command with `docker image load -i "$TAR"` when reusing mutable tags. Keep each operation scoped to `"$SERVICE"`. The engine stops on failure and does not attempt a rollback.
+
+The [Docker actions](managed.md#docker-over-ssh) use each service's `container.container_name` directly. They have no configurable shell commands. Their previews include a `commands` array of Docker argument lists.
 
 Builder commands receive `BUILD_USER` and `BUILD_HOST` from the controller. Project scripts may use them for artifact metadata.
 

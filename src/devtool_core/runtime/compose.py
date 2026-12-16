@@ -4,7 +4,6 @@ import re
 
 from ..model import DevtoolError, NAME, strings
 
-OWNER = "devtool.managed.owner"
 SHELL = ["/bin/sh", "-ec"]
 RESERVED = {"build", "pull_policy", "extends", "deploy", "profiles", "env_file", "volumes_from",
             "provider", "develop", "post_start", "pre_stop", "label_file", "cgroup_parent",
@@ -57,7 +56,6 @@ def mount(value, settings, files, used):
 def compose(settings, device, services, files, images=None):
     """Use logical image keys for offline planning, local image references when provided."""
     resources(settings, device)
-    labels = {OWNER: settings["root"]}
     doc = {"name": settings["project"], "services": {}}
     used = {"networks": set(), "volumes": set(), "files": set()}
     checks = {}
@@ -84,7 +82,7 @@ def compose(settings, device, services, files, images=None):
             image = images.get(image)
             if not isinstance(image, str) or not re.fullmatch(r"[a-z0-9][A-Za-z0-9./_:-]*", image):
                 raise DevtoolError(f"missing verified image identity for {key}")
-        row.update(image=image, pull_policy="never", labels=labels, entrypoint=SHELL,
+        row.update(image=image, pull_policy="never", entrypoint=SHELL,
                    command=[service["command"].replace("$", "$$")])
         if "check" in service:
             if "healthcheck" in row:
@@ -106,5 +104,5 @@ def compose(settings, device, services, files, images=None):
         doc["services"][key] = row
     for section in ("networks", "volumes"):
         if used[section]:
-            doc[section] = {k: {**settings[section][k], "labels": labels} for k in sorted(used[section])}
+            doc[section] = {k: settings[section][k] for k in sorted(used[section])}
     return doc, checks, {k: files[k] for k in sorted(used["files"])}

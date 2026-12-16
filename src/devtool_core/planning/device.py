@@ -4,9 +4,10 @@ import re
 
 from ..model import DevtoolError
 from ..runtime.compose import compose
+from ..runtime.docker import DOCKER_ACTIONS
 
 
-ACTIONS = {"install", "update", "start", "restart", "stop", "clean", "status", "logs"}
+ACTIONS = {"install", "update"}
 
 
 def order(rows):
@@ -63,7 +64,7 @@ def module_order(modules):
 
 def plan(decoded, action, task=None):
     device, settings, modules, files, private_values = decoded
-    if action not in ACTIONS or task is not None and task not in modules:
+    if action not in ACTIONS | DOCKER_ACTIONS.keys() or task is not None and task not in modules:
         raise DevtoolError("unknown deployment action or module")
     ordered = module_order(modules)
     mappings = {k: row["files"] for k, row in modules.items() if "files" in row}
@@ -91,16 +92,9 @@ def plan(decoded, action, task=None):
             names.add(container)
             if task in (None, "all", module):
                 service = rows[key]
-                if action in ("start", "restart") and service.get("oneshot"):
-                    continue
-                deps = [d for d in service["dependencies"]
-                        if action not in ("start", "restart") or not rows[d].get("oneshot")]
-                services[key] = {**service, "dependencies": deps, "module": module,
+                services[key] = {**service, "module": module,
                                  "module_dependencies": modules[module]["dependencies"],
                                  "operation": modules[module]["commands"].get(action)}
     selected = ordered if task in (None, "all") else [task]
-    if action in ("stop", "clean"):
-        selected.reverse()
-        services = dict(reversed(services.items()))
     document, checks, private = compose(settings, device, services, files)
     return Deployment(device, settings, selected, services, document, checks, private, private_values, sync, required)

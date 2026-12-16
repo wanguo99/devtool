@@ -85,12 +85,10 @@ platform = "linux/amd64"
         self.assertNotIn("another", self.cli("list", "source", "--build-profile", "other"))
         self.assertEqual(before, self.cli("config", "show"))
 
-    def test_only_available_deploy_actions_and_persistent_services(self):
+    def test_native_actions_do_not_require_transfer_commands(self):
         deploy = self.root / "configs/deploy/lab.toml"
-        deploy.with_name("deploy-baseline.toml").write_text('[deployment.commands]\nstart="a"\nupdate="b"\n')
-        deploy.write_text(deploy.read_text().replace("[tasks.example]", '[tasks.example]\nlogs="c"')
-                          .replace('image = "demo"', 'image = "demo"\noneshot = true'))
-        text = self.cli("list", "deploy", "--deploy-profile", "lab")
-        self.assertRegex(text, r"example\s+服务\s+logs\n")
+        deploy.with_name("deploy-baseline.toml").write_text("")
+        text = self.cli("list", "deploy", "-d", "lab")
+        self.assertRegex(text, r"example\s+服务\s+start restart stop rm ps logs\n")
         self.assertRegex(text, r"defaults\s+配置\s+update\n")
         self.assertFalse(self.output.exists())

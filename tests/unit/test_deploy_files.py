@@ -48,7 +48,7 @@ class FileScope(unittest.TestCase):
         self.assertEqual(list(only.file_tasks), ["defaults"])
         self.assertEqual(only.modules, ["defaults"])
         self.assertFalse(only.services or only.files or only.requires_files)
-        for action in ("start", "restart", "stop", "clean", "logs", "status", "install"):
+        for action in ("start", "restart", "stop", "rm", "logs", "ps", "install"):
             with self.subTest(action=action), self.assertRaisesRegex(DevtoolError, "deploy update"):
                 plan(decoded, action, "extras")
 

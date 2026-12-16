@@ -44,16 +44,15 @@ def build_tasks(tasks):
 def deploy_tasks(data):
     from ..config.device import decode
     from ..planning.device import module_order
+    from ..runtime.docker import DOCKER_ACTIONS
 
     _, settings, modules, _, _ = decode(data)
     rows = []
     for name in module_order(modules):
         module = modules[name]
-        actions = [action for action in ACTIONS["deploy"] if action in module["commands"]]
+        actions = [action for action in ACTIONS["deploy"] if action in DOCKER_ACTIONS or action in module["commands"]]
         if "load" not in settings["commands"]:
             actions = [a for a in actions if a not in ("install", "update")]
-        if all(service.get("oneshot") for service in module["services"].values()):
-            actions = [a for a in actions if a not in ("start", "restart")]
         rows.append((name, "服务", " ".join(actions) or "—"))
     rows.extend((name, "配置", "update") for name, row in modules.items() if "files" in row)
     return table(("任务名称", "类型", "支持操作"), rows)

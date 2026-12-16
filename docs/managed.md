@@ -8,7 +8,7 @@ Use one uncompressed docker save archive with one image and tag per image key. T
 
 The load command runs once per selected image key. Commands and private inputs are published separately from image archives. Generated Compose files are named `compose-MODULE.json`. The example commands manage only the named service. Existing containers must belong to the selected project, working directory and service.
 
-If ownership differs, Devtool stops the operation. It can identify a local configuration by comparing the SSH destination, Compose project, deployment directory, service names, container names and startup commands. The comparison uses read-only Docker queries. A unique match can produce manual status, stop, clean and install commands. Check the live project and deployment window before switching. The comparison does not establish which local file originally deployed the project.
+If ownership differs, Devtool stops the install or update. It can identify a local configuration by comparing the SSH destination, Compose project, deployment directory, service names, container names and startup commands. The comparison uses read-only Docker queries. A unique match can produce manual ps, stop, rm and install commands. Check the live project and deployment window before switching. The comparison does not establish which local file originally deployed the project.
 
 The transfer summary shows literal and matched data separately from bytes sent and received by rsync. These counters use binary units and exclude archives already verified on the target.
 
@@ -16,9 +16,22 @@ The transfer summary shows literal and matched data separately from bytes sent a
 
 * Install expects absent containers. The example waits for initialization to exit successfully and for long-running services to become ready.
 * Update requires existing containers. It recreates running services and uses `--no-start` for inactive services, including completed initializers. If a running service exits while its declared dependencies are being updated, the controller passes its original running state to the update command. This requires the same owned container ID and a dependency in the selected scope. Paused or transitional states require operator attention. Updating an inactive container can change its Docker status from exited to created. It stays inactive throughout.
-* Start and restart omit initializers. Restart skips containers that were inactive at the start. If a running client exits after a dependency successfully restarts, its configured restart command still runs for the original container. The project command must wait for readiness before returning success. Neither command transfers files.
-* Stop and clean visit services in reverse order. Stop before clean. The example retains persistent directories, volumes, networks and tar files.
-* Use status and logs after a failure. Missing services are reported without blocking inspection of other services. For a partial install, stop and clean the affected module before reinstalling. For a failed update, examine the actual state before retrying. Explicitly start any service you want running if the failure left it stopped.
+* For a failed update, examine the actual state before retrying. For a partial install, check the selected names, stop and remove affected containers, then reinstall that module.
+
+## Docker over SSH
+
+`deploy ps|logs|start|stop|restart|rm [MODULE]` invokes the corresponding Docker CLI command. Omitting the module selects all configured containers, including initializers. Verify names with `--dry-run` before mutating anything. These operations require no BUILD, image transfer, Compose file or ownership label. They do not wait for dependencies or perform recovery.
+
+* `ps` uses exact container name filters. Add `-a` to include inactive containers.
+* `logs` streams the retained log as supplied by Docker. Use `-n 50` for the last 50 lines or `--follow --tail 0` for new lines only. Each container has its own stream. Follow mode runs them concurrently until interrupted. Output has no added prefixes or redaction and may contain secrets.
+* `start` and `restart` can run completed initializers. Restart can also start stopped containers. Neither applies changed deployment settings.
+* `stop` and `rm` take Docker options. Removal normally requires stopped containers. Force and volume flags have their native destructive effects.
+
+## Manual deployment
+
+A manually built single-tag `docker image save` archive named `KEY.tar` can be used in the selected image directory. Use a fresh tag for changed content if the load command skips existing tags. The target can load it with `docker image load -i KEY.tar`. For a module already deployed, run `docker compose -f compose-MODULE.json up -d --no-deps SERVICE` from the project directory after checking the referenced image and inputs.
+
+To use `deploy update` after independent Compose deployment, match the project, working directory, service and container names. Native Compose labels identify the instance. Update replaces the module file with the configured definition. Containers created with `docker run` can use the six Docker actions directly, but require recreation through Compose for managed updates.
 
 See [configuration](configuration.md#deploy) for command variables. The isolated integration test uses a local Docker daemon, rsync and an existing Linux image containing sh, cat and sleep.
 
@@ -30,4 +43,4 @@ PYTHONPATH=src python3 tests/integration/restart.py redis:7.2-alpine
 
 Use distinct, absolute, non-overlapping paths for `deployment.root` and `deployment.data_root`. Projects may share a data root. Serialize writes across those projects. Bind the root or a subdirectory with an explicit `:ro` or `:rw` mode. The SSH user creates missing bind directories with umask 077 before Compose runs. Existing directories keep their permissions. Compose host path creation is disabled. Provide a writable parent and provision appropriate access for any service running under a different UID.
 
-[File tasks](configuration.md#file-tasks) transfer regular files and directories with rsync `--ignore-existing`. A conflict between a file and a directory, a symlink in a mapped path or an unreadable file stops the operation. Correct the conflict and repeat the file update. Previously added files remain. The sample clean command leaves the shared data intact.
+[File tasks](configuration.md#file-tasks) transfer regular files and directories with rsync `--ignore-existing`. A conflict between a file and a directory, a symlink in a mapped path or an unreadable file stops the operation. Correct the conflict and repeat the file update. Previously added files remain. Removing a container leaves bind-mounted files intact.

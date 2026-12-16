@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.24.0
+
+- Keep install and update as project commands. Replace deploy status and clean with ps and rm. Map task names to Docker containers for ps, logs, start, stop, restart and rm over SSH.
+- Forward retained logs without filtering. Support follow and tail, including concurrent streams. Start and restart include initializers and inactive containers.
+- Use standard Compose labels for updates to independently deployed instances. Drop the custom owner label.
+
 ## 0.23.0
 
 - Replace `--build`, `--deploy` and `--config` with `--build-profile` (`-b`) and `--deploy-profile` (`-d`). Existing default selections remain valid.

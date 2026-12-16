@@ -10,7 +10,6 @@ import time
 from ..model import DevtoolError
 from .file_sync import prepare_mounts, require_files, sync_files
 from ..runtime import external_environment
-from ..runtime.compose import OWNER
 from ..runtime.ssh_session import (device_known_hosts, host_key_options, password_session,
                                    session_options, valid_host)
 
@@ -64,9 +63,9 @@ def instance_commands(run, conflict):
         name, labels, command = map(json.loads, line.split("\t"))
         if (not isinstance(name, str) or not name.startswith("/") or not isinstance(labels, dict)
                 or labels.get("com.docker.compose.project") != project
-                or not labels.get(OWNER) or labels[OWNER] != labels.get("com.docker.compose.project.working_dir")):
+                or not labels.get("com.docker.compose.project.working_dir")):
             return {}
-        found[name[1:]] = (labels[OWNER], labels.get("com.docker.compose.service"), command)
+        found[name[1:]] = (labels["com.docker.compose.project.working_dir"], labels.get("com.docker.compose.service"), command)
     return found if len(found) == len(ids) and conflict.name in found else {}
 
 
@@ -76,7 +75,6 @@ def check_ownership(plan, name, service, labels):
     expected = {
         "com.docker.compose.project": ("项目", project),
         "com.docker.compose.service": ("服务", service),
-        OWNER: ("归属目录", root),
         "com.docker.compose.project.working_dir": ("工作目录", root),
     }
     missing = [field for key, (field, _) in expected.items() if key not in labels]
@@ -153,7 +151,7 @@ def image_tag(path):
 def invoke(run, plan, command, **values):
     env = shlex.join([f"{key}={value}" for key, value in values.items()])
     result = run(f"cd {plan.settings['root']} && env {env} /bin/sh -ec {shlex.quote(command)}")
-    if result.returncode or "SERVICE" in values and values.get("ACTION") in {"logs", "status"}:
+    if result.returncode:
         print(redact(result.stdout + result.stderr, plan), end="")
     return result.returncode
 
@@ -193,8 +191,7 @@ def prepare(run, plan, image_root):
 
 def operate(run, plan, action, image_root=None, target_root=None):
     started = time.monotonic()
-    verb = {"install": "安装", "update": "更新", "stop": "停止", "clean": "清理",
-            "start": "启动", "restart": "重启"}.get(action)
+    verb = {"install": "安装", "update": "更新"}[action]
     targets = {}
     for key, row in plan.services.items():
         if not row["operation"]:
@@ -206,81 +203,61 @@ def operate(run, plan, action, image_root=None, target_root=None):
         state = snapshot[1]
         if action == "install" and state != "missing":
             raise DevtoolError(f"{key}: already exists, use update")
-        if state == "missing" and action in {"status", "logs", "stop", "clean"}:
-            print(f"[跳过] {key}（容器不存在）", flush=True)
-            continue
         if action != "install" and state == "missing":
             raise DevtoolError(f"{key}: not installed")
-        if action == "clean" and state not in {"created", "exited"}:
-            raise DevtoolError(f"{key} 尚未停止，请先执行 deploy stop 再清理。")
         if action == "update" and row.get("oneshot") and state == "running":
             raise DevtoolError(f"{key}: initialization still running")
         if action == "update" and state not in {"running", "created", "exited"}:
             raise DevtoolError(f"{key}: cannot preserve {state} during update")
-        if action in {"restart", "stop"} and state != "running":
-            reason = {"exited": "已退出", "created": "尚未启动"}.get(state, state)
-            print(f"[跳过] {key}（{reason}）", flush=True)
-            continue
         targets[key] = snapshot
-    if action in {"install", "update"}:
-        if plan.file_tasks:
-            print("-------- 配置同步 --------", flush=True)
-            sync_files(run, plan, target_root)
-            if not plan.services:
-                print(f"配置更新完成，耗时 {time.monotonic() - started:.1f} 秒。", flush=True)
-                return 0
-        require_files(run, plan)
-        code = prepare(run, plan, image_root)
-        if code:
-            return code
-        print(f"-------- 服务{verb} --------", flush=True)
+    if plan.file_tasks:
+        print("-------- 配置同步 --------", flush=True)
+        sync_files(run, plan, target_root)
+        if not plan.services:
+            print(f"配置更新完成，耗时 {time.monotonic() - started:.1f} 秒。", flush=True)
+            return 0
+    require_files(run, plan)
+    code = prepare(run, plan, image_root)
+    if code:
+        return code
+    print(f"-------- 服务{verb} --------", flush=True)
     completed = set()
     completed_modules = set()
     for index, (key, snapshot) in enumerate(targets.items()):
         row = plan.services[key]
-        dependent_exit = False
-        if action not in {"logs", "status"}:
-            code, current = inspect(run, plan, key)
-            # A completed dependency can disconnect its client. Preserve the original
-            # running intent only for the same container in this operation.
-            dependent_exit = (
-                action in {"update", "restart"} and snapshot[1] == "running"
-                and current == (snapshot[0], "exited")
-                and (not completed.isdisjoint(row["dependencies"])
-                     or not completed_modules.isdisjoint(row["module_dependencies"]))
-            )
-            if code or (current != snapshot and not dependent_exit):
-                raise DevtoolError(f"{key}: container changed before {action}")
+        code, current = inspect(run, plan, key)
+        # Preserve the original running intent if an updated dependency disconnected this client.
+        dependent_exit = (
+            action == "update" and snapshot[1] == "running"
+            and current == (snapshot[0], "exited")
+            and (not completed.isdisjoint(row["dependencies"])
+                 or not completed_modules.isdisjoint(row["module_dependencies"]))
+        )
+        if code or (current != snapshot and not dependent_exit):
+            raise DevtoolError(f"{key}: container changed before {action}")
         code = invoke(run, plan, row["operation"], ACTION=action, SERVICE=key, STATE=snapshot[1],
                       CONTAINER=row["container"]["container_name"], ONESHOT=int(row.get("oneshot", False)),
                       COMPOSE_FILE=f"compose-{row['module']}.json", COMPOSE_PROJECT_NAME=plan.settings["project"],
                       COMPOSE_IGNORE_ORPHANS=1)
         if code:
-            operation = f"依赖服务{verb}后退出，恢复" if dependent_exit else (verb or action)
+            operation = f"依赖服务{verb}后退出，恢复" if dependent_exit else verb
             print(f"[失败] {key} {operation}失败（退出码 {code}）", flush=True)
             if pending := list(targets)[index+1:]:
                 print(f"未执行    {'、'.join(pending)}", flush=True)
             return code
-        if action in {"update", "restart"}:
+        if action == "update":
             code, now = inspect(run, plan, key)
-            if code or (action == "restart" and now != snapshot) or (
-                    now[1] not in ({"running"} if snapshot[1] == "running" else {"created", "exited"})):
+            expected = {"running"} if snapshot[1] == "running" else {"created", "exited"}
+            if code or now[1] not in expected:
                 if dependent_exit:
                     if code:
                         reason = f"无法查询容器状态（退出码 {code}）"
-                    elif action == "restart" and now[0] != snapshot[0]:
-                        reason = "容器 ID 已改变"
                     else:
                         reason = f"容器状态为 {now[1]}"
                     raise DevtoolError(f"{key} 在依赖服务{verb}后退出，恢复失败，{reason}。")
                 raise DevtoolError(f"{key}: unexpected state after {action}")
         completed.add(key)
         completed_modules.add(row["module"])
-        if verb:
-            print(f"[成功] {key}", flush=True)
-        else:
-            print(f"{key}: {action} OK")
-    if verb:
-        skipped = len(plan.services) - len(targets)
-        print(f"{verb}完成，成功 {len(targets)}，跳过 {skipped}，耗时 {time.monotonic() - started:.1f} 秒。", flush=True)
+        print(f"[成功] {key}", flush=True)
+    print(f"{verb}完成，成功 {len(targets)}，耗时 {time.monotonic() - started:.1f} 秒。", flush=True)
     return 0

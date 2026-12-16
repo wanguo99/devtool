@@ -1,4 +1,5 @@
 """Opt in with a local, tagged Linux image containing sh, cat and sleep."""
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -9,6 +10,7 @@ import uuid
 from devtool_core.config.device import decode
 from devtool_core.delivery.managed_target import operate
 from devtool_core.planning.device import plan
+from devtool_core.runtime.docker import DOCKER_ACTIONS, DockerExecutor
 
 
 def run(*args, data=None):
@@ -54,10 +56,31 @@ def main(image):
             return r.stdout.strip().split()
 
         def execute(action, module=None):
-            assert operate(run, plan(decode(config), action, module), action, root, root / "target") == 0
+            deployment = plan(decode(config), action, module)
+            if action in DOCKER_ACTIONS:
+                options = ["-t", "1"] if action in {"stop", "restart"} else []
+                assert DockerExecutor(deployment, action, options).run(run.ssh) == 0
+            else:
+                assert operate(run, deployment, action, root, root / "target") == 0
 
         try:
             execute("install")
+            # Replace a module with an independently authored Compose project.
+            # Only the project, working directory, service and container names match.
+            control = root / "control"
+            native = control / "manual.json"
+            native.write_text(json.dumps({"name": project, "services": {"client": {
+                "container_name": project + "-client", "image": tag, "network_mode": "none",
+                "command": ["sleep", "300"], "stop_grace_period": "1s",
+            }}}))
+            manual = ["docker", "compose", "-f", native, "up", "-d", "--force-recreate", "client"]
+            subprocess.run(manual, check=True)
+            original = state("client")
+            execute("update", "frontend")
+            assert state("client")[0] != original[0] and state("client")[2] == "running"
+            # Native Compose can also consume the generated file without the engine.
+            subprocess.run(["docker", "compose", "-f", control / "compose-frontend.json",
+                            "up", "-d", "--force-recreate", "client"], check=True)
             initial, server, client = map(state, ("init", "server", "client"))
             assert setting.read_text() == "before"
             setting.write_text("after")
@@ -73,8 +96,9 @@ def main(image):
             execute("stop", "frontend")
             stopped = state("client")
             execute("restart")
-            assert state("client") == stopped and stopped[2] == "exited"
-            assert state("init") == initial
+            assert stopped[2] == "exited" and state("client")[2] == "running"
+            assert state("init")[1] != initial[1]
+            execute("stop", "frontend")
             assert state("server")[0] == server[0] and state("server")[1] != server[1]
             server = state("server")
             execute("update", "frontend")
@@ -86,10 +110,10 @@ def main(image):
             assert state("init")[1].startswith("0001-")
             execute("start")
             assert state("client")[2] == "running"
-            assert (setting.parent.parent / "count").read_text() == "prepared\n"
-            execute("status")
+            assert (setting.parent.parent / "count").read_text().count("prepared") >= 2
+            execute("ps")
             execute("stop")
-            execute("clean")
+            execute("rm")
             assert setting.read_text() == "after"
         finally:
             for name in ("init", "server", "client"):

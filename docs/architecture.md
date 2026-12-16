@@ -16,4 +16,4 @@ No build ledger or implicit image dependencies are used. Project scripts own com
 
 Only the CLI routes commands. Runtime adapters restore the host environment and provide SSH, output path and Compose operations. Configuration readers and planners perform no deployment. Build execution never loads delivery code. The source and [packaged executable](binary.md) use the same command entry point.
 
-The controller reads the tag from each selected Docker tar. It uses one SSH destination for commands and rsync and passes only selected data to the remote host. Projects own the shell commands that load images and perform service operations. See [deployment and recovery](managed.md).
+The controller reads the tag from each selected Docker tar. It uses one SSH destination for commands and rsync and passes only selected data to the remote host. Projects own the load, install and update commands. `runtime/docker.py` builds the arguments for native Docker actions and executes them over the same verified SSH transport. It forwards Docker output directly. See [deployment and recovery](managed.md).

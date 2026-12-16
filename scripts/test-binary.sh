@@ -18,8 +18,9 @@ cp -R "$root/examples/basic/configs" .
 test "$(cat output/demo/target/hello/message)" = release
 "$binary" build hello --debug
 test "$(cat output/demo/target/hello/message)" = debug
-"$binary" deploy status example --dry-run | grep -q 'offline-plan'
+"$binary" deploy ps example -a --dry-run | grep -q 'offline-plan'
 "$binary" deploy update defaults -b demo -d lab --dry-run | grep -q 'output/demo/target'
+"$binary" deploy logs example -f -n 0 --dry-run | grep -q 'sample-demo'
 "$binary" distclean
 test ! -e output/demo/build
 test ! -e output/demo/target
