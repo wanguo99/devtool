@@ -11,6 +11,11 @@ from ..runtime import external_environment
 from ..runtime.output import physical
 
 
+def run_script(run, script, *, data):
+    # SSH passes commands through the account's shell. In zsh, path aliases PATH.
+    return run("/bin/sh -c " + shlex.quote(script), data=data)
+
+
 def require_files(run, plan):
     if not plan.requires_files:
         return
@@ -21,7 +26,7 @@ def require_files(run, plan):
         source = plan.required_links.get(path)
         expected = posixpath.relpath(source, posixpath.dirname(path) or ".") if source else "-"
         rows.append(f"{root}/{path} {root}/{source or path} {expected}\n")
-    result = run("""while read -r file source expected; do
+    result = run_script(run, """while read -r file source expected; do
         if ! test -f "$file" || ! test -r "$file" || test "$(realpath -e -- "$file")" != "$source" ||
            test "$(realpath -e -- "$(dirname "$file")")" != "$(dirname "$file")" ||
            { test "$expected" != - && test "$(readlink -- "$file")" != "$expected"; }; then
@@ -40,7 +45,7 @@ def require_files(run, plan):
 def ensure_directories(run, directories):
     if not directories:
         return
-    result = run('''set -eu
+    result = run_script(run, '''set -eu
         umask 077
         while IFS= read -r dir; do
             test "$(realpath -m -- "$dir")" = "$dir"
@@ -90,7 +95,7 @@ def inventory(path, provides, entries):
 
 
 def check_paths(run, root, entries):
-    result = run('''set -eu
+    result = run_script(run, '''set -eu
         while IFS= read -r entry; do
             path=${entry#?}
             test ! -L "$path"
@@ -114,7 +119,7 @@ def links(run, root, row, action):
         target = posixpath.relpath(src, posixpath.dirname(dst) or ".")
         prefix = next(folder for folder in row["provides"] if src.startswith(folder))
         records.append(f"{root}/{dst} {root}/{src} {target} {root}/{prefix}\n")
-    result = run(f"action={action}\n" + '''
+    result = run_script(run, f"action={action}\n" + '''
         set -eu
         while read -r dst src target prefix; do
             parent=$(dirname -- "$dst")

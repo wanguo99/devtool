@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.26.1
+
+- Run remote file checks and link operations under /bin/sh to avoid login shell variable collisions.
+
 ## 0.26.0
 
 - Add remote clean commands, including reverse service ordering and explicit package cleanup.

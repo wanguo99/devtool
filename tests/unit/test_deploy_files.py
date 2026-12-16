@@ -123,7 +123,7 @@ class FileOperations(unittest.TestCase):
         def run(*args, data=None):
             if len(args) > 1:
                 return self.inspect(*args)
-            return subprocess.run(["sh", "-c", *args], input=data, text=True, capture_output=True)
+            return subprocess.run([getattr(self, "login_shell", "sh"), "-c", *args], input=data, text=True, capture_output=True)
 
         run.ssh = [str(ssh), "--", "test@host.invalid"]
         self.run_local = run
@@ -137,6 +137,13 @@ class FileOperations(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()) as output:
             self.assertEqual(operate(self.run_local, request, action, self.local), expected)
         return output.getvalue()
+
+    @unittest.skipUnless(shutil.which("zsh"), "requires zsh")
+    def test_zsh_login_shell(self):
+        self.login_shell = "zsh"
+        self.update("defaults", "install")
+        self.assertEqual((self.dest / "active/site").read_text(), "base")
+        self.update("defaults", "clean")
 
     def test_lifecycle(self):
         self.update("defaults", "install")
