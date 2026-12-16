@@ -174,7 +174,7 @@ def prepare(run, plan, image_root):
     command = plan.settings["commands"].get("load")
     if not command:
         raise DevtoolError("missing deployment.commands.load")
-    paths = {row["image"]: image_root / (row["image"] + ".tar") for row in plan.services.values()}
+    paths = {row["image"]: image_root / "docker" / (row["image"] + ".tar") for row in plan.services.values()}
     tags = {key: image_tag(path) for key, path in paths.items()}
     doc = plan.render(tags)
     print("-------- 镜像同步 --------", flush=True)

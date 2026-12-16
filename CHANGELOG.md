@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.31.0
+
+Load local Docker archives from image/docker/KEY.tar. Remote image paths and file task mappings are unchanged.
+
 ## 0.30.0
 
 Build commands now own build options. Removed --debug, --release and implicit BUILD_PROFILE.

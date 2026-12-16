@@ -4,7 +4,7 @@ Install rsync on both hosts and OpenSSH on the controller. Configure `device.hos
 
 ## Transfer
 
-Use one uncompressed docker save archive with one image and tag per image key. The engine reads its manifest without extracting files. Install and update transfer only the selected archives. The receiver compares SHA-256 with the source bytes, uses the previous tar as the rsync basis and writes compressed block deltas into a separate working file. Retry the same operation to reuse an interrupted copy. Allow space for the previous tar, partial data and the new tar. All selected changes pass SHA-256 before publication. Transport integrity does not establish package provenance.
+Use `image/docker/KEY.tar` for each local archive. Keep the remote path `image/KEY.tar` for incremental transfers. Use one uncompressed docker save archive with one image and tag per image key. The engine reads its manifest without extracting files. Install and update transfer only the selected archives. The receiver compares SHA-256 with the source bytes, uses the previous tar as the rsync basis and writes compressed block deltas into a separate working file. Retry the same operation to reuse an interrupted copy. Allow space for the previous tar, partial data and the new tar. All selected changes pass SHA-256 before publication. Transport integrity does not establish package provenance.
 
 The load command runs once per selected image key. Commands and private inputs are published separately from image archives. Generated Compose files are named `compose-MODULE.json`. The example commands manage only the named service. Existing containers must belong to the selected project, working directory and service.
 
@@ -45,7 +45,7 @@ Use `deploy images` for the remote Docker image list. Add `-a` for intermediate 
 
 ## Manual deployment
 
-A manually built single-tag `docker image save` archive named `KEY.tar` can be used in the selected image directory. Use a fresh tag for changed content if the load command skips existing tags. The target can load it with `docker image load -i KEY.tar`. For a module already deployed, run `docker compose -f compose-MODULE.json up -d --no-deps SERVICE` from the project directory after checking the referenced image and inputs.
+A manually built single-tag `docker image save` archive named `KEY.tar` can be used in the selected `image/docker/` directory. Use a fresh tag for changed content if the load command skips existing tags. The target can load it with `docker image load -i KEY.tar`. For a module already deployed, run `docker compose -f compose-MODULE.json up -d --no-deps SERVICE` from the project directory after checking the referenced image and inputs.
 
 To use `deploy update` after independent Compose deployment, match the project, working directory, service and container names. Native Compose labels identify the instance. Update replaces the module file with the configured definition. Containers created with `docker run` can use the six Docker actions directly, but require recreation through Compose for managed updates.
 

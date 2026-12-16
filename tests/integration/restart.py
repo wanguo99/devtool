@@ -30,9 +30,10 @@ def main(image):
         ssh.chmod(0o700)
         run.ssh = [str(ssh), "--", "user@host.invalid"]
         tag = project + ":test"
+        (root / "docker").mkdir()
         subprocess.run(["docker", "tag", image, tag], check=True)
         try:
-            subprocess.run(["docker", "save", "-o", root / "base.tar", tag], check=True)
+            subprocess.run(["docker", "save", "-o", root / "docker/base.tar", tag], check=True)
         finally:
             subprocess.run(["docker", "rmi", tag], check=True)
         setting = root / "shared/options/setting"
