@@ -1,7 +1,14 @@
 
 # Each command runs in the remote project directory with COMPOSE_FILE set.
 [deployment.commands]
-load = 'docker image inspect "$IMAGE" >/dev/null 2>&1 || docker image load -i "$TAR"'
+load = '''
+if docker image inspect "$IMAGE" >/dev/null 2>&1; then
+    echo reused
+else
+    docker image load -i "$TAR" >/dev/null
+    echo loaded
+fi
+'''
 install = '''
 if [ "$ONESHOT" = 1 ]; then
     docker compose up --no-deps --exit-code-from "$SERVICE" "$SERVICE"

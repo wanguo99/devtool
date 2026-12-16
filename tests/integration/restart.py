@@ -1,4 +1,6 @@
 """Opt in with a local, tagged Linux image containing sh, cat and sleep."""
+import contextlib
+import io
 import json
 from pathlib import Path
 import subprocess
@@ -68,10 +70,15 @@ def main(image):
                 options = ["-t", "1"] if action in {"stop", "restart"} else []
                 assert DockerExecutor.containers(deployment, action, options).run(run.ssh) == 0
             else:
-                assert operate(run, deployment, action, root) == 0
+                with contextlib.redirect_stdout(io.StringIO()) as log:
+                    assert operate(run, deployment, action, root) == 0
+                print(log.getvalue(), end="")
+                return log.getvalue()
 
         try:
-            execute("install")
+            first = execute("install")
+            assert "base 已导入" in first and "init 初始化已执行" in first
+            assert "client 已启动" in first
             # Replace a module with an independently authored Compose project.
             # Only the project, working directory, service and container names match.
             control = root / "control"
@@ -116,7 +123,10 @@ def main(image):
             execute("update", "frontend")
             assert state("server") == server
             assert state("client")[0] != stopped[0] and state("client")[1].startswith("0001-")
-            execute("update")
+            updated = execute("update")
+            assert "base 复用已有镜像" in updated and "server 已重建并启动" in updated
+            assert "client 仅重建，保持停止（created）" in updated
+            assert "init 仅重建，保持停止（created）" in updated
             assert state("client")[2] == "created" and state("client")[1].startswith("0001-")
             assert state("server")[2] == "running" and state("server")[0] != server[0]
             assert state("init")[1].startswith("0001-")

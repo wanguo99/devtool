@@ -104,10 +104,15 @@ def run_deploy(args, config, output, entries):
                               images=list(dict.fromkeys(row["image"] for row in services.values())),
                               image_checked=False, target_checked=False, **extra)))
         return 0
-    if output:
+    if not docker:
         print(f"======== deploy-{args.action} ========", flush=True)
-        print(f"构建配置    {output.name}", flush=True)
+        if output:
+            print(f"构建配置    {output.name}", flush=True)
         print(f"部署配置    {config.name}", flush=True)
+        print(f"目标设备    {deployment.device['host'].rsplit('@', 1)[-1]}", flush=True)
+        print(f"部署项目    {deployment.settings['project']}", flush=True)
+        scope = [*deployment.file_tasks, *deployment.services]
+        print(f"操作范围    {'、'.join(scope)}", flush=True)
     with transport(deployment.device) as run:
         if docker:
             return docker.run(run.ssh)

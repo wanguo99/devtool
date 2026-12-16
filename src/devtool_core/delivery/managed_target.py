@@ -148,12 +148,16 @@ def image_tag(path):
         raise DevtoolError(f"expected a single tagged docker image in {path.name}") from None
 
 
-def invoke(run, plan, command, **values):
+def run_command(run, plan, command, **values):
     env = shlex.join([f"{key}={value}" for key, value in values.items()])
     result = run(f"cd {plan.settings['root']} && env {env} /bin/sh -ec {shlex.quote(command)}")
     if result.returncode:
         print(redact(result.stdout + result.stderr, plan), end="")
-    return result.returncode
+    return result
+
+
+def invoke(run, plan, command, **values):
+    return run_command(run, plan, command, **values).returncode
 
 
 def publish(run, root, path, content):
@@ -175,11 +179,17 @@ def prepare(run, plan, image_root):
     doc = plan.render(tags)
     print("-------- 镜像同步 --------", flush=True)
     sync_images(run.ssh, root, paths)
-    for key, tag in tags.items():
-        code = invoke(run, plan, command, IMAGE=tag, TAR=f"image/{key}.tar")
-        if code:
-            print(f"[失败] {key} 加载镜像失败（退出码 {code}）", flush=True)
-            return code
+    print("-------- 镜像加载 --------", flush=True)
+    for index, (key, tag) in enumerate(tags.items(), 1):
+        started = time.monotonic()
+        print(f"[{index}/{len(tags)}] {key} 检查并加载镜像", flush=True)
+        result = run_command(run, plan, command, IMAGE=tag, TAR=f"image/{key}.tar")
+        if result.returncode:
+            print(f"[失败] {key} 加载镜像失败（退出码 {result.returncode}）", flush=True)
+            return result.returncode
+        # Report only explicit outcomes from the configured command, never its raw output.
+        outcome = {"loaded": "已导入", "reused": "复用已有镜像"}.get(result.stdout.strip(), "加载命令完成")
+        print(f"[成功] {key} {outcome}，耗时 {time.monotonic() - started:.1f} 秒", flush=True)
     prepare_mounts(run, plan)
     for name, data in plan.files.items():
         publish(run, root, name, data.decode())
@@ -213,7 +223,7 @@ def operate(run, plan, action, image_root=None):
     if action == "clean" and targets:
         ensure_directories(run, {plan.settings["root"]})
     if plan.file_tasks:
-        print("-------- 配置同步 --------", flush=True)
+        print(f"-------- 配置{verb} --------", flush=True)
         code = sync_files(run, plan, image_root, action, invoke)
         if code:
             return code
@@ -226,6 +236,8 @@ def operate(run, plan, action, image_root=None):
         if code:
             return code
     print(f"-------- 服务{verb} --------", flush=True)
+    if action == "update":
+        print("镜像复用不跳过服务更新，运行中的服务可能短暂中断。", flush=True)
     completed = set()
     completed_modules = set()
     keys = list(targets)
@@ -254,6 +266,13 @@ def operate(run, plan, action, image_root=None):
             extra = dict(IMAGE=image, IMAGE_KEY=row["image"], TAR=f"image/{row['image']}.tar",
                          LAST_SERVICE=int(last), ALL_SERVICES=int(plan.all_services),
                          LAST_IN_MODULE=int(last or plan.services[keys[index+1]]["module"] != row["module"]))
+        operation = verb
+        if action == "install":
+            operation = "执行初始化" if row.get("oneshot") else "启动服务"
+        elif action == "update":
+            operation = "更新运行中的服务" if snapshot[1] == "running" else "更新并保持停止"
+        print(f"[{index+1}/{len(keys)}] {key} {operation}", flush=True)
+        service_start = time.monotonic()
         code = invoke(run, plan, row["operation"], **extra, ACTION=action, SERVICE=key, STATE=snapshot[1],
                       CONTAINER=row["container"]["container_name"], ONESHOT=int(row.get("oneshot", False)),
                       COMPOSE_FILE=f"compose-{row['module']}.json", COMPOSE_PROJECT_NAME=plan.settings["project"],
@@ -264,19 +283,32 @@ def operate(run, plan, action, image_root=None):
             if pending := list(targets)[index+1:]:
                 print(f"未执行    {'、'.join(pending)}", flush=True)
             return code
-        if action == "update":
+        outcome = "清理命令完成"
+        if action == "install":
+            code, now = inspect(run, plan, key)
+            if code:
+                outcome = "安装命令完成，无法查询容器状态"
+            else:
+                status = now[1]
+                outcome = {"running": "已启动", "created": "仅创建，未启动"}.get(status, "安装命令完成")
+                if row.get("oneshot") and status == "exited":
+                    outcome = "初始化已执行，容器已退出"
+                outcome += f"（{status}）"
+        elif action == "update":
             code, now = inspect(run, plan, key)
             expected = {"running"} if snapshot[1] == "running" else {"created", "exited"}
             if code or now[1] not in expected:
+                reason = f"无法查询容器状态（退出码 {code}）" if code else f"容器状态为 {now[1]}"
                 if dependent_exit:
-                    if code:
-                        reason = f"无法查询容器状态（退出码 {code}）"
-                    else:
-                        reason = f"容器状态为 {now[1]}"
                     raise DevtoolError(f"{key} 在依赖服务{verb}后退出，恢复失败，{reason}。")
-                raise DevtoolError(f"{key}: unexpected state after {action}")
+                raise DevtoolError(f"{key}: unexpected state after {action}（{reason}）")
+            if now[1] == "running":
+                outcome = "已重建并启动" if now[0] != snapshot[0] else "原容器运行中"
+            else:
+                outcome = "仅重建，保持停止" if now[0] != snapshot[0] else "原容器保持停止"
+            outcome += f"（{now[1]}）"
         completed.add(key)
         completed_modules.add(row["module"])
-        print(f"[成功] {key}", flush=True)
+        print(f"[成功] {key} {outcome}，耗时 {time.monotonic() - service_start:.1f} 秒", flush=True)
     print(f"{verb}完成，成功 {len(targets)}，耗时 {time.monotonic() - started:.1f} 秒。", flush=True)
     return 0

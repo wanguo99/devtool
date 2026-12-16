@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.27.0
+
+- Report managed deployment scope, archive progress, image load outcomes and service state changes with timings.
+- Summarize file and relative link changes on the target and show explicit cleanup paths.
+
 ## 0.26.1
 
 - Run remote file checks and link operations under /bin/sh to avoid login shell variable collisions.

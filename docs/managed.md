@@ -12,6 +12,10 @@ If ownership differs, Devtool stops the install or update. It can identify a loc
 
 The transfer summary shows literal and matched data separately from bytes sent and received by rsync. These counters use binary units and exclude archives already verified on the target.
 
+Progress reports processed archive bytes, including matched blocks. A verified tar may still need loading, and an existing image may still be used to recreate containers. The optional stdout result of a successful load command is a single line containing `loaded` or `reused`. Other successful commands get a neutral completion message. Service timings include any wait performed by the project command. Container IDs and Docker states distinguish recreation from reuse. A recreated inactive initializer has not run.
+
+File counts compare regular file contents before and after the action. Identical contents count as retained, even if extracted again. Link counts refer to the configured relative targets. Changes to standalone file packages do not restart services.
+
 ## Lifecycle
 
 * Install expects absent containers. The example waits for initialization to exit successfully and for long-running services to become ready.

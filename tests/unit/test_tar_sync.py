@@ -86,7 +86,31 @@ exec sh -c "$*"
         os.utime(self.source, ns=(before.st_atime_ns, before.st_mtime_ns))
         self.assertRegex(self.sync(), r"复用数据 +1023\.00 KiB")
         self.assertEqual(self.target.read_bytes(), self.source.read_bytes())
-        self.assertIn("待同步 0 个，未变化 1 个", self.sync())
+        unchanged = self.sync()
+        self.assertIn("待同步 0 个，未变化 1 个", unchanged)
+        self.assertIn("[复用归档] app.tar", unchanged)
+        self.assertNotIn("增量传输", unchanged)
+
+    def test_first_transfer_progress_and_stats(self):
+        output = self.sync()
+        self.assertIn("[本地校验] app.tar  1.00 MiB", output)
+        self.assertIn("[待传输] app.tar", output)
+        self.assertEqual(output.count("100%  1.00 MiB"), 1)
+        self.assertIn("实际发送", output)
+        self.assertIn("归档传输及校验完成", output)
+        self.assertNotIn(str(self.root), output)
+        self.assertNotIn("host.invalid", output)
+
+    def test_failed_transfer_hides_diagnostics(self):
+        script = self.ssh.read_text().replace("shift 3", "echo secret; echo secret >&2; exit 23")
+        self.ssh.write_text(script)
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), self.assertRaisesRegex(DevtoolError, "image rsync failed"):
+            sync_images([str(self.ssh), "--", "user@host.invalid"],
+                        str(self.root / "remote"), {"app": self.source})
+        self.assertNotIn("secret", output.getvalue())
+        self.assertNotIn("归档传输及校验完成", output.getvalue())
+        self.assertFalse(self.target.exists())
 
     def test_reordered_blobs_reuse_original_basis(self):
         self.sync()
@@ -136,4 +160,6 @@ exec sh -c "$*"
             sync_images([str(self.ssh), "--", "user@host.invalid"], str(self.root / "remote"),
                         {"app": self.source, "other": other})
         self.assertIn("待同步 1 个，未变化 1 个", output.getvalue())
+        self.assertIn("[复用归档] app.tar", output.getvalue())
+        self.assertIn("[待传输] other.tar", output.getvalue())
         self.assertEqual((self.target.parent / other.name).read_bytes(), b"new")

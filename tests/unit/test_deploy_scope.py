@@ -351,6 +351,15 @@ class DeployScope(unittest.TestCase):
             ssh.assert_not_called()
             self.target.ssh = ["ssh", "--", "guest@example.invalid"]
             ssh.return_value.__enter__.return_value = self.target
+            with patch("devtool_core.cli.managed.operate", return_value=0):
+                for action in ("install", "update", "clean"):
+                    log = invoke(action, "front")
+                    self.assertTrue(log.startswith(f"======== deploy-{action} ========"))
+                    self.assertIn("目标设备    host.invalid", log)
+                    self.assertIn("部署配置    sample", log)
+                    self.assertIn("部署项目    demo", log)
+                    self.assertIn("操作范围    client", log)
+                    self.assertEqual("构建配置    package" in log, action != "clean")
             with patch("devtool_core.runtime.docker.subprocess.Popen") as process:
                 process.return_value.wait.return_value = 0
                 self.assertEqual(invoke("restart", "front", "-t", "5"), "")

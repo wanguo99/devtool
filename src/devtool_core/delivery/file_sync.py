@@ -1,4 +1,5 @@
 """Transfer packages to a remote project and manage declared relative links."""
+from collections import Counter
 import hashlib
 import posixpath
 from pathlib import PurePosixPath
@@ -94,8 +95,9 @@ def inventory(path, provides, entries):
         raise DevtoolError(f"invalid package {path}") from exc
 
 
-def check_paths(run, root, entries):
-    result = run_script(run, '''set -eu
+def check_paths(run, root, entries, *, snapshot=False):
+    # Collect only content hashes in inventory order, never file contents.
+    result = run_script(run, f"snapshot={int(snapshot)}\n" + '''set -eu
         while IFS= read -r entry; do
             path=${entry#?}
             test ! -L "$path"
@@ -106,14 +108,30 @@ def check_paths(run, root, entries):
                     f*) test -f "$path" && test -r "$path" || exit 1 ;;
                 esac
             fi
+            if test "$snapshot" = 1; then
+                case "$entry" in
+                    f*) if test -f "$path"; then
+                            digest=$(sha256sum < "$path")
+                            echo "${digest%% *}"
+                        else
+                            echo -
+                        fi ;;
+                esac
+            fi
         done''', data="".join(f"{kind}{root}/{path}\n" for path, kind in entries.items()))
     if result.returncode:
         raise DevtoolError(f"unsafe or conflicting destination under {root} ({result.returncode})")
+    if snapshot:
+        hashes = result.stdout.splitlines()
+        if len(hashes) != sum(kind == "f" for kind in entries.values()):
+            raise DevtoolError(f"cannot inventory files under {root}")
+        return hashes
 
 
 def links(run, root, row, action):
+    counts = Counter()
     if not row["links"]:
-        return
+        return counts
     records = []
     for dst, src in row["links"].items():
         target = posixpath.relpath(src, posixpath.dirname(dst) or ".")
@@ -130,14 +148,21 @@ def links(run, root, row, action):
                 case "$(realpath -m -- "$dst")" in "$prefix"*) ;; *) exit 1 ;; esac
             fi
             case "$action" in
-                clean) rm -f -- "$dst" ;;
+                clean) if test -L "$dst"; then rm -f -- "$dst"; echo removed; fi ;;
                 check) true ;;
                 *)
                     test -f "$src" && test -r "$src" || exit 1
                     test "$(realpath -e -- "$src")" = "$src"
-                    if test "$action" = install && test -L "$dst" && test -f "$dst"; then
-                        if test "$(readlink -- "$dst")" != "$target"; then echo "$dst"; fi
-                        continue
+                    change=created
+                    if test -L "$dst"; then
+                        if test "$(readlink -- "$dst")" = "$target"; then
+                            echo kept
+                            continue
+                        elif test "$action" = install && test -f "$dst"; then
+                            echo "kept $dst"
+                            continue
+                        fi
+                        change=switched
                     fi
                     mkdir -p -- "$parent"
                     tmp=$(mktemp -d "$parent/.link-XXXXXXXX")
@@ -146,13 +171,18 @@ def links(run, root, row, action):
                     mv -Tf -- "$tmp/link" "$dst"
                     rmdir "$tmp"
                     trap - EXIT
+                    echo "$change"
                     ;;
             esac
         done''', data="".join(records))
     if result.returncode:
         raise DevtoolError(f"unsafe or unavailable file task links under {root}")
-    for path in result.stdout.splitlines():
-        print(f"保留已有链接 {path}，请显式更新配置以切换入口。", flush=True)
+    for record in result.stdout.splitlines():
+        change, _, path = record.partition(" ")
+        counts[change] += 1
+        if change == "kept" and path:
+            print(f"保留已有链接 {path}，请显式更新配置以切换入口。", flush=True)
+    return counts
 
 
 def sync_files(run, plan, image_root, action, invoke):
@@ -170,7 +200,12 @@ def sync_files(run, plan, image_root, action, invoke):
                     raise DevtoolError(f"{task}: missing package link source {name}")
         ensure_directories(run, {root, control} | {posixpath.dirname(dest) for _, dest, _ in transfers})
         check_paths(run, control, packages)
-        check_paths(run, root, entries or {folder[:-1]: "d" for folder in row["provides"]})
+        if action == "clean":
+            check_paths(run, root, {folder[:-1]: "d" for folder in row["provides"]})
+            paths = [f"{root}/{name}" for name in (*row["provides"], *row["links"])]
+            print(f"[清理] {task}  {'、'.join(paths)}", flush=True)
+        else:
+            before = check_paths(run, root, entries, snapshot=True)
         links(run, root, row, "check")
         for path, dest, digest in transfers:
             cmd = ["rsync", "--checksum", "--protect-args", "-e", shlex.join(run.ssh[:-2]),
@@ -180,11 +215,33 @@ def sync_files(run, plan, image_root, action, invoke):
             if result.returncode or run("sha256sum --check --status -", data=f"{digest}  {dest}\n").returncode:
                 raise DevtoolError(f"{task}: package sync or checksum failed")
         code = invoke(run, plan, row["commands"][action], DATA_ROOT=root, ACTION=action, TASK=task)
+        verb = {"install": "安装", "update": "更新", "clean": "清理"}[action]
         if code:
-            print(f"[失败] {task} {action}（退出码 {code}）", flush=True)
+            print(f"[失败] {task} {verb}（退出码 {code}）", flush=True)
             return code
-        if action != "clean":
-            check_paths(run, root, {name: "f" for name in row["links"].values()})
-        links(run, root, row, action)
-        print(f"[成功] {task} {action}", flush=True)
+        if action == "clean":
+            changes = links(run, root, row, action)
+            print(f"[成功] {task}  已执行清理，移除软链接 {changes['removed']} 个", flush=True)
+            continue
+        after = check_paths(run, root, entries, snapshot=True)
+        added = kept = replaced = missing = 0
+        for old, new in zip(before, after):
+            if new == "-":
+                missing += 1
+            elif old == "-":
+                added += 1
+            elif old == new:
+                kept += 1
+            else:
+                replaced += 1
+        changes = links(run, root, row, action)
+        summary = f"文件新增 {added}，保留 {kept}，覆盖 {replaced}"
+        if missing:
+            summary += f"，未落盘 {missing}"
+        if row["links"]:
+            summary += (f"；软链接新增 {changes['created']}，保留 {changes['kept']}，"
+                        f"切换 {changes['switched']}")
+        print(f"[成功] {task}  {summary}", flush=True)
+        if not plan.services and (added or replaced or changes["created"] or changes["switched"]):
+            print("配置内容或入口已变更，请手动重启受影响的运行中服务。", flush=True)
     return 0
