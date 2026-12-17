@@ -54,7 +54,9 @@ submodules = true
 dependencies = ["sample"]
 ```
 
-Use `source download [NAME]` to populate missing checkouts and direct submodules. Use `source update [NAME]` for clean fast-forward updates. `source remove NAME` requires an independent checkout and known published work. Publication checks depend on local origin tracking refs. For fixed images set `type = "docker"`, `platform` and a digest-qualified `url` in the source table. Set `default = false` in a source table to require explicit selection.
+Use `source download [NAME]` to populate missing checkouts and direct submodules. Profiles can share a checkout for sequential builds. Both download and update switch to the selected branch when the origin matches and the checkout and submodules are clean. A missing local branch is created from origin. Download preserves existing local branch tips and leaves edits on the already selected branch intact. Update requires published work and fast-forwards only. Build uses the current files directly. Run the source command again when returning to the previous profile, including after a temporary `-b` selection. Use separate checkouts for concurrent builds.
+
+`source remove NAME` requires an independent checkout and known published work. Publication checks depend on local origin tracking refs. For fixed images set `type = "docker"`, `platform` and a digest-qualified `url` in the source table. Set `default = false` in a source table to require explicit selection.
 
 ## Build
 

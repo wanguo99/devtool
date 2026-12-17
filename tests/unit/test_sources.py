@@ -46,6 +46,55 @@ submodules=true
         self.cli("config", "set", "--build-profile", "demo")
         self.cli("source", "download")
 
+    def test_shared_checkout(self):
+        git(self.parent, "switch", "-c", "feature")
+        new = commit(self.root / "child", "second")
+        git(self.parent / "sub dir", "pull", "--ff-only")
+        first = commit(self.parent, "feature")
+        self.build.write_text(self.build.read_text().replace('branch="main"', 'branch="feature"'))
+        self.cli("source", "download")
+        self.assertEqual(git(self.path, "branch", "--show-current"), "feature")
+        self.assertEqual(git(self.sub, "rev-parse", "HEAD"), new)
+        latest = commit(self.parent, "latest")
+        git(self.path, "switch", "main")
+        git(self.path, "submodule", "update")
+        self.cli("source", "download")
+        self.assertEqual(git(self.path, "rev-parse", "HEAD"), first)
+        git(self.path, "switch", "main")
+        git(self.path, "submodule", "update")
+        self.cli("source", "update")
+        self.assertEqual(git(self.path, "rev-parse", "HEAD"), latest)
+        self.assertEqual(git(self.sub, "rev-parse", "HEAD"), new)
+
+    def test_update_new_branch_and_missing_remote(self):
+        self.build.write_text(self.build.read_text().replace('branch="main"', 'branch="feature"'))
+        for action in ("download", "update"):
+            self.cli("source", action, code=2)
+            self.assertEqual(git(self.path, "branch", "--show-current"), "main")
+        git(self.parent, "switch", "-c", "feature")
+        latest = commit(self.parent, "latest")
+        self.cli("source", "update")
+        self.assertEqual(git(self.path, "branch", "--show-current"), "feature")
+        self.assertEqual(git(self.path, "rev-parse", "HEAD"), latest)
+
+    def test_switch_protects_checkout(self):
+        git(self.parent, "branch", "feature")
+        self.build.write_text(self.build.read_text().replace('branch="main"', 'branch="feature"'))
+        self.cli("source", "remove", "demo", code=2)
+        for file in (self.path / "data", self.sub / "data", self.path / "untracked"):
+            file.write_text("editing")
+            for action in ("download", "update"):
+                self.cli("source", action, code=2)
+                self.assertEqual(git(self.path, "branch", "--show-current"), "main")
+                self.assertEqual(file.read_text(), "editing")
+            if file.name == "untracked":
+                file.unlink()
+            else:
+                git(file.parent, "restore", "data")
+        git(self.path, "remote", "set-url", "origin", str(self.root / "child"))
+        self.cli("source", "download", code=2)
+        self.assertEqual(git(self.path, "branch", "--show-current"), "main")
+
     def test_direct_only_and_ff(self):
         self.assertTrue((self.sub / "data").exists())
         self.assertFalse((self.sub / "sub dir/data").exists())

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.32.0
+
+Source download and update switch shared Git checkouts to the configured branch. Switching requires a clean checkout and matching origin. Only update fast-forwards existing branches.
+
 ## 0.31.0
 
 Load local Docker archives from image/docker/KEY.tar. Remote image paths and file task mappings are unchanged.

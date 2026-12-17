@@ -49,7 +49,7 @@ def prepare(path, update=False):
             print(f"preserving local submodule: {child}", file=sys.stderr)
 
 
-def protect(path, removing=False):
+def protect(path, removing=False, switching=False):
     verify_root(path)
     modules = set()
     for child, expected in links(path):
@@ -63,6 +63,8 @@ def protect(path, removing=False):
     flags = ["--ignored"] if removing else []
     if git(path, "status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none", *flags):
         raise DevtoolError(f"local changes at {path}")
+    if switching and git(path, "branch", "--show-current"):
+        return  # Local commits remain reachable on the original branch.
     if git(path, "rev-list", "-1", "HEAD", "--branches", "--not", "--remotes=origin"):
         raise DevtoolError(f"unpublished work at {path}")
     if removing:
@@ -91,11 +93,12 @@ def repository(path, source, action):
     verify_root(path)
     if git(path, "config", "--get", "remote.origin.url") != source.url:
         raise DevtoolError(f"origin mismatch: {path}")
-    if git(path, "branch", "--show-current") != source.branch:
-        if action != "download":
-            raise DevtoolError(f"unexpected branch: {path}")
-        print(f"preserving current branch: {path}", file=sys.stderr)
-    if action == "download":
+    branch = source.branch
+    current = git(path, "branch", "--show-current")
+    switching = current != branch
+    if action == "remove" and switching:
+        raise DevtoolError(f"unexpected branch: {path}")
+    if action == "download" and not switching:
         if git(path, "status", "--porcelain"):
             print(f"preserving local changes: {path}", file=sys.stderr)
         if source.submodules:
@@ -107,11 +110,20 @@ def repository(path, source, action):
         protect(path, removing=True)
         shutil.rmtree(path)
         return
-    protect(path)
-    branch = source.branch
-    git(path, "fetch", "--no-tags", "origin", f"refs/heads/{branch}:refs/remotes/origin/{branch}")
-    target = git(path, "rev-parse", "FETCH_HEAD")
-    git(path, "merge-base", "--is-ancestor", "HEAD", target)
-    git(path, "merge", "--ff-only", "--no-overwrite-ignore", target)
+    git(path, "check-ref-format", "refs/heads/" + branch)
+    protect(path, switching=switching and action == "download")
+    local = f"refs/heads/{branch}"
+    remote = f"refs/remotes/origin/{branch}"
+    exists = not switching or local in git(path, "for-each-ref", "--format=%(refname)", local).splitlines()
+    if action == "update" or not exists:
+        git(path, "fetch", "--no-tags", "origin", f"{local}:{remote}")
+    if action == "update" and exists:
+        git(path, "merge-base", "--is-ancestor", local, remote)
+    if switching:
+        args = [branch] if exists else ["-c", branch, remote]
+        git(path, "switch", "--no-overwrite-ignore", "--no-guess", *args)
+        print(f"switch {path}: {current or 'detached HEAD'} -> {branch}")
+    if action == "update" and exists:
+        git(path, "merge", "--ff-only", "--no-overwrite-ignore", remote)
     if source.submodules:
         prepare(path, update=True)
