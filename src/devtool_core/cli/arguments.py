@@ -4,6 +4,7 @@ from .. import __version__
 from ..runtime.docker import DOCKER_ACTIONS, IMAGE_ACTIONS, native_options
 
 ACTIONS = {
+    "docker": {"export": "导出本地 Docker 镜像和摘要"},
     "config": {"set": "保存配置选择", "show": "显示当前选择", "clear": "清除配置选择"},
     "list": {},
     "source": {"download": "下载源码或镜像", "update": "更新 Git 仓库", "remove": "删除指定的本地 Git 检出"},
@@ -17,6 +18,7 @@ ACTIONS = {
 }
 
 DESCRIPTIONS = {
+    "docker": "本机构建机的 Docker 操作",
     "config": "管理构建和部署配置",
     "list": "离线查看配置支持的任务",
     "source": "管理构建所需的源码和镜像",
@@ -86,6 +88,12 @@ def parse(argv):
             cmd = commands.add_parser(action, help=description, description=description)
             topics[group, action] = cmd
             cmd.set_defaults(usage_help=None, task=None)
+            if group == "docker":
+                cmd.add_argument("--image", required=True)
+                cmd.add_argument("--platform", required=True)
+                cmd.add_argument("--repository", help="导出仓库名，使用镜像 ID 作为标签")
+                cmd.add_argument("--output", required=True)
+                continue
             if group == "config":
                 if action in ("set", "clear"):
                     add_profile(cmd, "build", action)

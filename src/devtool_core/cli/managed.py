@@ -104,6 +104,9 @@ def run_deploy(args, config, output, entries):
                               images=list(dict.fromkeys(row["image"] for row in services.values())),
                               image_checked=False, target_checked=False, **extra)))
         return 0
+    if image_root and deployment.settings.get("verify_exports"):
+        from ..artifacts.docker import verify_selection
+        verify_selection(image_root, deployment)
     if not docker:
         print(f"======== deploy-{args.action} ========", flush=True)
         if output:

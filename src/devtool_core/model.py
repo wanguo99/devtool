@@ -56,6 +56,7 @@ class BuildTask:
     clean: str | None
     distclean: str | None
     artifacts: tuple[tuple[Path, Path], ...]
+    post_build: str | None = None
 
 
 @dataclass(frozen=True)

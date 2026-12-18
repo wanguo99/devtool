@@ -12,8 +12,8 @@ class Validation(Workspace):
             self.build.write_text("\n".join(rows))
             self.cli("build", "--build-profile", "demo", code=2)
         for before, after in [('"${ROOT}"', '"../source"'), ('"hello"\nbuild', '"/tmp"\nbuild'),
-                              ('from = "message"', 'from = "../bad"'), ('to = "hello/message"', 'to = "/bad"'),
-                              ('from = "message"', 'from = "*/message"'), ('"hello/message"', '"*/bad"')]:
+                              ('from = "message"', 'from = "../bad"'), ('to = "target/hello/message"', 'to = "/bad"'),
+                              ('from = "message"', 'from = "*/message"'), ('"target/hello/message"', '"*/bad"')]:
             self.build.write_text(original.replace(before, after))
             self.cli("build", "--build-profile", "demo", code=2)
         self.assertFalse(self.output.exists())

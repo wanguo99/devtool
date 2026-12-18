@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.33.0
+
+Artifact destinations now start at the project output root. Migrate existing mappings explicitly. Added optional host post_build, per-task transactional file collection, local Docker export and opt-in deployment verification.
+
 ## 0.32.0
 
 Source download and update switch shared Git checkouts to the configured branch. Switching requires a clean checkout and matching origin. Only update fast-forwards existing branches.

@@ -16,4 +16,4 @@ echo "$BUILD_PROFILE" > "$BUILD_DIR/message"
 cp "$BUILD_DIR/message" "$BUILD_DIR/options/message"
 tar -czf "$DEVTOOL_IMAGE_ROOT/options.tar.gz" -C "$BUILD_DIR" options
 '''
-artifacts = [{from = "message", to = "hello/message"}]
+artifacts = [{from = "message", to = "target/hello/message"}]

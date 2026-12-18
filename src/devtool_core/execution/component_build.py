@@ -74,7 +74,7 @@ def _run_builder(argv, source):
     return 128 + cancelled if cancelled else status
 
 
-def execute(config, task, args, command):
+def execute(config, task, args, command, *, host=False):
     source = physical(config.root / task.source_dir)
     if not source.is_dir():
         raise DevtoolError(f"{task.name}: missing {source}, run source download {task.name}")
@@ -85,7 +85,7 @@ def execute(config, task, args, command):
     env.update(DEVTOOL_HOST_BUILD_DIR=str(build), DEVTOOL_CWD=os.getcwd(),
                BUILD_USER=getpass.getuser(), BUILD_HOST=socket.gethostname(),
                BUILD_JOBS=str(getattr(args, "jobs", None) or env.get("BUILD_JOBS", "1")))
-    if task.builder_image:
+    if task.builder_image and not host:
         env.update(SOURCE_DIR="/source", BUILD_DIR="/build" if task.build_dir else "/source")
         argv = ["docker", "create", "--rm", "--init", "--network=none", "--pull=never",
                 "--user", f"{os.getuid()}:{os.getgid()}", "--workdir", "/source",
@@ -98,6 +98,7 @@ def execute(config, task, args, command):
         status = _run_builder(argv, source)
     else:
         env.update(SOURCE_DIR=str(source), BUILD_DIR=str(build), DEVTOOL_CONFIG=str(config.path),
+                   DEVTOOL_OUTPUT_ROOT=str(physical(config.output)),
                    DEVTOOL_TARGET_ROOT=str(physical(config.output / "target")),
                    DEVTOOL_IMAGE_ROOT=str(physical(config.output / "image")))
         status = subprocess.run(shell, cwd=source, env=external_environment() | env).returncode

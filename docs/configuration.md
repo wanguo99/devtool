@@ -43,7 +43,7 @@ source_dir = "${CODE}"
 build_dir = "sample"
 build = 'make -j"$BUILD_JOBS" OUT="$BUILD_DIR"'
 clean = 'make clean OUT="$BUILD_DIR"'
-artifacts = [{from = "bin/", to = "sample/bin/"}]
+artifacts = [{from = "bin/", to = "target/sample/bin/"}]
 
 [tasks.sample.source]
 url = "https://example.invalid/sample.git"
@@ -60,11 +60,16 @@ Use `source download [NAME]` to populate missing checkouts and direct submodules
 
 ## Build
 
+Since 0.33, prefix previous artifact destinations with `target/`. The `build/` subtree is reserved. A host command receives `DEVTOOL_OUTPUT_ROOT`, `DEVTOOL_TARGET_ROOT` and `DEVTOOL_IMAGE_ROOT`. Optional `post_build` runs on the host after a successful build and before collection, in the same checkout with host paths. Builder commands have no host Docker socket. Build and deploy use exclusive and shared project locks respectively.
+
+Run `devtool docker export --image IMAGE --platform linux/arm64 --repository example --output PATH.tar` to export a local image and PATH.json. The default repository is the output stem. Exports use a content-specific tag and validate the platform, manifest and checksum. Set `deployment.verify_exports = true` to require matching records for selected Docker and tar.gz packages before deployment. Package records use NAME.json alongside NAME.tar.gz and contain sha256. The optional project field must match the BUILD name.
+
+
 `build [NAME] [--jobs N]` visits dependencies in declaration order once per invocation. The default root is `all`. Each executed command starts with a `======== ACTION-NAME ========` heading. Aggregates and skipped commands have no heading. Task names `compile`, `clean` and `distclean` are reserved. Set project-specific build options in TOML commands or `[env]`. Local commands also receive the configuration file path in `DEVTOOL_CONFIG`. Set `BUILD_JOBS = "8"` in the BUILD `[env]` table to choose a positive job count. `--jobs N` overrides this setting for one invocation. Without either setting the engine uses one job. `clean` invokes configured clean commands in reverse order. `clean NAME` invokes only that task. `distclean NAME` runs only that task's optional `distclean`. With no name, distclean runs those commands in reverse default order and then removes the selected project's build, target and image directories. Failure stops cleanup before shared directories are removed. Tasks outside the default graph require explicit selection.
 
 Public env values are literal. Ordinary fields support one substitution pass for `$NAME` and `${NAME}`. Undefined variables report the field and name. Bash executes trusted command strings with errexit and pipefail in SOURCE_DIR. BUILD_DIR defaults to SOURCE_DIR. Explicit build directories are relative to `output/NAME/build/`. `DEVTOOL_HOST_BUILD_DIR` gives commands the absolute controller path corresponding to `BUILD_DIR` for display in diagnostics. `DEVTOOL_CWD` records the absolute controller directory from which the user invoked Devtool. Use it to display relative paths in local or containerized tasks. Write files under `BUILD_DIR`. A configured builder_image runs locally with networking disabled and a read-only /source when /build is separate. On Ctrl+C, Devtool removes the current builder by its container ID before returning 130. SIGTERM requests the same cleanup and returns 143. The project retains its build directory. Local tasks can use DEVTOOL_CONFIG, DEVTOOL_TARGET_ROOT and DEVTOOL_IMAGE_ROOT. Image generation is an ordinary task.
 
-Each artifact maps a file, directory tree or final-component file pattern from BUILD_DIR into the project's target directory. Existing unrelated files remain. Missing inputs, duplicate file destinations, unsafe links and command failures stop execution. Errors use stderr and a nonzero exit code. Earlier writes remain in place.
+Each artifact maps a file, directory tree or final-component file pattern from BUILD_DIR into the project output root (output/NAME). Existing unrelated files remain. Missing inputs, duplicate file destinations, unsafe links and command failures stop execution. Errors use stderr and a nonzero exit code. A task publishes only after its commands and staged file checks succeed. Clean removes that task’s recorded outputs.
 
 ## Deploy
 

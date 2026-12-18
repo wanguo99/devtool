@@ -1,5 +1,7 @@
 # Devtool
 
+Version 0.33 uses output-relative artifact destinations and supports host `post_build` commands. See [migration and Docker export](docs/configuration.md#build).
+
 Run project-defined builds with Python 3.11+ and Bash. Use independent BUILD and DEPLOY entries. Start with a copy of [the synthetic configuration](examples/basic/configs). Run these commands from the repository root.
 
 ```sh

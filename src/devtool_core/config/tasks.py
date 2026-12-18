@@ -52,7 +52,7 @@ def decode(name, task, env):
     if name in {"compile", "clean", "distclean"}:
         raise DevtoolError(f"reserved task name: {name}")
     table(task, label, {"source_dir", "source", "dependencies", "build_dir", "builder_image",
-                        "build", "clean", "distclean", "artifacts"})
+                        "build", "post_build", "clean", "distclean", "artifacts"})
     source = source_spec(task["source"], env, label + ".source") if "source" in task else None
     build = {key: value for key, value in task.items() if key not in ("source_dir", "source")}
     if not build and not source:
@@ -78,9 +78,14 @@ def decode(name, task, env):
         table(item, label + ".artifacts", {"from", "to"})
         mappings.append(tuple(relative(expand(item.get(key), env, label + ".artifacts." + key),
                                        label, pattern=key == "from") for key in ("from", "to")))
+        if mappings[-1][1].parts[0] == "build":
+            raise DevtoolError(f"{label}: reserved artifact destination")
+    if "build_dir" in values and relative(values["build_dir"], label).parts[0] == ".artifacts":
+        raise DevtoolError("reserved build directory")
+    post = text(build["post_build"], label + ".post_build") if "post_build" in build else None
     return BuildTask(name, checkout, source, deps,
                      relative(values["build_dir"], label) if "build_dir" in values else None,
-                     values.get("builder_image"), command, clean, distclean, tuple(mappings))
+                     values.get("builder_image"), command, clean, distclean, tuple(mappings), post)
 
 
 def decode_tasks(data):

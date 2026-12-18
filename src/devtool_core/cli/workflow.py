@@ -4,6 +4,9 @@ from ..config.loader import load
 
 
 def run(root, args):
+    if args.group == "docker":
+        from ..artifacts.docker import export
+        return export(args)
     entries = catalog(root)
     if args.group == "config":
         return configure(root, entries, args)
@@ -18,6 +21,10 @@ def run(root, args):
             project = selection(root, entries, "build", args.build_profile).stem
             output = root / "output" / project
         from .managed import run_deploy
+        if output and output.is_dir() and not args.dry_run:
+            from ..artifacts.publish import project_lock
+            with project_lock(output, reader=True):
+                return run_deploy(args, config, output, entries["deploy"])
         return run_deploy(args, config, output, entries["deploy"])
     if args.group in ("build", "clean", "distclean"):
         from ..execution.runner import run_build

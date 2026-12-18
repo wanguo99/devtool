@@ -8,7 +8,7 @@ The source launcher and Linux executable call `devtool_core.cli.main`. The publi
 * `sources/` owns Git protection and fixed image inspection. `artifacts/collect.py` copies declared outputs. `runtime/output.py` guards output paths.
 * Install and update resolve BUILD and DEPLOY independently. Each explicit profile overrides the corresponding saved selection for that invocation. Other deployment actions read only DEPLOY. Service and package transfers use the image directory. Remote clean uses only DEPLOY.
 
-No build ledger or implicit image dependencies are used. Project scripts own compilation, packaging and incremental cache decisions.
+The per-project build/.artifacts directory tracks output ownership and interrupted publications. No implicit image dependencies are used. Project scripts own compilation, packaging and incremental cache decisions.
 
 `planning/device.py` orders the selected services and maps their required paths to file tasks. `delivery/file_sync.py` checks required files, creates bind directories, checks packages and manages relative links. `delivery/tar_sync.py` transfers tar deltas. `delivery/managed_target.py` publishes scoped Compose files and executes trusted remote commands. The target does not need Devtool.
 

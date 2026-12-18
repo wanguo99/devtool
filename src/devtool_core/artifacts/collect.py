@@ -1,10 +1,12 @@
 """Copy declared files without following destination symlinks."""
+import fcntl
+import os
 import shutil
 from ..model import DevtoolError
 from ..runtime.output import physical
 
 
-def collect(build, target, mappings, written):
+def collect(build, target, mappings, written, previous=None):
     links = []
 
     def copy(src, dst, source_root, destination_root):
@@ -31,7 +33,26 @@ def collect(build, target, mappings, written):
             dst.unlink()
         elif dst.exists():
             raise DevtoolError(f"invalid artifact destination: {dst}")
-        shutil.copy2(src, dst, follow_symlinks=False)
+        if src.is_symlink():
+            dst.symlink_to(link)
+        else:
+            if previous:
+                prior = previous / dst.relative_to(target)
+                physical(prior.parent)
+                if (not prior.is_symlink() and prior.is_file()
+                        and prior.stat().st_mode == src.stat().st_mode
+                        and prior.stat().st_size == src.stat().st_size):
+                    with src.open("rb") as left, prior.open("rb") as right:
+                        if all(block == right.read(len(block))
+                               for block in iter(lambda: left.read(1024 * 1024), b"")):
+                            os.link(prior, dst)
+                            return
+            with src.open("rb") as reader, dst.open("xb") as writer:
+                try:
+                    fcntl.ioctl(writer, 0x40049409, reader.fileno())  # Linux FICLONE
+                except OSError:
+                    shutil.copyfileobj(reader, writer, 1024 * 1024)
+            shutil.copystat(src, dst)
 
     for src, dst in mappings:
         parent = physical(build / src.parent)

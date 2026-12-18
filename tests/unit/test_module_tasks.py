@@ -26,7 +26,7 @@ msg="first"
 echo "$msg" | tee "$BUILD_DIR/msg" >> log
 '''
 clean = 'echo clean-first >> log'
-artifacts = [{from="msg", to="file"}]
+artifacts = [{from="msg", to="target/file"}]
 [tasks.second]
 source_dir = "."
 dependencies = ["base"]
