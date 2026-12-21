@@ -119,3 +119,13 @@ The [lab entry](../examples/basic/configs/deploy/lab.toml) demonstrates package 
 * `deploy clean defaults` executes the package cleanup command and removes declared links without a BUILD or a local package. The example removes the entire owned directory including manually added files. Stop dependent services first. A failed command stops execution without rolling back earlier writes.
 
 Use separate instance data roots. Check `--dry-run` for packages and link mappings. Only use trusted configurations and packages. See [deployment and recovery](managed.md) for permissions.
+
+### Existing Compose networks
+
+A deployment can join an existing user-defined network with
+`networks = { shared = { external = true, name = "example_shared" } }`
+under `[deployment]`. Select the alias in the service container networks.
+Verify ownership, subnet and free addresses before deploying. Offline previews
+cannot inspect the daemon. Compose requires the network to exist. The declaring
+project retains responsibility for its lifecycle. External networks accept only
+those two keys. Built-in networks, external volumes and resource labels are rejected.

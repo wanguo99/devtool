@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.34.0
+
+Allow explicit named external Compose networks. Volumes remain project-local.
+
 ## 0.33.0
 
 Artifact destinations now start at the project output root. Migrate existing mappings explicitly. Added optional host post_build, per-task transactional file collection, local Docker export and opt-in deployment verification.
