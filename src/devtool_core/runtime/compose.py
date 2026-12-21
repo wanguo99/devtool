@@ -17,8 +17,15 @@ def resources(settings, device):
         subnets = [ipaddress.ip_network(item) for item in known]
         for section in ("networks", "volumes"):
             for key, row in settings.get(section, {}).items():
-                if (not re.fullmatch("[A-Za-z0-9_][A-Za-z0-9_.-]*", key) or not isinstance(row, dict)
-                        or {"name", "external", "labels"}.intersection(row)):
+                if (not re.fullmatch("[A-Za-z0-9_][A-Za-z0-9_.-]*", key) or not isinstance(row, dict)):
+                    raise DevtoolError("invalid resource key or declaration")
+                if section == "networks" and row.get("external") is True:
+                    if (set(row) != {"external", "name"} or not isinstance(row["name"], str)
+                            or not re.fullmatch("[A-Za-z0-9][A-Za-z0-9_.-]*", row["name"])
+                            or row["name"] in {"host", "bridge", "none"}):
+                        raise DevtoolError("expected a named external network")
+                    continue
+                if {"name", "external", "labels"}.intersection(row):
                     raise DevtoolError("expected project-local resources")
                 for item in row.get("ipam", {}).get("config", []):
                     net = ipaddress.ip_network(item["subnet"])
