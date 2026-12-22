@@ -101,7 +101,7 @@ def decode(data):
     device = mapping(data.get("device"), "device")
     connection(device)
     config = fields(data.get("deployment"), {"runtime_profile", "project", "root", "public", "data_root",
-                                             "networks", "volumes", "files", "commands", "image_prefix", "verify_exports"}, "deployment")
+                                             "networks", "volumes", "files", "commands", "image_prefix", "verify_exports", "agent", "agent_inbox", "agent_only"}, "deployment")
     name(config.get("runtime_profile"), "runtime_profile")
     for key in ("networks", "volumes", "public", "files", "commands"):
         mapping(config.get(key, {}), key)
@@ -124,6 +124,13 @@ def decode(data):
     if "verify_exports" in settings and (type(settings["verify_exports"]) is not bool or
             (settings["verify_exports"] and not isinstance(device.get("architecture"), str))):
         raise DevtoolError("verify_exports requires a boolean and a device architecture")
+    for field in ("agent", "agent_inbox"):
+        if field in settings:
+            path = text(settings[field], field)
+            if not re.fullmatch(r"/[A-Za-z0-9_./-]+", path) or ".." in PurePosixPath(path).parts or str(PurePosixPath(path)) != path:
+                raise DevtoolError(f"invalid deployment.{field}")
+    if type(settings.get("agent_only", False)) is not bool or (settings.get("agent_only") and not settings.get("agent")):
+        raise DevtoolError("invalid deployment.agent_only")
     if "image_prefix" in settings and not re.fullmatch(
             r"[a-z0-9][a-z0-9._:/-]*", text(settings["image_prefix"], "deployment.image_prefix")):
         raise DevtoolError("invalid deployment.image_prefix")

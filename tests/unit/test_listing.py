@@ -68,7 +68,7 @@ platform = "linux/amd64"
         self.assertRegex(text, r"docs\s+git\s+否")
         self.assertRegex(text, r"runtime\s+docker\s+是")
         self.assertRegex(text, r"defaults\s+配置\s+install update clean\n")
-        self.assertIn(" ".join(k for k in ACTIONS["deploy"] if k != "rmi"), text)
+        self.assertIn(" ".join(k for k in ACTIONS["deploy"] if k not in ("rmi", "agent")), text)
         self.assertNotIn("rmi", text)
         for private in ("never-print-me", "example.invalid", "exec ./serve", "docker compose", "BUILD_PROFILE"):
             self.assertNotIn(private, text)

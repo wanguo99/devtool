@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.35.1
+
+Add an optional deployment agent client, resumable content uploads and agent-only profiles.
+
 ## 0.35.0
 
 Add `deploy logs --since-start` for per-container start times over SSH, including parallel follow.

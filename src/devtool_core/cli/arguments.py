@@ -12,6 +12,7 @@ ACTIONS = {
     "clean": {},
     "distclean": {},
     "deploy": {
+        "agent": "通过部署代理提交批准请求或查询状态",
         "install": "安装服务或配置", "update": "更新服务或指定配置", "clean": "清理服务或指定配置",
         **DOCKER_ACTIONS, **IMAGE_ACTIONS,
     },
@@ -99,7 +100,10 @@ def parse(argv):
                     add_profile(cmd, "build", action)
                     add_profile(cmd, "deploy", action)
                 continue
-            if action == "rmi":
+            if group == "deploy" and action == "agent":
+                cmd.add_argument("operation", choices=("services", "service", "logs", "history", "approval", "submit", "receipt", "upload"))
+                cmd.add_argument("key", nargs="?", help="服务、请求 ID 或待上传的归档路径")
+            elif action == "rmi":
                 cmd.add_argument("images", nargs="+", metavar="IMAGE", help="镜像 ID 或镜像引用，原样传递，不展开任务名")
             elif action == "images":
                 cmd.add_argument("task", nargs="?", metavar="TASK|REPOSITORY[:TAG]", help="省略时查看设备上所有仓库")

@@ -87,6 +87,11 @@ def run_images(args, config, decoded):
 
 def run_deploy(args, config, output, entries):
     decoded = decode(config.data)
+    if args.action == "agent":
+        from ..delivery.agent import invoke
+        return invoke(args, decoded[0], decoded[1])
+    if decoded[1].get("agent_only"):
+        raise DevtoolError("direct deployment disabled for this profile, use deploy agent")
     if args.action in IMAGE_ACTIONS:
         return run_images(args, config, decoded)
     deployment = plan(decoded, args.action, args.task)

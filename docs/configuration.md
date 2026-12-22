@@ -129,3 +129,9 @@ Verify ownership, subnet and free addresses before deploying. Offline previews
 cannot inspect the daemon. Compose requires the network to exist. The declaring
 project retains responsibility for its lifecycle. External networks accept only
 those two keys. Built-in networks, external volumes and resource labels are rejected.
+
+### Deployment agent
+
+Set deployment.agent to an absolute host executable path and deployment.agent_inbox to a dedicated absolute transfer directory. With deployment.agent_only set to true the profile rejects direct deployment operations. Enroll only after verifying the service registry and recovery procedure. SSH uses the configured host key.
+
+Use `deploy agent services`, `deploy agent service NAME`, `deploy agent history NAME`, `deploy agent logs NAME`, `deploy agent approval ID`, `deploy agent submit ID` and `deploy agent receipt ID`. The executable receives an operation and optional identifier, and returns a JSON object with ok and data. An approved operation must return phase success to exit successfully. Query the same receipt after disconnect. Use `deploy agent upload PATH` to stage a single regular archive by SHA-256 via resumable rsync. Upload does not approve or execute a request. Add --dry-run for offline planning.

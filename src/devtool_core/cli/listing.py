@@ -48,6 +48,11 @@ def deploy_tasks(data):
 
     _, settings, modules, _, _ = decode(data)
     rows = []
+    if settings.get("agent"):
+        rows.append(("agent", "代理", "services service logs history approval submit receipt" +
+                     (" upload" if settings.get("agent_inbox") else "")))
+        if settings.get("agent_only"):
+            return table(("任务名称", "类型", "支持操作"), rows)
     for name in module_order(modules):
         module = modules[name]
         actions = [action for action in ACTIONS["deploy"] if action in DOCKER_ACTIONS or action == "images" or action in module["commands"]]

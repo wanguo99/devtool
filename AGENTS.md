@@ -15,3 +15,5 @@ Read [README](README.md), [architecture](docs/architecture.md), [configuration](
 Run focused tests first. From the repository root, run the complete offline suite with `./devtool build test --build-profile devtool`. Check the sample in README when changing configuration or command dispatch. For Compose rendering run `PYTHONPATH=src python3 tests/integration/managed_compose.py`. The [local lifecycle test](docs/managed.md) uses an isolated local Docker project. Never use actual deployment targets in engine tests.
 
 When changing packaging, follow [binary.md](docs/binary.md). Review `git diff --check`, inspect the final changes and push only when authorized.
+
+Default to incrementing only the patch component for each release. Change the minor or major component only on explicit request.
