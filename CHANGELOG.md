@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.35.5
+
+Report reserved and verified services awaiting cross-site commit as pending.
+
 ## 0.35.4
 
 Require independent host enrollment checks and accept verification receipts during protected recovery.

@@ -106,3 +106,12 @@ class Agent(Workspace):
         data['recovering']=False
         with self.assertRaises(DevtoolError):
             query(run,'/agent','verify','req','a'*64)
+
+    def test_cross_site_pending(self):
+        from devtool_core.delivery.agent import display
+        with patch("builtins.print"):
+            for phase in ("reserved", "waiting_verification", "awaiting_commit"):
+                for op in ("receipt", "submit", "verify"):
+                    self.assertEqual(display(op, {"phase": phase}), 3)
+            self.assertEqual(display("receipt", {"phase": "success"}), 0)
+            self.assertEqual(display("receipt", {"phase": "rolled_back"}), 1)
