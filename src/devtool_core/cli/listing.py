@@ -49,7 +49,7 @@ def deploy_tasks(data):
     _, settings, modules, _, _ = decode(data)
     rows = []
     if settings.get("agent"):
-        rows.append(("agent", "代理", "services service logs history approval submit receipt" +
+        rows.append(("agent", "代理", "services service logs history approval uploads submit receipt verify" +
                      (" upload" if settings.get("agent_inbox") else "")))
         if settings.get("agent_only"):
             return table(("任务名称", "类型", "支持操作"), rows)

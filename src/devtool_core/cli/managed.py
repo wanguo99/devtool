@@ -3,7 +3,7 @@ import json
 
 from ..config.device import decode
 from ..config.loader import load
-from ..delivery.agent import guard_direct
+from ..delivery.agent import guard_direct, route
 from ..delivery.managed_target import OwnershipConflict, instance_commands, operate, transport
 from ..planning.device import module_order, plan
 from ..runtime.docker import DOCKER_ACTIONS, IMAGE_ACTIONS, DockerExecutor
@@ -93,7 +93,7 @@ def run_deploy(args, config, output, entries):
     if args.action == "agent":
         from ..delivery.agent import invoke
         return invoke(args, decoded[0], decoded[1])
-    if decoded[1].get("agent_only"):
+    if decoded[1].get("agent_only") and args.action in IMAGE_ACTIONS:
         raise DevtoolError("direct deployment disabled for this profile, use deploy agent")
     if args.action in IMAGE_ACTIONS:
         return run_images(args, config, decoded)
@@ -115,6 +115,9 @@ def run_deploy(args, config, output, entries):
                               images=list(dict.fromkeys(row["image"] for row in services.values())),
                               image_checked=False, target_checked=False, **extra)))
         return 0
+    routed = route(args, deployment)
+    if routed is not None:
+        return routed
     if image_root and deployment.settings.get("verify_exports"):
         from ..artifacts.docker import verify_selection
         verify_selection(image_root, deployment)

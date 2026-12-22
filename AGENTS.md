@@ -17,3 +17,5 @@ Run focused tests first. From the repository root, run the complete offline suit
 When changing packaging, follow [binary.md](docs/binary.md). Review `git diff --check`, inspect the final changes and push only when authorized.
 
 Default to incrementing only the patch component for each release. Change the minor or major component only on explicit request.
+
+Keep registry routing fail-closed on mixed ownership. Bind uploads, submissions and evidence to a single approved task. Never use direct execution as an error fallback.

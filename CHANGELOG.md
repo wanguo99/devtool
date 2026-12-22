@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.35.3
+
+Route managed services by registry identity and pin resumable uploads and verification to task receipts.
+
 ## 0.35.2
 
 Require approval digests for agent submissions and check registered projects and container names before direct changes.

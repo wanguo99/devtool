@@ -13,9 +13,9 @@ class Agent(Workspace):
             self.assertIn("approved", run("submit", "approved", "--approval", "a"*64))
             run("submit","approved",code=2)
             run("services","--approval","a"*64,code=2)
-            self.assertIn("upload", run("upload", str(profile)))
+            self.assertIn("upload", run("upload", "id", "--approval", "b"*64, "--file", str(profile)))
             run("receipt", "../data", code=2)
-            self.cli("deploy", "ps", "-d", "lab", "--dry-run", code=2)
+            self.assertIn("offline-plan", self.cli("deploy", "ps", "-d", "lab", "--dry-run"))
             ssh.assert_not_called()
 
     def test_direct_guard(self):
@@ -59,3 +59,27 @@ class Agent(Workspace):
                 else:
                     with self.assertRaises(DevtoolError):
                         invoke(args, {}, dict(agent="/usr/bin/demo"))
+
+    def test_registered_route(self):
+        from types import SimpleNamespace as NS
+        from devtool_core.delivery.agent import route
+        from devtool_core.model import DevtoolError
+        deployment = NS(settings=dict(agent='/agent',project='lab'),device={},
+                        document=dict(services=dict(web=dict(container_name='one'))))
+        args = NS(action='update',request='req',approval='a'*64,native_args=[])
+        spec = dict(name='one',service='web',project='lab',registration='MANAGED')
+        ticket = dict(approval=args.approval,id='req',action='upgrade',target='alpha')
+        with patch('devtool_core.delivery.agent.transport'), patch('devtool_core.delivery.agent.scope_for',
+                return_value=dict(projects=['lab'],containers=['one'],registry=dict(alpha=spec))), \
+                patch('devtool_core.delivery.agent.query') as query:
+            query.side_effect = [dict(phase='unknown'),ticket,dict(ticket,phase='waiting_verification')]
+            self.assertEqual(route(args,deployment),3)
+            spec['registration']='MIGRATING'
+            query.side_effect = [dict(phase='unknown')]
+            with self.assertRaises(DevtoolError):
+                route(args,deployment)
+            query.side_effect = [dict(ticket,phase='waiting_verification'),dict(ticket,phase='success')]
+            self.assertEqual(route(args,deployment),0)
+            spec['name']='other'
+            with self.assertRaises(DevtoolError):
+                route(args,deployment)

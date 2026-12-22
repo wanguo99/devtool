@@ -102,8 +102,10 @@ def parse(argv):
                 continue
             if group == "deploy" and action == "agent":
                 cmd.add_argument("--approval", help="提交时核对的审批 SHA256")
-                cmd.add_argument("operation", choices=("services", "service", "logs", "history", "approval", "submit", "receipt", "upload"))
-                cmd.add_argument("key", nargs="?", help="服务、请求 ID 或待上传的归档路径")
+                cmd.add_argument("--evidence", help="验证报告 SHA256")
+                cmd.add_argument("--file", help="上传的归档")
+                cmd.add_argument("operation", choices=("verify", "uploads", "services", "service", "logs", "history", "approval", "submit", "receipt", "upload"))
+                cmd.add_argument("key", nargs="?", help="服务或请求 ID")
             elif action == "rmi":
                 cmd.add_argument("images", nargs="+", metavar="IMAGE", help="镜像 ID 或镜像引用，原样传递，不展开任务名")
             elif action == "images":
@@ -113,6 +115,9 @@ def parse(argv):
             if group == "source" or action in ("install", "update"):
                 add_profile(cmd, "build")
             if group == "deploy":
+                if action not in ("agent", "images", "rmi", "ps", "logs"):
+                    cmd.add_argument("--request", help="代理请求 ID")
+                    cmd.add_argument("--approval", help="核对代理审批 SHA256")
                 add_profile(cmd, "deploy")
                 cmd.set_defaults(native_args=[])
                 native_options(cmd, action)
