@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.35.4
+
+Require independent host enrollment checks and accept verification receipts during protected recovery.
+
 ## 0.35.3
 
 Route managed services by registry identity and pin resumable uploads and verification to task receipts.

@@ -42,8 +42,14 @@ def query(run, executable, op, key=None, digest=None):
     if op in ("submit", "verify", "receipt", "approval", "uploads"):
         if op == "receipt" and data == {"phase":"unknown"}:
             return data
-        if not isinstance(data, dict) or data.get("id") != key or (digest and
-                data.get("evidence" if op == "verify" else "approval") != digest):
+        if not isinstance(data, dict) or data.get("id") != key:
+            raise DevtoolError("agent receipt mismatch, query the original request")
+        if op == "verify":
+            accepted = data.get("evidence") == digest or (
+                data.get("recovering") is True and data.get("failed_evidence") == digest)
+        else:
+            accepted = digest is None or data.get("approval") == digest
+        if not accepted:
             raise DevtoolError("agent receipt mismatch, query the original request")
     return data
 
@@ -84,7 +90,7 @@ def stage(run, settings, key, digest, path):
             raise DevtoolError("staged bytes differ")
         return offset == size
     if not check():
-        _transfer(["rsync", "--protect-args", "--partial", "--checksum", "--no-whole-file",
+        _transfer(["rsync", "--protect-args", "--mkpath", "--partial", "--checksum", "--no-whole-file",
                    "--stats", "--no-human-readable", "-e", shlex.join(run.ssh[:-2]), "--",
                    str(path.resolve()), f"{run.ssh[-1]}:{settings['agent_inbox']}/{key}/{sha}"], external_environment())
         if not check():
@@ -188,11 +194,19 @@ def scope_for(run, settings):
     if not executable:
         return
     path = shlex.quote(executable)
-    probe = run(f"if test -e {path} || test -L {path}; then {path} services; "
-                f"elif test -x {shlex.quote(str(Path(executable).parent))}; then echo absent; else exit 1; fi")
+    enrollment = settings.get("agent_enrollment")
+    # A root-owned parent provides a persistent namespace independent of
+    # the executable. The enrollment directory survives agent maintenance.
+    absent = "exit 1"
+    if enrollment and not settings.get("agent_only"):
+        marker = shlex.quote(enrollment)
+        absent = ("test -x /etc && test ! -L /etc && "
+                  "stat -c '%u:%a' /etc | grep -Eq '^0:[0-7][015][015]$' && "
+                  f"test ! -e {marker} && test ! -L {marker} && echo never-enrolled")
+    probe = run(f"if test -e {path} || test -L {path}; then {path} services; else {absent}; fi")
     if probe.returncode or len(probe.stdout) > 65536:
         raise DevtoolError("deployment agent scope unavailable")
-    if probe.stdout.strip() == "absent":
+    if enrollment and not settings.get("agent_only") and probe.stdout.strip() == "never-enrolled":
         return
     try:
         row = json.loads(probe.stdout)

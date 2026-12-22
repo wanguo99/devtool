@@ -28,7 +28,15 @@ class Agent(Workspace):
         def run(command):
             self.assertIn("/usr/bin/demo services", command)
             return reply
-        guard_direct(run, settings, {})
+        with self.assertRaises(DevtoolError):
+            guard_direct(run, settings, {})
+        settings['agent_enrollment']='/etc/demo'
+        with self.assertRaises(DevtoolError):
+            guard_direct(run,settings,{})
+        reply.stdout = "never-enrolled"
+        guard_direct(run,settings,{})
+        with self.assertRaises(DevtoolError):
+            guard_direct(run,dict(settings,agent_only=True),{})
         reply.stdout = json.dumps(dict(ok=True,data=dict(projects=["lab"],containers=["db"])))
         with self.assertRaises(DevtoolError):
             guard_direct(run, settings, {})
@@ -83,3 +91,18 @@ class Agent(Workspace):
             spec['name']='other'
             with self.assertRaises(DevtoolError):
                 route(args,deployment)
+
+    def test_verification_handoff(self):
+        import json
+        from types import SimpleNamespace
+        from devtool_core.delivery.agent import query
+        from devtool_core.model import DevtoolError
+        data = dict(id="req",recovering=True,failed_evidence="a"*64,phase="waiting_verification")
+        def run(command):
+            return SimpleNamespace(returncode=0,stdout=json.dumps(dict(ok=True,data=data)))
+        self.assertEqual(query(run,'/agent','verify','req','a'*64),data)
+        with self.assertRaises(DevtoolError):
+            query(run,'/agent','verify','req','b'*64)
+        data['recovering']=False
+        with self.assertRaises(DevtoolError):
+            query(run,'/agent','verify','req','a'*64)
