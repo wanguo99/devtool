@@ -36,7 +36,9 @@ def native_options(cmd, action):
         value("-n", "--tail", metavar="N", help="每个容器显示最近 N 行，-n 0 -f 只看新增日志")
         flag("-t", "--timestamps")
         flag("--details")
-        value("--since")
+        since = cmd.add_mutually_exclusive_group()
+        since.add_argument("--since", action=Forward, metavar="VALUE", help="从指定时间或相对时长开始，例如 5m")
+        since.add_argument("--since-start", action="store_true", help="从各容器最近一次启动开始查看日志")
         value("--until")
     elif action == "ps":
         flag("-a", "--all", help="包含已停止的容器")
@@ -71,6 +73,21 @@ def native_options(cmd, action):
         value("-s", "--signal")
 
 
+# Use the same container generation for inspection and logs, even across a recreate.
+SINCE_START = '''name=$1
+shift
+state=$(docker inspect --type container --format '{{.Id}} {{.State.StartedAt}}' "$name") || exit $?
+id=${state%% *}
+started=${state#* }
+case "$started" in
+    0001-01-01T*) echo "$name: container has never started" >&2; exit 0 ;;
+    ????-??-??T??:??:??*Z|????-??-??T??:??:??*[+-]??:??) ;;
+    *) echo "$name: invalid container start time" >&2; exit 1 ;;
+esac
+exec docker logs --since "$started" "$@" "$id"
+'''
+
+
 # An idle docker logs can outlive a disconnected, non-PTY SSH session.
 # Keep stdin open as a liveness signal without touching stdout or stderr.
 FOLLOW = """exec 3<&0
@@ -95,8 +112,12 @@ class DockerExecutor:
         self.commands = self._commands(targets)
 
     @classmethod
-    def containers(cls, plan, action, options):
-        executor = cls(action, options, [row["container"]["container_name"] for row in plan.services.values()])
+    def containers(cls, plan, action, options, *, since_start=False):
+        names = [row["container"]["container_name"] for row in plan.services.values()]
+        executor = cls(action, options, names)
+        if action == "logs" and since_start:
+            executor.commands = [["sh", "-c", SINCE_START, "logs", name, *options] for name in names]
+            return executor
         if action not in ("start", "stop", "restart") or (action == "restart" and not plan.all_services):
             return executor
         # Compose has no attach/interactive start or custom stop signal.

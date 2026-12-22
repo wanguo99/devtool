@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.35.0
+
+Add `deploy logs --since-start` for per-container start times over SSH, including parallel follow.
+
 ## 0.34.0
 
 Allow explicit named external Compose networks. Volumes remain project-local.

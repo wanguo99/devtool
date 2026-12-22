@@ -166,3 +166,46 @@ if key == 'demo-server': raise SystemExit(17)
 time.sleep(5)
 """)
         self.assertEqual(DockerExecutor.containers(self.deployment, "logs", ["--follow"]).run(self.target.ssh), 17)
+
+    def test_since_start_preview_and_conflicts(self):
+        with patch("devtool_core.cli.managed.transport", side_effect=AssertionError):
+            args = ("deploy", "logs", "-d", "lab", "--dry-run")
+            raw = self.cli(*args, "--since-start", "-f", "-n", "10", "example")
+            command, = json.loads(raw)["commands"]
+            self.assertIn("{{.State.StartedAt}}", command[2])
+            self.assertEqual(command[4:], ["sample-demo", "-f", "-n", "10"])
+            for flags in [("--since", "10m", "--since-start"), ("--since-start", "--since=10m")]:
+                self.cli(*args, *flags, code=2)
+
+    def test_since_start_resolves_each_remote_generation(self):
+        self.script("""
+os.environ["PATH"] = os.path.dirname(sys.argv[0]) + os.pathsep + os.environ["PATH"]
+os.execvp(args[0], args)
+""")
+        docker = self.root / "docker"
+        docker.write_text("""#!/usr/bin/env python3
+import json, sys
+from pathlib import Path
+root = Path(__file__).parent
+if sys.argv[1] == 'inspect':
+    assert sys.argv[2:5] == ['--type', 'container', '--format']
+    name = sys.argv[-1]
+    if (root / 'missing').exists(): sys.exit(19)
+    if name == 'demo-setup': print('setup 0001-01-01T00:00:00Z')
+    elif name == 'demo-server': print('server-id 2026-01-01T00:00:00.123456789Z')
+    elif name == 'demo-client': print('client-id 2026-01-02T00:00:00+08:00')
+    else: sys.exit(20)
+else:
+    assert sys.argv[1] == 'logs'
+    (root / sys.argv[-1]).write_text(json.dumps(sys.argv[2:-1]))
+""")
+        docker.chmod(0o700)
+        for flags in ([], ["-f", "-t", "--tail", "5", "--until", "10m"]):
+            executor = DockerExecutor.containers(self.deployment, "logs", flags, since_start=True)
+            self.assertEqual(executor.run(self.target.ssh), 0)
+            self.assertFalse((self.root / "setup").exists())
+            for key, stamp in [("server-id", "2026-01-01T00:00:00.123456789Z"),
+                               ("client-id", "2026-01-02T00:00:00+08:00")]:
+                self.assertEqual(json.loads((self.root / key).read_text()), ["--since", stamp, *flags])
+        (self.root / "missing").touch()
+        self.assertEqual(executor.run(self.target.ssh), 19)

@@ -91,7 +91,10 @@ def run_deploy(args, config, output, entries):
         return run_images(args, config, decoded)
     deployment = plan(decoded, args.action, args.task)
     image_root = directory(output, "image") if output else None
-    docker = DockerExecutor.containers(deployment, args.action, args.native_args) if args.action in DOCKER_ACTIONS else None
+    docker = None
+    if args.action in DOCKER_ACTIONS:
+        docker = DockerExecutor.containers(deployment, args.action, args.native_args,
+                                           since_start=args.action == "logs" and args.since_start)
     if args.dry_run:
         services = deployment.services
         extra = {"commands": docker.commands} if docker else {}

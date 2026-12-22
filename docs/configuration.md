@@ -96,7 +96,7 @@ Define the shared `load`, `install`, `update` and `clean` commands in [deploymen
 
 The example uses immutable, content-specific tags. Replace its load command with `docker image load -i "$TAR"` when reusing mutable tags. Keep each operation scoped to `"$SERVICE"`. The engine stops on failure and does not attempt a rollback.
 
-The [container actions](managed.md#docker-over-ssh) use each service's `container.container_name` directly. They have no configurable shell commands. Their previews include a `commands` array of Docker argument lists.
+The [container actions](managed.md#docker-over-ssh) use each service's `container.container_name` directly. They have no configurable shell commands. Their previews include a `commands` array of remote argument lists. For `logs --since-start` this includes the shell command that resolves the start time on the target. Preview never inspects running containers.
 
 For [image listing](managed.md#remote-images), `deployment.image_prefix` optionally prepends a literal prefix to each service image key. For example, `image_prefix = "team/"` maps `demo` to `team/demo`. Omit it to use the key directly. It affects only task-based listing. Install and update still read actual tags from the tar archives.
 
