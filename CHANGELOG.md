@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.35.2
+
+Require approval digests for agent submissions and check registered projects and container names before direct changes.
+
 ## 0.35.1
 
 Add an optional deployment agent client, resumable content uploads and agent-only profiles.

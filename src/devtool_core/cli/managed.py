@@ -3,6 +3,7 @@ import json
 
 from ..config.device import decode
 from ..config.loader import load
+from ..delivery.agent import guard_direct
 from ..delivery.managed_target import OwnershipConflict, instance_commands, operate, transport
 from ..planning.device import module_order, plan
 from ..runtime.docker import DOCKER_ACTIONS, IMAGE_ACTIONS, DockerExecutor
@@ -82,6 +83,8 @@ def run_images(args, config, decoded):
                               commands=docker.commands, target_checked=False)))
         return 0
     with transport(device) as run:
+        if args.action == "rmi":
+            guard_direct(run, settings, {}, remove_image=True)
         return docker.run(run.ssh)
 
 
@@ -125,6 +128,8 @@ def run_deploy(args, config, output, entries):
         scope = [*deployment.file_tasks, *deployment.services]
         print(f"操作范围    {'、'.join(scope)}", flush=True)
     with transport(deployment.device) as run:
+        if args.action not in ("ps", "logs"):
+            guard_direct(run, deployment.settings, deployment.document["services"])
         if docker:
             return docker.run(run.ssh)
         try:

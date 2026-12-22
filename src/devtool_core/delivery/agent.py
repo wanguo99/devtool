@@ -16,6 +16,11 @@ def invoke(args, device, settings):
     op, key = args.operation, args.key
     if not executable:
         raise DevtoolError("deployment.agent is not configured")
+    if op == "submit":
+        if not re.fullmatch("[a-f0-9]{64}", args.approval or ""):
+            raise DevtoolError("submit requires --approval SHA256")
+    elif args.approval is not None:
+        raise DevtoolError("--approval only applies to submit")
     if op == "upload":
         inbox = settings.get("agent_inbox")
         path = Path(key or "")
@@ -38,7 +43,10 @@ def invoke(args, device, settings):
                        str(path.resolve()), f"{run.ssh[-1]}:{inbox}/{key}"], external_environment())
             print(key)
             return 0
-        result = run(shlex.join([executable, op] + ([key] if key else [])))
+        command = [executable, op] + ([key] if key else [])
+        if op == "submit":
+            command.extend(["--approval", args.approval])
+        result = run(shlex.join(command))
         if result.returncode or len(result.stdout) > 65536:
             raise DevtoolError("agent unavailable or rejected request, check receipt before retrying")
         try:
@@ -47,8 +55,36 @@ def invoke(args, device, settings):
             raise DevtoolError("invalid agent response") from None
         if not isinstance(row, dict) or row.get("ok") is not True:
             raise DevtoolError("agent rejected request")
+        if op == "submit" and (not isinstance(row.get("data"), dict) or
+                               row["data"].get("approval") != args.approval or row["data"].get("id") != key):
+            raise DevtoolError("agent receipt mismatch, query the original request")
         print(json.dumps(row.get("data"), ensure_ascii=False))
         if op in ("submit", "receipt") and (not isinstance(row.get("data"), dict) or
                                             row["data"].get("phase") != "success"):
             return 1
         return 0
+
+
+def guard_direct(run, settings, services, *, remove_image=False):
+    """Check the live registry before a direct mutation, including alternate profiles."""
+    executable = settings.get("agent")
+    if not executable:
+        return
+    path = shlex.quote(executable)
+    probe = run(f"if test -e {path} || test -L {path}; then {path} services; "
+                f"elif test -x {shlex.quote(str(Path(executable).parent))}; then echo absent; else exit 1; fi")
+    if probe.returncode or len(probe.stdout) > 65536:
+        raise DevtoolError("deployment agent scope unavailable")
+    if probe.stdout.strip() == "absent":
+        return
+    try:
+        row = json.loads(probe.stdout)
+        projects, containers = row["data"]["projects"], row["data"]["containers"]
+        if row["ok"] is not True or not all(isinstance(items, list) and
+                all(isinstance(name, str) and name for name in items) for items in (projects, containers)):
+            raise ValueError
+    except (ValueError, KeyError, TypeError):
+        raise DevtoolError("invalid deployment agent scope") from None
+    if (settings["project"] in projects or (remove_image and projects)
+            or any(service.get("container_name") in containers for service in services.values())):
+        raise DevtoolError("target registered with deployment agent, use deploy agent")

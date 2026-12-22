@@ -101,6 +101,7 @@ def parse(argv):
                     add_profile(cmd, "deploy", action)
                 continue
             if group == "deploy" and action == "agent":
+                cmd.add_argument("--approval", help="提交时核对的审批 SHA256")
                 cmd.add_argument("operation", choices=("services", "service", "logs", "history", "approval", "submit", "receipt", "upload"))
                 cmd.add_argument("key", nargs="?", help="服务、请求 ID 或待上传的归档路径")
             elif action == "rmi":
