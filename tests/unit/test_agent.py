@@ -110,7 +110,7 @@ class Agent(Workspace):
     def test_cross_site_pending(self):
         from devtool_core.delivery.agent import display
         with patch("builtins.print"):
-            for phase in ("reserved", "waiting_verification", "awaiting_commit"):
+            for phase in ("reserved", "waiting_verification", "awaiting_commit", "commit_prepared", "commit_recorded"):
                 for op in ("receipt", "submit", "verify"):
                     self.assertEqual(display(op, {"phase": phase}), 3)
             self.assertEqual(display("receipt", {"phase": "success"}), 0)

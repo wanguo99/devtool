@@ -1,6 +1,6 @@
 # Devtool
 
-Version 0.35.5 routes registered services through the configured deployment agent and supports approved uploads, verification receipts, output-relative artifact destinations and host `post_build` commands. See [migration and Docker export](docs/configuration.md#build).
+Version 0.35.6 routes registered services through the configured deployment agent and supports approved uploads, verification receipts, output-relative artifact destinations and host `post_build` commands. See [migration and Docker export](docs/configuration.md#build).
 
 Run project-defined builds with Python 3.11+ and Bash. Use independent BUILD and DEPLOY entries. Start with a copy of [the synthetic configuration](examples/basic/configs). Run these commands from the repository root.
 

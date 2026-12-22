@@ -57,7 +57,7 @@ def query(run, executable, op, key=None, digest=None):
 def display(op, data):
     print(json.dumps(data, ensure_ascii=False))
     if op in ("submit", "verify", "receipt"):
-        if data.get("phase") in ("waiting_verification", "reserved", "awaiting_commit"):
+        if data.get("phase") in ("waiting_verification", "reserved", "awaiting_commit", "commit_prepared", "commit_recorded"):
             return 3
         return int(data.get("phase") != "success")
     return 0

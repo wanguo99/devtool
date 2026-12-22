@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.35.6
+
+Keep prepared and recorded commit receipts pending until the coordinator releases all sites.
+
 ## 0.35.5
 
 Report reserved and verified services awaiting cross-site commit as pending.
