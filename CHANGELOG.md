@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.35.8
+
+Allow deployment profiles to share an independently owned service. Check the verified image ID before installation or update and leave matching containers intact.
+
 ## 0.35.7
 
 Clone the selected Git branch with full history. Track additional branches as profiles request them and preserve existing wildcard fetch rules.

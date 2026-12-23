@@ -60,3 +60,25 @@ PYTHONPATH=src python3 tests/integration/restart.py redis:7.2-alpine
 Use distinct, absolute, non-overlapping paths for `deployment.root` and `deployment.data_root`. Use an independent data root per instance. Bind the root or a subdirectory with an explicit `:ro` or `:rw` mode. The SSH user creates missing bind directories with umask 077 before Compose runs. Existing directories keep their permissions. Compose host path creation is disabled. Provide a writable parent and provision appropriate access for any service running under a different UID.
 
 [File tasks](configuration.md#file-tasks) transfer gzip tar archives and execute explicit project commands. Correct conflicting directories or links before retrying. Removing a container leaves bind-mounted files intact. The example skips package tasks during service update and cleanup. Review individual package commands before explicit updates or cleanup.
+
+## Shared services
+
+A DEPLOY entry may link one single-service project on the same SSH endpoint.
+For example, add `shared = { helper = "lab-helper" }` to its deployment table.
+The lab-helper profile defines its own project, root and helper module. It
+sets `ensure_image = true` and `verify_exports = true` and has no file tasks.
+The endpoint, SSH host key, architecture and agent policy must agree.
+
+Whole-project install and update check this helper first. Use install or
+update with the helper module name to check only that service. An absent
+container is installed. A matching container image ID returns success without
+restarting even a stopped container. A different ID selects update and
+preserves the prior running state. The check uses verified export metadata,
+not a floating tag or a health probe. Use the shared profile directly for
+explicit lifecycle operations. A change to mounts or commands alone does
+not trigger a rebuild.
+
+Other module operations and cleanup never cascade. A managed change needs its
+own agent request and approval. Approved requests keep their original scope
+and receipt handling. Dry runs describe the additional check under
+`ensure_image` without making a remote decision.

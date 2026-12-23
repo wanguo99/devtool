@@ -199,7 +199,7 @@ def prepare(run, plan, image_root):
     return 0
 
 
-def operate(run, plan, action, image_root=None):
+def operate(run, plan, action, image_root=None, *, expected_snapshot=None):
     started = time.monotonic()
     verb = {"install": "安装", "update": "更新", "clean": "清理"}[action]
     targets = {}
@@ -210,6 +210,8 @@ def operate(run, plan, action, image_root=None):
         if code:
             print(f"[失败] {key} 查询容器失败（退出码 {code}）", flush=True)
             return code
+        if expected_snapshot is not None and snapshot != expected_snapshot:
+            raise DevtoolError(f"{key}: shared service changed before {action}")
         state = snapshot[1]
         if action == "install" and state != "missing":
             raise DevtoolError(f"{key}: already exists, use update")

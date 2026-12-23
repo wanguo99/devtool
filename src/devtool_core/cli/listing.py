@@ -53,6 +53,8 @@ def deploy_tasks(data):
                      (" upload" if settings.get("agent_inbox") else "")))
         if settings.get("agent_only"):
             return table(("任务名称", "类型", "支持操作"), rows)
+    for alias, profile in settings.get("shared", {}).items():
+        rows.append((alias, "共享服务", f"install update ps logs images ({profile})"))
     for name in module_order(modules):
         module = modules[name]
         actions = [action for action in ACTIONS["deploy"] if action in DOCKER_ACTIONS or action == "images" or action in module["commands"]]

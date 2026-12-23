@@ -101,7 +101,7 @@ def decode(data):
     device = mapping(data.get("device"), "device")
     connection(device)
     config = fields(data.get("deployment"), {"runtime_profile", "project", "root", "public", "data_root",
-                                             "networks", "volumes", "files", "commands", "image_prefix", "verify_exports", "agent", "agent_inbox", "agent_only", "agent_enrollment"}, "deployment")
+                                             "networks", "volumes", "files", "commands", "image_prefix", "verify_exports", "agent", "agent_inbox", "agent_only", "agent_enrollment", "shared", "ensure_image"}, "deployment")
     name(config.get("runtime_profile"), "runtime_profile")
     for key in ("networks", "volumes", "public", "files", "commands"):
         mapping(config.get(key, {}), key)
@@ -182,4 +182,15 @@ def decode(data):
                            "commands": {**commands, **actions}}
     if "all" not in modules or not modules["all"]["dependencies"]:
         raise DevtoolError("missing tasks.all.dependencies")
+    shared = mapping(settings.get("shared", {}), "deployment.shared")
+    for alias, profile in shared.items():
+        name(alias, "shared module")
+        name(profile, "shared profile")
+    if len(shared) > 1 or shared.keys() & modules.keys():
+        raise DevtoolError("expected one distinct shared module")
+    if type(settings.get("ensure_image", False)) is not bool:
+        raise DevtoolError("ensure_image requires a boolean")
+    if settings.get("ensure_image"):
+        if shared or len(seen) != 1 or len(modules) != 2 or not settings.get("verify_exports"):
+            raise DevtoolError("ensure_image requires a single service with verified exports")
     return device, settings, modules, files, private_values(device, config.get("files", {}))

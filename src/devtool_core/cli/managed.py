@@ -4,6 +4,7 @@ import json
 from ..config.device import decode
 from ..config.loader import load
 from ..delivery.agent import guard_direct, route
+from .shared import ensure, instance_names, shared_config
 from ..delivery.managed_target import OwnershipConflict, instance_commands, operate, transport
 from ..planning.device import module_order, plan
 from ..runtime.docker import DOCKER_ACTIONS, IMAGE_ACTIONS, DockerExecutor
@@ -93,6 +94,14 @@ def run_deploy(args, config, output, entries):
     if args.action == "agent":
         from ..delivery.agent import invoke
         return invoke(args, decoded[0], decoded[1])
+    shared = decoded[1].get("shared", {})
+    prerequisite = None
+    if getattr(args, "task", None) in shared:
+        if args.action not in ("install", "update", "ps", "logs", "images"):
+            raise DevtoolError("select the shared profile directly for this operation")
+        config, decoded = shared_config(config, decoded, entries)
+    elif shared and args.action in ("install", "update") and args.task in (None, "all"):
+        prerequisite = shared_config(config, decoded, entries)
     if decoded[1].get("agent_only") and args.action in IMAGE_ACTIONS:
         raise DevtoolError("direct deployment disabled for this profile, use deploy agent")
     if args.action in IMAGE_ACTIONS:
@@ -106,6 +115,10 @@ def run_deploy(args, config, output, entries):
     if args.dry_run:
         services = deployment.services
         extra = {"commands": docker.commands} if docker else {}
+        if args.action in ("install", "update") and (prerequisite or decoded[1].get("ensure_image")):
+            child, target = prerequisite or (config, decoded)
+            extra["ensure_image"] = dict(config=child.name, project=target[1]["project"],
+                                         containers=instance_names(target))
         print(json.dumps(dict(mode="offline-plan", action=args.action, project=deployment.document["name"],
                               config=config.name, image_root=str(image_root.relative_to(config.root)) if image_root else None,
                               packages={k: v["files"] for k, v in deployment.file_tasks.items()},
@@ -115,6 +128,10 @@ def run_deploy(args, config, output, entries):
                               images=list(dict.fromkeys(row["image"] for row in services.values())),
                               image_checked=False, target_checked=False, **extra)))
         return 0
+    # An approved request belongs only to the original agent target and receipt.
+    approved = getattr(args, "request", None) or getattr(args, "approval", None)
+    if args.action in ("install", "update") and decoded[1].get("ensure_image") and not approved:
+        return ensure(decoded, image_root)
     routed = route(args, deployment)
     if routed is not None:
         return routed
@@ -135,6 +152,11 @@ def run_deploy(args, config, output, entries):
             guard_direct(run, deployment.settings, deployment.document["services"])
         if docker:
             return docker.run(run.ssh)
+        if prerequisite:
+            code = ensure(prerequisite[1], image_root)
+            if code:
+                return code
+            guard_direct(run, deployment.settings, deployment.document["services"])
         try:
             return operate(run, deployment, args.action, image_root)
         except OwnershipConflict as conflict:

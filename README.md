@@ -1,6 +1,6 @@
 # Devtool
 
-Version 0.35.7 clones only the configured Git branch with its full history. Shared checkouts track additional branches on demand.
+Version 0.35.8 supports a shared service on the same host. A verified image match skips recreation. See [shared services](docs/managed.md#shared-services).
 
 Devtool routes registered services through the configured deployment agent and supports approved uploads, verification receipts, output-relative artifact destinations and host `post_build` commands. See [migration and Docker export](docs/configuration.md#build).
 

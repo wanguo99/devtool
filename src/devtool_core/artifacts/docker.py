@@ -118,6 +118,7 @@ def verify_selection(root, plan):
         except ValueError as exc:
             raise DevtoolError(f"invalid metadata: {path}") from exc
 
+    identities = {}
     for key in {service["image"] for service in plan.services.values()}:
         path = physical(root / "docker" / f"{key}.tar")
         info = metadata(path.with_suffix(".json"))
@@ -128,6 +129,7 @@ def verify_selection(root, plan):
                 or info.get("tag") != repo + ":" + info["image_id"][7:] or not info.get("sha256")):
             raise DevtoolError(f"incompatible export: {path}")
         verify(path, info)
+        identities[key] = info["image_id"]
     for task in plan.file_tasks.values():
         for source, _ in task["files"]:
             path = physical(root / source)
@@ -135,3 +137,4 @@ def verify_selection(root, plan):
                 record = metadata(path.with_name(path.name[:-7] + ".json"))
                 if record.get("project", root.parent.name) != root.parent.name or digest(path) != record.get("sha256"):
                     raise DevtoolError(f"invalid package: {path}")
+    return identities

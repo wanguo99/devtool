@@ -1,0 +1,113 @@
+import json
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+from devtool_core.config.device import decode
+from devtool_core.config.loader import load
+from devtool_core.cli import shared
+from devtool_core.model import DevtoolError
+from .test_selection import Workspace
+
+IMAGE = "sha256:" + "3" * 64
+
+
+class SharedService(Workspace):
+    def setUp(self):
+        super().setUp()
+        self.profile = self.root / "configs/deploy/helper.toml"
+        self.profile.write_text('''include = "deploy-baseline.toml"
+[device]
+host = "user@example.invalid"
+architecture = "arm64"
+[deployment]
+project = "helper"
+root = "/var/tmp/helper"
+runtime_profile = "helper"
+verify_exports = true
+ensure_image = true
+[tasks.all]
+dependencies = ["helper"]
+[tasks.helper.services.worker]
+image = "worker"
+command = "exec worker"
+[tasks.helper.services.worker.container]
+container_name = "sample-worker"
+network_mode = "none"
+''')
+        lab = self.profile.with_name("lab.toml")
+        lab.write_text(lab.read_text().replace("[deployment]", '[deployment]\nshared = { helper = "helper" }')
+                       .replace("[device]", '[device]\narchitecture = "arm64"'))
+        self.decoded = decode(load(self.root, self.profile).data)
+        (self.project / "image").mkdir(parents=True)
+
+    def deploy(self, *args, code=0):
+        return self.cli("deploy", *args, "-b", "demo", "-d", "lab", "--dry-run", code=code)
+
+    def test_scope(self):
+        for action in ("update", "install"):
+            self.assertEqual(json.loads(self.deploy(action))["ensure_image"]["project"], "helper")
+            self.assertNotIn("ensure_image", json.loads(self.deploy(action, "example")))
+            self.assertEqual(json.loads(self.deploy(action, "helper"))["services"], ["worker"])
+        for action in ("restart", "clean", "stop"):
+            self.assertNotIn("ensure_image", json.loads(self.cli("deploy", action, "-d", "lab", "--dry-run")))
+            self.cli("deploy", action, "helper", "-d", "lab", "--dry-run", code=2)
+
+    def test_wrong_host(self):
+        self.profile.write_text(self.profile.read_text().replace("example.invalid", "other.invalid"))
+        self.assertIn("same device", self.deploy("install", code=2))
+
+    def reconcile(self, old, expected, result=IMAGE, denied=False):
+        previous = ("a"*64, "exited") if old else (None, "missing")
+        with (patch.object(shared, "transport"), patch.object(shared, "verify_selection", return_value={"worker":IMAGE}),
+              patch.object(shared, "current", side_effect=[(previous, old), (("b"*64,"running"),result)]),
+              patch.object(shared, "guard_direct", side_effect=DevtoolError("approval") if denied else None),
+              patch.object(shared, "operate", return_value=0) as operate):
+            try:
+                self.assertEqual(shared.ensure(self.decoded, self.project/"image"), 0)
+            finally:
+                if expected:
+                    self.assertEqual(operate.call_args.args[2], expected)
+                    self.assertEqual(operate.call_args.kwargs["expected_snapshot"], previous)
+                else:
+                    operate.assert_not_called()
+
+    def test_reconcile(self):
+        self.reconcile(None, "install")
+        self.reconcile(IMAGE, None)
+        self.reconcile("old", "update")
+        with self.assertRaisesRegex(DevtoolError, "does not match"):
+            self.reconcile("old", "update", result="old")
+        with self.assertRaisesRegex(DevtoolError, "approval"):
+            self.reconcile("old", None, denied=True)
+
+    def test_inspection(self):
+        deployment = shared.plan(self.decoded, "install")
+        run = MagicMock()
+        snapshot = ("a"*64, "running")
+        run.return_value = SimpleNamespace(returncode=0, stdout=IMAGE)
+        with patch.object(shared, "inspect", return_value=(0, snapshot)) as inspect:
+            self.assertEqual(shared.current(run, deployment), (snapshot, IMAGE))
+            inspect.side_effect = [(0, snapshot), (0, (None,"missing"))]
+            with self.assertRaisesRegex(DevtoolError, "changed"):
+                shared.current(run, deployment)
+        run.return_value = SimpleNamespace(returncode=0, stdout=json.dumps("a"*64)+' "/sample-worker" "running" {}')
+        with self.assertRaisesRegex(DevtoolError, "部署实例"):
+            shared.current(run, deployment)
+
+    def test_whole_project_stops_on_shared_failure(self):
+        with (patch("devtool_core.cli.managed.route", return_value=None),
+              patch("devtool_core.cli.managed.guard_direct"),
+              patch("devtool_core.cli.managed.transport"),
+              patch("devtool_core.cli.managed.ensure", return_value=7) as ensure,
+              patch("devtool_core.cli.managed.operate") as operate):
+            self.cli("deploy", "update", "-b", "demo", "-d", "lab", code=7)
+            ensure.assert_called_once()
+            operate.assert_not_called()
+
+    def test_approval_stays_scoped(self):
+        with (patch("devtool_core.cli.managed.route", return_value=0) as route,
+              patch("devtool_core.cli.managed.ensure") as ensure):
+            self.cli("deploy", "update", "helper", "-b", "demo", "-d", "lab",
+                     "--request", "change", "--approval", "a"*64)
+            self.assertEqual(route.call_args.args[1].settings["project"], "helper")
+            ensure.assert_not_called()
