@@ -1,6 +1,13 @@
 # Configuration
 
-Place TOML entries under `configs/build/` and `configs/deploy/`. Names use lowercase alphanumeric segments separated by hyphens. All names must be unique across both directories. Each entry includes its own directory's `build-baseline.toml` or `deploy-baseline.toml` by file name. A baseline may be empty. It cannot include another document. Tables merge by key. Duplicate fields including arrays fail validation.
+Place TOML entries under `configs/build/` and `configs/deploy/`. Names use lowercase alphanumeric segments separated by hyphens. All names must be unique across both directories. Each entry includes a file from the same directory by name. Follow the chain to build-baseline.toml or deploy-baseline.toml. Baselines may be empty and cannot include another file. Cycles, symlinks and duplicate baseline fields fail validation. Child entries merge tables by key and replace same-type scalars and entire arrays. Use top-level `omit = ["demo.label"]` to remove an inherited field before merging. Unknown paths and baseline removals are rejected.
+
+A parent can map a named string parameter to a field with an inline table, for example `label = { select = "mode", choices = { normal = "small", verbose = "large" } }`. Set `parameters.mode = "normal"` at the top level of the parent. A variant needs only the following lines. Missing, unknown and unused parameters fail validation.
+
+```toml
+include = "demo.toml"
+parameters.mode = "verbose"
+```
 
 ## Profiles
 

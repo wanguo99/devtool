@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.35.10
+
+Allow same-directory profile inheritance and named string choices. Keep baseline fields immutable.
+
 ## 0.35.9
 
 Define shared services inside the deployment baseline. Select host-specific settings using the original SSH endpoint and keep the shared project out of the profile list. Replace shared profile references with the module name.

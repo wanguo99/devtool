@@ -1,6 +1,6 @@
 # Devtool
 
-Version 0.35.9 resolves a shared service from the deployment baseline and host mapping. A verified image match skips recreation. See [shared services](docs/managed.md#shared-services).
+Version 0.35.10 supports [profile inheritance](docs/configuration.md#profiles) and named string choices.
 
 Devtool routes registered services through the configured deployment agent and supports approved uploads, verification receipts, output-relative artifact destinations and host `post_build` commands. See [migration and Docker export](docs/configuration.md#build).
 
