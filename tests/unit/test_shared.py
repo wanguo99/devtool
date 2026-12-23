@@ -14,34 +14,48 @@ IMAGE = "sha256:" + "3" * 64
 class SharedService(Workspace):
     def setUp(self):
         super().setUp()
-        self.profile = self.root / "configs/deploy/helper.toml"
-        self.profile.write_text('''include = "deploy-baseline.toml"
-[device]
-host = "user@example.invalid"
-architecture = "arm64"
-[deployment]
+        self.profile = self.root / "configs/deploy/deploy-baseline.toml"
+        with self.profile.open("a") as baseline:
+            baseline.write("""
+[shared.helper.hosts]
+"user@example.invalid" = "demo"
+[shared.helper.base.deployment]
 project = "helper"
 root = "/var/tmp/helper"
 runtime_profile = "helper"
-verify_exports = true
 ensure_image = true
-[tasks.all]
+[shared.helper.base.tasks.all]
 dependencies = ["helper"]
-[tasks.helper.services.worker]
+[shared.helper.base.tasks.helper.services.worker]
 image = "worker"
 command = "exec worker"
-[tasks.helper.services.worker.container]
+[shared.helper.base.tasks.helper.services.worker.container]
 container_name = "sample-worker"
 network_mode = "none"
-''')
+[shared.helper.variants.demo.tasks.helper.services.worker.container]
+user = "123:456"
+""")
         lab = self.profile.with_name("lab.toml")
-        lab.write_text(lab.read_text().replace("[deployment]", '[deployment]\nshared = { helper = "helper" }')
+        lab.write_text(lab.read_text().replace("[deployment]", '[deployment]\nshared = "helper"\nverify_exports = true')
                        .replace("[device]", '[device]\narchitecture = "arm64"'))
-        self.decoded = decode(load(self.root, self.profile).data)
+        config = load(self.root, lab)
+        self.decoded = shared.shared_config(config, decode(config.data))
         (self.project / "image").mkdir(parents=True)
 
     def deploy(self, *args, code=0):
         return self.cli("deploy", *args, "-b", "demo", "-d", "lab", "--dry-run", code=code)
+
+    def test_baseline_binding(self):
+        deployment = shared.plan(self.decoded, "install")
+        self.assertEqual(deployment.document["services"]["worker"]["user"], "123:456")
+        self.assertEqual(deployment.device["host"], "user@example.invalid")
+        self.assertEqual(json.loads(self.deploy("install", "helper"))["config"], "lab")
+        self.cli("deploy", "ps", "-d", "helper", "--dry-run", code=2)
+
+    def test_duplicate_override(self):
+        with self.profile.open("a") as file:
+            file.write('container_name = "other"\n')
+        self.assertIn("duplicate field", self.deploy("update", code=2))
 
     def test_scope(self):
         for action in ("update", "install"):
@@ -54,7 +68,7 @@ network_mode = "none"
 
     def test_wrong_host(self):
         self.profile.write_text(self.profile.read_text().replace("example.invalid", "other.invalid"))
-        self.assertIn("same device", self.deploy("install", code=2))
+        self.assertIn("shared host variant", self.deploy("install", code=2))
 
     def reconcile(self, old, expected, result=IMAGE, denied=False):
         previous = ("a"*64, "exited") if old else (None, "missing")
@@ -97,6 +111,7 @@ network_mode = "none"
     def test_whole_project_stops_on_shared_failure(self):
         with (patch("devtool_core.cli.managed.route", return_value=None),
               patch("devtool_core.cli.managed.guard_direct"),
+              patch("devtool_core.artifacts.docker.verify_selection"),
               patch("devtool_core.cli.managed.transport"),
               patch("devtool_core.cli.managed.ensure", return_value=7) as ensure,
               patch("devtool_core.cli.managed.operate") as operate):

@@ -148,7 +148,5 @@ Agent-configured profiles reject an unavailable executable. For fleets with host
 
 For cross-site upgrades, use the coordinator on the trusted control host. Query each original request with deploy agent receipt. Exit 3 indicates reserved, waiting_verification or awaiting_commit, including commit_prepared and commit_recorded. Only success exits 0. Do not start another deployment while the batch is pending.
 
-A single-service DEPLOY profile with verified exports can set
-`deployment.ensure_image = true`. Reference its module from another DEPLOY
-entry with `deployment.shared = { helper = "lab-helper" }`.
-See [shared services](managed.md#shared-services) for scope and approval rules.
+Set `deployment.shared = "helper"` to select a single-service project from
+`shared.helper` in the deployment baseline. See [shared services](managed.md#shared-services).

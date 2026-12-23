@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.35.9
+
+Define shared services inside the deployment baseline. Select host-specific settings using the original SSH endpoint and keep the shared project out of the profile list. Replace shared profile references with the module name.
+
 ## 0.35.8
 
 Allow deployment profiles to share an independently owned service. Check the verified image ID before installation or update and leave matching containers intact.

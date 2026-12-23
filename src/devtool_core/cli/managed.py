@@ -94,14 +94,14 @@ def run_deploy(args, config, output, entries):
     if args.action == "agent":
         from ..delivery.agent import invoke
         return invoke(args, decoded[0], decoded[1])
-    shared = decoded[1].get("shared", {})
+    shared = decoded[1].get("shared")
     prerequisite = None
-    if getattr(args, "task", None) in shared:
+    if shared and getattr(args, "task", None) == shared:
         if args.action not in ("install", "update", "ps", "logs", "images"):
-            raise DevtoolError("select the shared profile directly for this operation")
-        config, decoded = shared_config(config, decoded, entries)
+            raise DevtoolError("unsupported shared service operation")
+        decoded = shared_config(config, decoded)
     elif shared and args.action in ("install", "update") and args.task in (None, "all"):
-        prerequisite = shared_config(config, decoded, entries)
+        prerequisite = shared_config(config, decoded)
     if decoded[1].get("agent_only") and args.action in IMAGE_ACTIONS:
         raise DevtoolError("direct deployment disabled for this profile, use deploy agent")
     if args.action in IMAGE_ACTIONS:
@@ -116,8 +116,8 @@ def run_deploy(args, config, output, entries):
         services = deployment.services
         extra = {"commands": docker.commands} if docker else {}
         if args.action in ("install", "update") and (prerequisite or decoded[1].get("ensure_image")):
-            child, target = prerequisite or (config, decoded)
-            extra["ensure_image"] = dict(config=child.name, project=target[1]["project"],
+            target = prerequisite or decoded
+            extra["ensure_image"] = dict(config=config.name, project=target[1]["project"],
                                          containers=instance_names(target))
         print(json.dumps(dict(mode="offline-plan", action=args.action, project=deployment.document["name"],
                               config=config.name, image_root=str(image_root.relative_to(config.root)) if image_root else None,
@@ -153,7 +153,7 @@ def run_deploy(args, config, output, entries):
         if docker:
             return docker.run(run.ssh)
         if prerequisite:
-            code = ensure(prerequisite[1], image_root)
+            code = ensure(prerequisite, image_root)
             if code:
                 return code
             guard_direct(run, deployment.settings, deployment.document["services"])

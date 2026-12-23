@@ -1,6 +1,6 @@
 # Devtool
 
-Version 0.35.8 supports a shared service on the same host. A verified image match skips recreation. See [shared services](docs/managed.md#shared-services).
+Version 0.35.9 resolves a shared service from the deployment baseline and host mapping. A verified image match skips recreation. See [shared services](docs/managed.md#shared-services).
 
 Devtool routes registered services through the configured deployment agent and supports approved uploads, verification receipts, output-relative artifact destinations and host `post_build` commands. See [migration and Docker export](docs/configuration.md#build).
 

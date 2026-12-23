@@ -97,7 +97,7 @@ def file_task(row, module, public, packages, destinations):
 
 
 def decode(data):
-    fields(data, {"device", "deployment", "tasks"}, "DEPLOY")
+    fields(data, {"device", "deployment", "tasks", "shared"}, "DEPLOY")
     device = mapping(data.get("device"), "device")
     connection(device)
     config = fields(data.get("deployment"), {"runtime_profile", "project", "root", "public", "data_root",
@@ -182,15 +182,37 @@ def decode(data):
                            "commands": {**commands, **actions}}
     if "all" not in modules or not modules["all"]["dependencies"]:
         raise DevtoolError("missing tasks.all.dependencies")
-    shared = mapping(settings.get("shared", {}), "deployment.shared")
-    for alias, profile in shared.items():
-        name(alias, "shared module")
-        name(profile, "shared profile")
-    if len(shared) > 1 or shared.keys() & modules.keys():
-        raise DevtoolError("expected one distinct shared module")
+    shared = settings.get("shared")
+    if "shared" in settings:
+        name(shared, "shared module")
+        if shared in modules or shared not in mapping(data.get("shared", {}), "shared"):
+            raise DevtoolError("expected a distinct shared module from the baseline")
     if type(settings.get("ensure_image", False)) is not bool:
         raise DevtoolError("ensure_image requires a boolean")
     if settings.get("ensure_image"):
         if shared or len(seen) != 1 or len(modules) != 2 or not settings.get("verify_exports"):
             raise DevtoolError("ensure_image requires a single service with verified exports")
     return device, settings, modules, files, private_values(device, config.get("files", {}))
+
+
+def shared_target(data, decoded):
+    """Resolve the shared module on the selected host, without a second SSH identity."""
+    from copy import deepcopy
+    from ..profile import merge
+
+    device, settings = decoded[:2]
+    alias = settings["shared"]
+    spec = fields(data["shared"][alias], {"hosts", "base", "variants"}, "shared definition")
+    hosts = mapping(spec.get("hosts"), "shared hosts")
+    variant = name(hosts.get(device["host"]), "shared host variant")
+    variants = mapping(spec.get("variants"), "shared variants")
+    body = deepcopy(mapping(spec.get("base"), "shared base"))
+    merge(body, mapping(variants.get(variant), "shared variant"))
+    fields(body, {"deployment", "tasks"}, "shared project")
+    inherited = {k: settings[k] for k in ("commands", "agent", "agent_only", "agent_enrollment",
+                 "agent_inbox", "image_prefix", "verify_exports") if k in settings}
+    merge(mapping(body.get("deployment"), "shared deployment"), inherited)
+    target = decode(dict(body, device=device))
+    if not target[1].get("ensure_image") or alias not in target[2]:
+        raise DevtoolError("shared module requires a verified single-service project")
+    return target

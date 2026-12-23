@@ -63,19 +63,46 @@ Use distinct, absolute, non-overlapping paths for `deployment.root` and `deploym
 
 ## Shared services
 
-A DEPLOY entry may link one single-service project on the same SSH endpoint.
-For example, add `shared = { helper = "lab-helper" }` to its deployment table.
-The lab-helper profile defines its own project, root and helper module. It
-sets `ensure_image = true` and `verify_exports = true` and has no file tasks.
-The endpoint, SSH host key, architecture and agent policy must agree.
+Set `shared = "helper"` in the business deployment table. The baseline
+defines an independent project and maps SSH hosts to variants. For example,
+a shared module with its own container user can use these baseline tables.
+
+```toml
+[shared.helper.hosts]
+"user@example.invalid" = "small"
+
+[shared.helper.base.deployment]
+project = "helper"
+root = "/var/tmp/helper"
+runtime_profile = "helper"
+ensure_image = true
+
+[shared.helper.base.tasks.all]
+dependencies = ["helper"]
+
+[shared.helper.base.tasks.helper.services.worker]
+image = "worker"
+command = "exec worker"
+
+[shared.helper.base.tasks.helper.services.worker.container]
+container_name = "sample-worker"
+network_mode = "none"
+
+[shared.helper.variants.small.tasks.helper.services.worker.container]
+user = "123:456"
+```
+
+The business profile supplies the SSH connection, architecture, agent policy,
+commands, image prefix and verified export setting. Enable `verify_exports`.
+Unknown hosts and overlapping definitions are rejected. Keep the project
+and directories separate from the business deployment.
 
 Whole-project install and update check this helper first. Use install or
 update with the helper module name to check only that service. An absent
 container is installed. A matching container image ID returns success without
 restarting even a stopped container. A different ID selects update and
 preserves the prior running state. The check uses verified export metadata,
-not a floating tag or a health probe. Use the shared profile directly for
-explicit lifecycle operations. A change to mounts or commands alone does
+not a floating tag or a health probe. The shared module supports install, update, ps, logs and images. A change to mounts or commands alone does
 not trigger a rebuild.
 
 Other module operations and cleanup never cascade. A managed change needs its
