@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.35.13
+
+Reuse the deployment connection for a shared service. Check bind directories before
+replacement and allow explicit shared start. A whole install can prepare missing
+directories from selected file tasks. Retain the pre-enrollment observer and
+project-wide file deployment checks from 0.35.11.
+
 ## 0.35.11
 
 Support optional read-only service discovery before enrollment. Check the complete project identity for file-only deployments to registered, unmanaged projects.

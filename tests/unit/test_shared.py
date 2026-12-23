@@ -126,3 +126,48 @@ user = "123:456"
                      "--request", "change", "--approval", "a"*64)
             self.assertEqual(route.call_args.args[1].settings["project"], "helper")
             ensure.assert_not_called()
+
+    def test_explicit_start_checks_helper(self):
+        preview = json.loads(self.cli("deploy", "start", "helper", "-d", "lab", "--dry-run"))
+        self.assertEqual(preview["services"], ["worker"])
+        with (patch("devtool_core.cli.managed.route", return_value=None),
+              patch("devtool_core.cli.managed.transport"),
+              patch("devtool_core.cli.managed.guard_direct"),
+              patch("devtool_core.cli.managed.current", return_value=((None, "missing"), None)),
+              patch("devtool_core.cli.managed.DockerExecutor.run") as start):
+            self.assertIn("not installed", self.cli("deploy", "start", "helper", "-d", "lab", code=2))
+            start.assert_not_called()
+
+    def test_reuse_session(self):
+        run = MagicMock()
+        with (patch.object(shared, "transport") as transport,
+              patch.object(shared, "verify_selection", return_value={"worker":IMAGE}),
+              patch.object(shared, "current", return_value=(("a"*64, "running"),IMAGE)) as current):
+            self.assertEqual(shared.ensure(self.decoded, self.project/"image", connection=run), 0)
+            self.assertIs(current.call_args.args[0], run)
+            transport.assert_not_called()
+
+    def test_bind_install_only_selected_provider_once(self):
+        helper = shared.plan(self.decoded, "install")
+        helper.document["volumes"] = {"cfg":{"driver_opts":{"device":"/data/conf","o":"bind,ro"}}}
+        parent = shared.plan(self.decoded, "install")
+        parent.settings["data_root"] = "/data"
+        parent.file_tasks = {"cfg":{"provides":["conf/"]},"other":{"provides":["other/"]}}
+        run = MagicMock(side_effect=[SimpleNamespace(returncode=n) for n in (1,0)])
+        with (patch.object(shared, "operate", return_value=0) as operate,
+              patch.object(shared, "inspect", return_value=(0,(None,"missing"))),
+              patch.object(shared, "guard_direct")):
+            self.assertEqual(shared.prepare_binds(run, helper, parent, self.project/"image"),0)
+            selected = operate.call_args.args[1]
+            self.assertEqual(list(selected.file_tasks),["cfg"])
+            self.assertFalse(selected.services)
+            self.assertEqual(list(parent.file_tasks),["other"])
+
+    def test_missing_bind_prevents_replacement(self):
+        with (patch.object(shared, "transport"), patch.object(shared, "verify_selection", return_value={"worker":IMAGE}),
+              patch.object(shared, "current", return_value=(("a"*64,"running"),"old")),
+              patch.object(shared, "missing_binds", return_value={"/unavailable"}),
+              patch.object(shared, "guard_direct"),patch.object(shared, "operate") as operate):
+            with self.assertRaisesRegex(DevtoolError,"missing shared bind"):
+                shared.ensure(self.decoded, self.project/"image")
+            operate.assert_not_called()

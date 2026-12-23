@@ -4,7 +4,7 @@ import json
 from ..config.device import decode
 from ..config.loader import load
 from ..delivery.agent import guard_direct, route
-from .shared import ensure, instance_names, shared_config
+from .shared import current, ensure, prepare_binds, instance_names, shared_config
 from ..delivery.managed_target import OwnershipConflict, instance_commands, operate, transport
 from ..planning.device import module_order, plan
 from ..runtime.docker import DOCKER_ACTIONS, IMAGE_ACTIONS, DockerExecutor
@@ -97,7 +97,7 @@ def run_deploy(args, config, output, entries):
     shared = decoded[1].get("shared")
     prerequisite = None
     if shared and getattr(args, "task", None) == shared:
-        if args.action not in ("install", "update", "ps", "logs", "images"):
+        if args.action not in ("install", "update", "start", "ps", "logs", "images"):
             raise DevtoolError("unsupported shared service operation")
         decoded = shared_config(config, decoded)
     elif shared and args.action in ("install", "update") and args.task in (None, "all"):
@@ -152,9 +152,14 @@ def run_deploy(args, config, output, entries):
             guard_direct(run, deployment.settings, deployment.document["services"],
                          file_scope=deployment.file_scope)
         if docker:
+            if args.action == "start" and deployment.settings.get("ensure_image"):
+                if current(run, deployment)[1] is None:
+                    raise DevtoolError("shared service not installed")
+                prepare_binds(run, deployment)
             return docker.run(run.ssh)
         if prerequisite:
-            code = ensure(prerequisite, image_root)
+            code = ensure(prerequisite, image_root, connection=run,
+                          parent=deployment if args.action == "install" else None)
             if code:
                 return code
             guard_direct(run, deployment.settings, deployment.document["services"],

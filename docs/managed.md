@@ -102,7 +102,7 @@ update with the helper module name to check only that service. An absent
 container is installed. A matching container image ID returns success without
 restarting even a stopped container. A different ID selects update and
 preserves the prior running state. The check uses verified export metadata,
-not a floating tag or a health probe. The shared module supports install, update, ps, logs and images. A change to mounts or commands alone does
+not a floating tag or a health probe. The shared module supports install, update, start, ps, logs and images. A change to mounts or commands alone does
 not trigger a rebuild.
 
 Other module operations and cleanup never cascade. A managed change needs its
@@ -115,3 +115,11 @@ queries when the protected enrollment check confirms a never-enrolled host.
 It cannot authorize deployment, accept writes or replace a failed agent.
 For registered projects, a file-only task requires an exact match of the full
 project with every service UNMANAGED, checked again before delivery.
+
+
+When a shared service needs installation or replacement, the controller checks
+local driver bind directories over the existing SSH connection. A whole install
+can run a selected file task early if it provides the missing directory under
+the business data root. Other missing directories stop the operation. Updates
+and explicit helper commands never install business files. Explicit start
+checks container ownership and the shared bind directories before starting.
