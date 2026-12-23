@@ -46,6 +46,38 @@ submodules=true
         self.cli("config", "set", "--build-profile", "demo")
         self.cli("source", "download")
 
+    def test_single_branch_history_and_tracking(self):
+        git(self.parent, "branch", "unused")
+        git(self.parent, "switch", "-c", "topic/one")
+        tip = commit(self.parent, "topic")
+        self.cli("source", "remove", "demo")
+        self.build.write_text(self.build.read_text().replace(str(self.parent), self.parent.as_uri())
+                              .replace('branch="main"', 'branch="topic/one"'))
+        self.cli("source", "download")
+        self.assertEqual(git(self.path, "rev-parse", "HEAD"), tip)
+        self.assertEqual(git(self.path, "rev-list", "--count", "HEAD"), "2")
+        self.assertEqual(git(self.path, "rev-parse", "--is-shallow-repository"), "false")
+        self.assertEqual(git(self.path, "branch", "--format=%(refname:short)"), "topic/one")
+        self.assertFalse(git(self.path, "branch", "-r", "--list", "origin/main", "origin/unused"))
+        self.assertEqual(git(self.path, "config", "--get-all", "remote.origin.fetch"),
+                         "+refs/heads/topic/one:refs/remotes/origin/topic/one")
+
+    def test_tag_cannot_replace_a_branch(self):
+        git(self.parent, "tag", "tag-only")
+        self.cli("source", "remove", "demo")
+        self.build.write_text(self.build.read_text().replace('branch="main"', 'branch="tag-only"'))
+        self.cli("source", "download", code=2)
+        self.assertFalse(self.path.exists())
+
+    def test_existing_wildcard_checkout(self):
+        git(self.path, "remote", "set-branches", "origin", "*")
+        git(self.parent, "branch", "feature")
+        self.build.write_text(self.build.read_text().replace('branch="main"', 'branch="feature"'))
+        self.cli("source", "update")
+        self.assertEqual(git(self.path, "config", "--get-all", "remote.origin.fetch"),
+                         "+refs/heads/*:refs/remotes/origin/*")
+        self.assertEqual(git(self.path, "rev-parse", "--abbrev-ref", "@{u}"), "origin/feature")
+
     def test_shared_checkout(self):
         git(self.parent, "switch", "-c", "feature")
         new = commit(self.root / "child", "second")
@@ -55,7 +87,12 @@ submodules=true
         self.cli("source", "download")
         self.assertEqual(git(self.path, "branch", "--show-current"), "feature")
         self.assertEqual(git(self.sub, "rev-parse", "HEAD"), new)
+        self.assertEqual(git(self.path, "rev-parse", "--abbrev-ref", "@{u}"), "origin/feature")
+        git(self.parent, "branch", "unused")
         latest = commit(self.parent, "latest")
+        git(self.path, "fetch", "origin")
+        self.assertEqual(git(self.path, "rev-parse", "@{u}"), latest)
+        self.assertFalse(git(self.path, "branch", "-r", "--list", "origin/unused"))
         git(self.path, "switch", "main")
         git(self.path, "submodule", "update")
         self.cli("source", "download")
@@ -71,6 +108,8 @@ submodules=true
         for action in ("download", "update"):
             self.cli("source", action, code=2)
             self.assertEqual(git(self.path, "branch", "--show-current"), "main")
+        self.assertEqual(git(self.path, "config", "--get-all", "remote.origin.fetch"),
+                         "+refs/heads/main:refs/remotes/origin/main")
         git(self.parent, "switch", "-c", "feature")
         latest = commit(self.parent, "latest")
         self.cli("source", "update")

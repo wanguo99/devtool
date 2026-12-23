@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.35.7
+
+Clone the selected Git branch with full history. Track additional branches as profiles request them and preserve existing wildcard fetch rules.
+
 ## 0.35.6
 
 Keep prepared and recorded commit receipts pending until the coordinator releases all sites.

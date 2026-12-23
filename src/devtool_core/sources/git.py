@@ -76,14 +76,31 @@ def protect(path, removing=False, switching=False):
                 raise DevtoolError(f"unverified submodule data at {head.parent}")
 
 
+def track_selected_branch(path, branch):
+    # A single-branch clone needs a persistent mapping for later fetch and pull.
+    # Leave wildcard, negative and other custom fetch rules alone.
+    if not git(path, "config", "--default", "", "--get", "remote.origin.fetch"):
+        return
+    rules = git(path, "config", "--get-all", "remote.origin.fetch").splitlines()
+    for rule in rules:
+        source, _, target = rule.partition(":")
+        name = source.removeprefix("+refs/heads/")
+        if (name == source or "*" in name or name == branch or
+                target != f"refs/remotes/origin/{name}"):
+            return
+    git(path, "remote", "set-branches", "--add", "origin", branch)
+
+
 def repository(path, source, action):
     physical(path)
     if not path.exists() and action == "download":
         path.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=path.parent) as temp:
             checkout = Path(temp) / "checkout"
-            git(path.parent, "clone", "--no-recurse-submodules", "--branch", source.branch,
+            git(path.parent, "clone", "--no-recurse-submodules", "--single-branch", "--branch", source.branch,
                 "--", source.url, str(checkout))
+            if git(checkout, "branch", "--show-current") != source.branch:
+                raise DevtoolError(f"expected a branch at {path}")
             if source.submodules:
                 prepare(checkout)
             if path.exists() or path.is_symlink():
@@ -120,6 +137,8 @@ def repository(path, source, action):
     if action == "update" and exists:
         git(path, "merge-base", "--is-ancestor", local, remote)
     if switching:
+        if not exists:
+            track_selected_branch(path, branch)
         args = [branch] if exists else ["-c", branch, remote]
         git(path, "switch", "--no-overwrite-ignore", "--no-guess", *args)
         print(f"switch {path}: {current or 'detached HEAD'} -> {branch}")
