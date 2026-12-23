@@ -1,6 +1,6 @@
 # Devtool
 
-Version 0.35.10 supports [profile inheritance](docs/configuration.md#profiles) and named string choices.
+Version 0.35.11 supports [profile inheritance](docs/configuration.md#profiles) and named string choices.
 
 Devtool routes registered services through the configured deployment agent and supports approved uploads, verification receipts, output-relative artifact destinations and host `post_build` commands. See [migration and Docker export](docs/configuration.md#build).
 

@@ -149,14 +149,16 @@ def run_deploy(args, config, output, entries):
         print(f"操作范围    {'、'.join(scope)}", flush=True)
     with transport(deployment.device) as run:
         if args.action not in ("ps", "logs"):
-            guard_direct(run, deployment.settings, deployment.document["services"])
+            guard_direct(run, deployment.settings, deployment.document["services"],
+                         file_scope=deployment.file_scope)
         if docker:
             return docker.run(run.ssh)
         if prerequisite:
             code = ensure(prerequisite, image_root)
             if code:
                 return code
-            guard_direct(run, deployment.settings, deployment.document["services"])
+            guard_direct(run, deployment.settings, deployment.document["services"],
+                         file_scope=deployment.file_scope)
         try:
             return operate(run, deployment, args.action, image_root)
         except OwnershipConflict as conflict:

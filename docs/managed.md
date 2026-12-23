@@ -109,3 +109,9 @@ Other module operations and cleanup never cascade. A managed change needs its
 own agent request and approval. Approved requests keep their original scope
 and receipt handling. Dry runs describe the additional check under
 `ensure_image` without making a remote decision.
+
+An optional absolute `deployment.agent_observer` can answer service and services
+queries when the protected enrollment check confirms a never-enrolled host.
+It cannot authorize deployment, accept writes or replace a failed agent.
+For registered projects, a file-only task requires an exact match of the full
+project with every service UNMANAGED, checked again before delivery.

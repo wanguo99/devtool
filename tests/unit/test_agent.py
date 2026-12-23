@@ -115,3 +115,23 @@ class Agent(Workspace):
                     self.assertEqual(display(op, {"phase": phase}), 3)
             self.assertEqual(display("receipt", {"phase": "success"}), 0)
             self.assertEqual(display("receipt", {"phase": "rolled_back"}), 1)
+
+    def test_file_scope_rechecked(self):
+        from types import SimpleNamespace
+        from devtool_core.delivery.agent import route, guard_direct
+        from devtool_core.model import DevtoolError
+        settings = dict(agent="/usr/bin/demo", project="lab")
+        files = dict(db="db1", app="app1")
+        deployment = SimpleNamespace(settings=settings, document=dict(services={}), file_scope=files, device={})
+        rows = {k:dict(project="lab", service=k, name=v, registration="UNMANAGED") for k,v in files.items()}
+        scope = dict(registry=rows, projects=["lab"], containers=list(files.values()))
+        with patch("devtool_core.delivery.agent.transport"), patch("devtool_core.delivery.agent.scope_for", return_value=scope):
+            self.assertIsNone(route(SimpleNamespace(),deployment))
+            guard_direct(None, settings, {}, file_scope=files)
+            for state in ("MANAGED","MIGRATING","unknown"):
+                rows["db"]["registration"] = state
+                with self.assertRaises(DevtoolError):
+                    guard_direct(None,settings,{},file_scope=files)
+            del rows["db"]
+            with self.assertRaises(DevtoolError):
+                route(SimpleNamespace(),deployment)

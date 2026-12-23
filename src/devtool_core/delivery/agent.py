@@ -124,6 +124,9 @@ def invoke(args, device, settings):
     with transport(device) as run:
         if op == "upload":
             return stage(run, settings, key, digest, Path(archive))
+        if settings.get("agent_observer") and op in ("services", "service"):
+            if scope_for(run, settings) is None:
+                executable = settings["agent_observer"]
         return display(op, query(run, executable, op, key, digest))
 
 
@@ -144,6 +147,11 @@ def route(args, deployment):
             return None
         services = deployment.document["services"]
         project = settings["project"]
+        if not services and getattr(deployment, "file_scope", None):
+            if required:
+                raise DevtoolError("file deployment cannot submit an agent request")
+            guard_files(scope, project, deployment.file_scope)
+            return None
         if project not in scope["projects"] and not any(
                 s["container_name"] in scope["containers"] for s in services.values()):
             if required:
@@ -219,10 +227,29 @@ def scope_for(run, settings):
     return row["data"]
 
 
-def guard_direct(run, settings, services, *, remove_image=False):
+def guard_files(scope, project, expected):
+    """File tasks have no selected service. Check every instance in the project."""
+    names = set(expected.values())
+    registry = scope.get("registry", {})
+    if not isinstance(registry, dict) or not all(isinstance(r, dict) for r in registry.values()):
+        raise DevtoolError("invalid agent registry")
+    rows = [r for r in registry.values() if r.get("project") == project or r.get("name") in names]
+    if not rows and project not in scope["projects"] and names.isdisjoint(scope["containers"]):
+        return
+    if (project not in scope["projects"] or not names.issubset(scope["containers"])
+            or len(rows) != len(expected) or len(names) != len(expected)
+            or any(sum((r.get("project"), r.get("service"), r.get("name"), r.get("registration"))
+                       == (project, service, name, "UNMANAGED") for r in rows) != 1
+                   for service, name in expected.items())):
+        raise DevtoolError("file deployment requires a fully unmanaged project")
+
+
+def guard_direct(run, settings, services, *, remove_image=False, file_scope=None):
     scope = scope_for(run, settings)
     if not scope:
         return
+    if file_scope and not services and not remove_image and not settings.get("agent_only"):
+        return guard_files(scope, settings["project"], file_scope)
     projects, containers = scope["projects"], scope["containers"]
     if not remove_image and services and all(
             sum((row.get("name"), row.get("service"), row.get("project"), row.get("registration")) ==

@@ -43,6 +43,7 @@ class Deployment:
     requires_files: dict
     required_links: dict
     all_services: bool
+    file_scope: dict = field(default_factory=dict)
 
     def render(self, identities):
         return compose(self.settings, self.device, self.services, self.files, identities)[0]
@@ -73,6 +74,7 @@ def plan(decoded, action, task=None):
     if task in mappings and action not in ACTIONS:
         raise DevtoolError(f"{task}: file tasks support install, update and clean")
     names, services, required, links = set(), {}, {}, {}
+    containers = {}
     for module in ordered:
         entry = modules[module]
         for path in entry["requires_files"]:
@@ -95,6 +97,7 @@ def plan(decoded, action, task=None):
                     or container in names):
                 raise DevtoolError("invalid or duplicate container name")
             names.add(container)
+            containers[key] = container
             if task in (None, "all", module):
                 service = rows[key]
                 services[key] = {**service, "module": module,
@@ -106,4 +109,4 @@ def plan(decoded, action, task=None):
         services = dict(reversed(services.items()))
     document, checks, private = compose(settings, device, services, files)
     return Deployment(device, settings, selected, services, document, checks, private, private_values, sync, required,
-                      links, task in (None, "all"))
+                      links, task in (None, "all"), containers if sync and not services else {})

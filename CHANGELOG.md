@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.35.11
+
+Support optional read-only service discovery before enrollment. Check the complete project identity for file-only deployments to registered, unmanaged projects.
+
 ## 0.35.10
 
 Allow same-directory profile inheritance and named string choices. Keep baseline fields immutable.
