@@ -1,6 +1,6 @@
 # Devtool
 
-Version 0.35.13 supports [profile inheritance](docs/configuration.md#profiles) and named string choices.
+Version 0.35.14 keeps the project locked while [cancelling host commands](docs/configuration.md#build).
 
 Devtool routes registered services through the configured deployment agent and supports approved uploads, verification receipts, output-relative artifact destinations and host `post_build` commands. See [migration and Docker export](docs/configuration.md#build).
 

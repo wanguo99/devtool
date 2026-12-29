@@ -7,6 +7,7 @@ import subprocess
 from ..runtime import external_environment
 from ..model import DevtoolError
 from ..runtime.output import physical
+from .host import run_host
 
 
 def _remove_builder(cid, options):
@@ -101,5 +102,5 @@ def execute(config, task, args, command, *, host=False):
                    DEVTOOL_OUTPUT_ROOT=str(physical(config.output)),
                    DEVTOOL_TARGET_ROOT=str(physical(config.output / "target")),
                    DEVTOOL_IMAGE_ROOT=str(physical(config.output / "image")))
-        status = subprocess.run(shell, cwd=source, env=external_environment() | env).returncode
+        status = run_host(shell, cwd=source, env=external_environment() | env)
     return status, build

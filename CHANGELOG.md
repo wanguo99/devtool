@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.35.14
+
+Keep the project lock while cancelling host builds, post-build commands and
+cleanup tasks. Stop processes in the task group before another invocation
+can reuse the output directory. Preserve interactive input and job control.
+
 ## 0.35.13
 
 Reuse the deployment connection for a shared service. Check bind directories before

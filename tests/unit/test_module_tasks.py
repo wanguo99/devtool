@@ -80,7 +80,8 @@ build = 'echo image >> log'
         run.return_value.stdout = "a" * 64 + "\n"
         popen.return_value.wait.return_value = 7
         self.assertIn("first: exit 7", self.cli("build", code=7))
-        self.assertIn("BUILD_JOBS=7", run.call_args_list[1].args[0])
+        create = next(call.args[0] for call in run.call_args_list if call.args[0][:2] == ["docker", "create"])
+        self.assertIn("BUILD_JOBS=7", create)
         popen.return_value.wait.return_value = 0
         self.cli("build", "--jobs", "2", code=2)
         argv = run.call_args.args[0]

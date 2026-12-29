@@ -71,6 +71,10 @@ Profiles can share a checkout for sequential builds. Both download and update sw
 
 Since 0.33, prefix previous artifact destinations with `target/`. The `build/` subtree is reserved. A host command receives `DEVTOOL_OUTPUT_ROOT`, `DEVTOOL_TARGET_ROOT` and `DEVTOOL_IMAGE_ROOT`. Optional `post_build` runs on the host after a successful build and before collection, in the same checkout with host paths. Builder commands have no host Docker socket. Build and deploy use exclusive and shared project locks respectively.
 
+Host commands for `build`, `post_build`, `clean` and `distclean` run in a separate process group with the caller's standard streams. On Ctrl+C or SIGTERM, Devtool holds the project lock while the task group handles the signal. After a short grace period it sends SIGKILL to remaining group members. The command exits with 130 for SIGINT or 143 for SIGTERM. A cancelled task skips artifact collection and cleanup of published outputs.
+
+Tasks must finish writing their outputs before a normal exit. They must manage any work they move to another process group, session or external daemon. A forced kill of Devtool itself prevents this cleanup.
+
 Run `devtool docker export --image IMAGE --platform linux/arm64 --repository example --output PATH.tar` to export a local image and PATH.json. The default repository is the output stem. Exports use a content-specific tag and validate the platform, manifest and checksum. Set `deployment.verify_exports = true` to require matching records for selected Docker and tar.gz packages before deployment. Package records use NAME.json alongside NAME.tar.gz and contain sha256. The optional project field must match the BUILD name.
 
 
