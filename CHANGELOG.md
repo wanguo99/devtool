@@ -5,6 +5,7 @@
 Keep the project lock while cancelling host builds, post-build commands and
 cleanup tasks. Stop processes in the task group before another invocation
 can reuse the output directory. Preserve interactive input and job control.
+Read archive progress with or without the byte suffix used by rsync 3.5.2.
 
 ## 0.35.13
 

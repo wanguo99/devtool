@@ -9,7 +9,7 @@ import shutil
 import tempfile
 import unittest
 
-from devtool_core.delivery.tar_sync import sync_images
+from devtool_core.delivery.tar_sync import _transfer, sync_images
 from devtool_core.delivery.managed_target import image_tag
 from devtool_core.model import DevtoolError
 
@@ -48,6 +48,15 @@ class DockerSaveTests(unittest.TestCase):
         self.path.symlink_to("other.tar")
         with self.assertRaises(DevtoolError):
             image_tag(self.path)
+
+
+class ProgressTests(unittest.TestCase):
+    def test_byte_count_with_and_without_suffix(self):
+        for unit in ("", "B"):
+            with self.subTest(unit=unit), contextlib.redirect_stdout(io.StringIO()) as output:
+                row = f"        1048576{unit} 100%    1MB/s    0:00:01"
+                _transfer(["printf", "%s", f"\r1KiB  50% ignored\r{row}\r{row}\n"], {})
+                self.assertEqual(output.getvalue().splitlines(), ["归档处理    100%  1.00 MiB"])
 
 
 @unittest.skipUnless(shutil.which("rsync"), "requires rsync")

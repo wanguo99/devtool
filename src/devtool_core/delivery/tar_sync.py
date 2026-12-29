@@ -62,7 +62,8 @@ def _transfer(cmd, env):
                           stderr=subprocess.DEVNULL, text=True, errors="replace", env=env) as proc:
         try:
             for line in proc.stdout:
-                match = re.match(r"\s*([0-9]+) +([0-9]{1,3})% ", line)
+                # rsync 3.5.2 appends B even with --no-human-readable.
+                match = re.match(r"\s*([0-9]+)B? +([0-9]{1,3})% ", line)
                 if match:
                     amount, percent = map(int, match.groups())
                     if previous < percent <= 100:
